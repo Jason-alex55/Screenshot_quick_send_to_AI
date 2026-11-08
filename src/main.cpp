@@ -19,7 +19,9 @@
 #include "utils/confighandler.h"
 #include "utils/filenamehandler.h"
 #include "utils/pathinfo.h"
+#include "tools/capturetool.h"
 #include "utils/valuehandler.h"
+#include "widgets/capture/capturetoolbutton.h"
 
 #if !(defined(Q_OS_MACOS) || defined(Q_OS_WIN))
 #include "core/flameshotdbusadapter.h"
@@ -29,11 +31,14 @@
 
 #include <QApplication>
 #include <QDir>
+#include <QFile>
 #include <QLibraryInfo>
 #include <QNetworkProxyFactory>
+#include <QSettings>
 #include <QSharedMemory>
 #include <QTimer>
 #include <QTranslator>
+#include <QtGlobal>
 
 // Required for saving button list QList<CaptureTool::Type>
 Q_DECLARE_METATYPE(QList<int>)
@@ -94,7 +99,7 @@ int requestCaptureAndWait(const CaptureRequest& req)
 
 QSharedMemory* guiMutexLock()
 {
-    QString key = "org.flameshot.Flameshot-" APP_VERSION;
+    QString key = "org.aishot.AIShot-" APP_VERSION;
     auto* shm = new QSharedMemory(key);
 #ifdef Q_OS_UNIX
     // Destroy shared memory if the last instance crashed on Unix
@@ -221,12 +226,32 @@ int main(int argc, char* argv[])
     qRegisterMetaType<QList<int>>();
 
     QCoreApplication::setApplicationVersion(APP_VERSION);
-    QCoreApplication::setApplicationName(QStringLiteral("flameshot"));
-    QCoreApplication::setOrganizationName(QStringLiteral("flameshot"));
+    QCoreApplication::setApplicationName(QStringLiteral("AIShot"));
+    QCoreApplication::setOrganizationName(QStringLiteral("AIShot"));
     QNetworkProxyFactory::setUseSystemConfiguration(true);
 
-    // no arguments, just launch Flameshot
-    if (argc == 1) {
+    const bool startInTray =
+      argc == 2 && QString::fromLocal8Bit(argv[1]) ==
+                       QStringLiteral("--start-in-tray");
+    const bool aiWebArg =
+      argc == 2 && QString::fromLocal8Bit(argv[1]) ==
+                       QStringLiteral("--ai-web");
+    // Diagnostic auto-open is opt-in: a plain --ai-web must not let an
+    // arbitrary command line open the embedded browser in release builds.
+    // AISHOT_AI_SMOKE=1 additionally runs the unattended second-send replay
+    // (park -> restore -> tab switch -> inject) used to regression-test the
+    // "second screenshot is blank" bug.
+    const bool aiSmoke =
+      aiWebArg && qEnvironmentVariableIsSet("AISHOT_AI_SMOKE");
+    const bool escDiag =
+      aiWebArg && qEnvironmentVariableIsSet("AISHOT_ESC_DIAG");
+    const bool aiWeb =
+      aiWebArg &&
+      (aiSmoke || escDiag || qEnvironmentVariableIsSet("AISHOT_AI_WEB_DIAG"));
+
+    // No arguments, or the explicit startup switch, launches the resident
+    // process without opening a foreground window.
+    if (argc == 1 || startInTray || aiWebArg) {
         QApplication app(argc, argv);
         configureTranslation(translator, qtTranslator);
 
@@ -236,7 +261,7 @@ int main(int argc, char* argv[])
         auto signalDaemon = SignalDaemon();
 #endif
         auto kdsa =
-          KDSingleApplication(QStringLiteral("org.flameshot.Flameshot"));
+          KDSingleApplication(QStringLiteral("org.aishot.AIShot"));
 
         if (!kdsa.isPrimaryInstance() &&
             !ConfigHandler().allowMultipleGuiInstances()) {
@@ -245,6 +270,60 @@ int main(int argc, char* argv[])
 #endif
 
         configureApp(true, translator, qtTranslator);
+
+        // DIAG: dump the exact configuration offenders. Enabled only through an
+        // environment variable so it never affects normal runs.
+        if (qEnvironmentVariableIsSet("AISHOT_CONFIG_DIAG")) {
+            ConfigHandler diag;
+            QList<QString> unrecognized;
+            QList<QString> semanticallyWrong;
+            diag.checkUnrecognizedSettings(nullptr, &unrecognized);
+            diag.checkSemantics(nullptr, &semanticallyWrong);
+            QSettings raw(QSettings::IniFormat,
+                          QSettings::UserScope,
+                          qApp->organizationName(),
+                          qApp->applicationName());
+            QString report = QStringLiteral("config file: %1\n")
+                               .arg(raw.fileName());
+            report += QStringLiteral("hasError=%1\n")
+                        .arg(diag.hasError() ? "true" : "false");
+            report += QStringLiteral("unrecognized (%1):\n")
+                        .arg(unrecognized.size());
+            for (const QString& key : unrecognized) {
+                report += QStringLiteral("  - %1\n").arg(key);
+            }
+            report += QStringLiteral("bad value (%1):\n")
+                        .arg(semanticallyWrong.size());
+            for (const QString& key : semanticallyWrong) {
+                report += QStringLiteral("  - %1 = %2\n")
+                            .arg(key, raw.value(key).toString());
+            }
+            report += QStringLiteral("all keys:\n");
+            for (const QString& key : raw.allKeys()) {
+                report += QStringLiteral("  %1 = %2\n")
+                            .arg(key, raw.value(key).toString());
+            }
+            // Reproduce what the config window / capture toolbar does: look up
+            // the shortcut of every iterable tool button.
+            report += QStringLiteral("shortcut lookups:\n");
+            for (const CaptureTool::Type& t :
+                 CaptureToolButton::getIterableButtonTypes()) {
+                const QString key = QVariant::fromValue(t).toString();
+                const QString value = diag.shortcut(key);
+                report += QStringLiteral("  %1 -> '%2' (hasError=%3)\n")
+                            .arg(key,
+                                 value,
+                                 diag.hasError() ? "true" : "false");
+            }
+            QFile out(QDir::tempPath() + QStringLiteral("/aishot-config-diag.txt"));
+            if (out.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+                out.write(report.toUtf8());
+                out.close();
+            }
+            qWarning().noquote() << report;
+            return 0;
+        }
+
         auto c = Flameshot::instance();
         FlameshotDaemon::start();
 
@@ -269,6 +348,18 @@ int main(int argc, char* argv[])
         dbus.registerObject(QStringLiteral("/"), c);
         dbus.registerService(QStringLiteral("org.flameshot.Flameshot"));
 #endif
+        if (aiWeb) {
+            // Diagnostic entry point: open the Web mode shortly after startup.
+            QTimer::singleShot(500, c, &Flameshot::openWebMode);
+        }
+        if (aiSmoke) {
+            // Give the first page time to load, then replay a second send.
+            QTimer::singleShot(9000, c, &Flameshot::runWebSmokeTest);
+        }
+        if (escDiag) {
+            // Let the page load and count as "open", then exercise Escape.
+            QTimer::singleShot(6000, c, &Flameshot::runEscDiagnostic);
+        }
         return qApp->exec();
     }
 

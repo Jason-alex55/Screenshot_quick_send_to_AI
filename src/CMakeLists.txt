@@ -6,6 +6,7 @@ find_package(
         Gui
         Widgets
         Network
+        Sql
         Svg
         LinguistTools
 )
@@ -107,6 +108,7 @@ if(MSVC)
 endif()
 
 add_subdirectory(cli)
+add_subdirectory(ai)
 add_subdirectory(config)
 add_subdirectory(core)
 add_subdirectory(utils)
@@ -193,6 +195,7 @@ target_link_libraries(
         project_options
         Qt${QT_VERSION_MAJOR}::Svg
         Qt${QT_VERSION_MAJOR}::Network
+        Qt${QT_VERSION_MAJOR}::Sql
         Qt${QT_VERSION_MAJOR}::Widgets
         QtColorWidgets
 )
@@ -201,6 +204,17 @@ target_link_libraries(
         flameshot
         Qt${QT_VERSION_MAJOR}::DBus
 )
+endif()
+
+# WebView2 is Windows-only. Keep its headers and libraries out of other
+# platforms' targets.
+if (WIN32)
+    set(WEBVIEW2_ROOT "${CMAKE_SOURCE_DIR}/external/WebView2")
+    target_include_directories(flameshot PRIVATE "${WEBVIEW2_ROOT}/include")
+    target_link_libraries(
+        flameshot
+        "${WEBVIEW2_ROOT}/x64/WebView2LoaderStatic.lib"
+    )
 endif()
 
 if (USE_KDSINGLEAPPLICATION)
@@ -300,7 +314,6 @@ endif ()
 target_compile_definitions(flameshot PRIVATE APP_PREFIX="${CMAKE_INSTALL_PREFIX}")
 target_compile_definitions(flameshot PRIVATE APP_VERSION="v${PROJECT_VERSION}")
 #target_compile_definitions(flameshot PRIVATE QAPPLICATION_CLASS=QApplication)
-target_compile_definitions(flameshot PRIVATE FLAMESHOT_APP_VERSION_URL="${GIT_API_URL}")
 # Enable easier debugging of screenshot capture mode
 if (FLAMESHOT_DEBUG_CAPTURE)
     target_compile_definitions(flameshot PRIVATE FLAMESHOT_DEBUG_CAPTURE)
@@ -427,6 +440,35 @@ if (WIN32)
                 COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_BINARY_DIR}/windeployqt_stuff/translations
                 COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_BINARY_DIR}/src/translations
                 ${CMAKE_BINARY_DIR}/windeployqt_stuff/translations)
+
+        # PathInfo::translationsPaths() only looks in <exe dir>/translations on
+        # Windows. Without this copy a binary started from the build tree never
+        # finds a .qm file and always comes up in English, whatever
+        # uiLanguage says.
+        add_custom_command(
+                TARGET flameshot
+                POST_BUILD
+                COMMAND ${CMAKE_COMMAND} -E make_directory
+                        $<TARGET_FILE_DIR:flameshot>/translations
+                COMMAND ${CMAKE_COMMAND} -E copy_directory
+                        ${CMAKE_BINARY_DIR}/src/translations
+                        $<TARGET_FILE_DIR:flameshot>/translations)
+
+        # Qt's own catalogue (standard dialog buttons: OK / Cancel / Save /
+        # Yes / No) is loaded from QLibraryInfo::TranslationsPath, which in a
+        # deployed layout is <exe dir>/translations. The qt_zh_CN.qm shipped
+        # with Qt 6.9 is a 99-byte stub, the real strings live in
+        # qtbase_zh_CN.qm, so ship that one under the name Qt looks for.
+        get_filename_component(WINDEPLOYQT_DIR "${WINDEPLOYQT_EXE}" DIRECTORY)
+        set(QT_ZH_CN_CATALOG "${WINDEPLOYQT_DIR}/../translations/qtbase_zh_CN.qm")
+        if(EXISTS "${QT_ZH_CN_CATALOG}")
+            add_custom_command(
+                    TARGET flameshot
+                    POST_BUILD
+                    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                            "${QT_ZH_CN_CATALOG}"
+                            $<TARGET_FILE_DIR:flameshot>/translations/qt_zh_CN.qm)
+        endif()
 
         install(DIRECTORY ${CMAKE_BINARY_DIR}/windeployqt_stuff/ DESTINATION bin)
 

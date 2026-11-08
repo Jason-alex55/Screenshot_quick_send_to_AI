@@ -96,6 +96,18 @@
         <source>Set the Arrow as the paint tool</source>
         <translation>选择箭头作为绘画工具</translation>
     </message>
+    <message>
+        <source>Arrow style:</source>
+        <translation>箭头样式：</translation>
+    </message>
+    <message>
+        <source>Default</source>
+        <translation>默认</translation>
+    </message>
+    <message>
+        <source>Curved</source>
+        <translation>弧形</translation>
+    </message>
 </context>
 <context>
     <name>BlurTool</name>
@@ -295,6 +307,10 @@ Press Space to open the side panel.</source>
         <location filename="../../src/widgets/capture/capturewidget.cpp" line="1215"/>
         <source>Tool Settings</source>
         <translation>工具设置</translation>
+    </message>
+    <message>
+        <source>AIShot has lost focus. Keyboard shortcuts won't work until you click somewhere.</source>
+        <translation>AIShot 已失去焦点。在任意位置点击一下，快捷键才会恢复。</translation>
     </message>
 </context>
 <context>
@@ -651,6 +667,10 @@ Please solve them manually in the configuration file.</source>
         <location filename="../../src/config/configwindow.cpp" line="123"/>
         <source>&lt;b&gt;Configuration file has errors. Resolve them before continuing.&lt;/b&gt;</source>
         <translation>&lt;b&gt;配置文件存在错误。请在继续操作前进行处理。&lt;/b&gt;</translation>
+    </message>
+    <message>
+        <source>AI</source>
+        <translation>AI</translation>
     </message>
 </context>
 <context>
@@ -1445,6 +1465,46 @@ Please solve them manually in the configuration file.</source>
         <source>Bypass the freedesktop portal and use Qt&apos;s native X11 screen capture. Enable this if your window manager lacks xdg-desktop-portal (e.g. xmonad, i3). Only effective on X11; ignored on Wayland.</source>
         <translation>绕过 freedesktop 门户，改用 Qt 原生的 X11 屏幕捕获。如果你的窗口管理器没有 xdg-desktop-portal（例如 xmonad、i3），请启用此选项。仅在 X11 下生效，在 Wayland 上会被忽略。</translation>
     </message>
+    <message>
+        <source>Launch AIShot daemon (background process) when computer is booted</source>
+        <translation>开机时启动 AIShot 后台进程</translation>
+    </message>
+    <message>
+        <source>Take over Alt+A for AIShot</source>
+        <translation>由 AIShot 接管 Alt+A</translation>
+    </message>
+    <message>
+        <source>Register Alt+A only when enabled. Disable it to release the shortcut for other applications.</source>
+        <translation>仅在启用时注册 Alt+A。关闭后会把该快捷键让给其他程序。</translation>
+    </message>
+    <message>
+        <source>Draw outline around circle counter</source>
+        <translation>为圆形计数描边</translation>
+    </message>
+    <message>
+        <source>Draw a contrasting ring around the counter bubble so it stays visible on any background</source>
+        <translation>在计数气泡外画一圈对比色描边，使其在任何背景上都清晰可见</translation>
+    </message>
+    <message>
+        <source>Capture active monitor in X11 and Windows (skip monitor selection)</source>
+        <translation>在 X11 和 Windows 上截取当前活动显示器（跳过显示器选择）</translation>
+    </message>
+    <message>
+        <source>Automatically capture the monitor where the cursor is located instead of showing the monitor selection dialog. This feature is not supported on macOS and Wayland.</source>
+        <translation>自动截取光标所在的显示器，不再弹出显示器选择对话框。macOS 和 Wayland 不支持该功能。</translation>
+    </message>
+    <message>
+        <source>Use native fullscreen for capture overlay</source>
+        <translation>截图界面使用系统原生全屏</translation>
+    </message>
+    <message>
+        <source>Use macOS native fullscreen mode for the capture overlay. When disabled (default), the overlay avoids the fullscreen desktop animation.</source>
+        <translation>截图界面使用 macOS 原生全屏模式。关闭（默认值）时，截图界面会避开全屏桌面的切换动画。</translation>
+    </message>
+    <message>
+        <source>Use legacy X11 screenshot method</source>
+        <translation>使用旧版 X11 截图方式</translation>
+    </message>
 </context>
 <context>
     <name>HistoryWidget</name>
@@ -1787,6 +1847,10 @@ Please solve them manually in the configuration file.</source>
         <source>Available shortcuts in the screen capture mode.</source>
         <translation type="vanished">屏幕捕捉模式中的可用快捷键。</translation>
     </message>
+    <message>
+        <source>AIShot v</source>
+        <translation>AIShot v</translation>
+    </message>
 </context>
 <context>
     <name>InvertTool</name>
@@ -1835,6 +1899,12 @@ Please solve them manually in the configuration file.</source>
 Click to select</source>
         <translation>显示器 %1: %2
 点击以选择</translation>
+    </message>
+    <message>
+        <source>Monitor %1: %2
+Click or press %1 to select</source>
+        <translation>显示器 %1：%2
+点击或按 %1 选择</translation>
     </message>
 </context>
 <context>
@@ -2380,6 +2450,10 @@ You may need to escape the &apos;#&apos; sign as in &apos;\#FFF&apos;</source>
         <source>Change the tool&apos;s thickness</source>
         <translation type="vanished">改变工具的厚度</translation>
     </message>
+    <message>
+        <source>Per default runs AIShot in the background and adds a tray icon for configuration.</source>
+        <translation>默认在后台运行 AIShot，并添加一个用于配置的托盘图标。</translation>
+    </message>
 </context>
 <context>
     <name>RectangleTool</name>
@@ -2554,6 +2628,22 @@ You may need to escape the &apos;#&apos; sign as in &apos;\#FFF&apos;</source>
         <source>Scaling screenshot to: %1 %2</source>
         <translation>正在将截图缩放至：%1 %2</translation>
     </message>
+    <message>
+        <source>The `org.freedesktop.portal.Screenshot` request failed: %1</source>
+        <translation>`org.freedesktop.portal.Screenshot` 请求失败：%1</translation>
+    </message>
+    <message>
+        <source>The xdg-desktop-portal backend did not respond If you are on wayland make sure an xdg-desktop-portal backend for your desktop is installed and properly configured.
+ 
+If on X11 enable Legacy X11 method in the General Settings</source>
+        <translation>xdg-desktop-portal 后端无响应。如果你使用 Wayland，请确认已为你的桌面安装并正确配置 xdg-desktop-portal 后端。
+ 
+如果使用 X11，请在“通用设置”中启用旧版 X11 方式</translation>
+    </message>
+    <message>
+        <source>Screenshot portal unavailable, using direct X11 capture</source>
+        <translation>截图门户不可用，改用直接 X11 截屏</translation>
+    </message>
 </context>
 <context>
     <name>SecondaryInstanceWidget</name>
@@ -2628,6 +2718,18 @@ You may need to escape the &apos;#&apos; sign as in &apos;\#FFF&apos;</source>
         <location filename="../../src/config/setshortcutwidget.cpp" line="55"/>
         <source>Flameshot must be restarted for changes to take effect.</source>
         <translation>火焰截图必须重新启动以使修改生效。</translation>
+    </message>
+    <message>
+        <source>Hold the modifier keys (Ctrl / Alt / Shift / Win) and press one more key, for example Alt and then B. The combination is registered when you release that key.</source>
+        <translation>先按住修饰键（Ctrl / Alt / Shift / Win），再按一个普通键，例如先按住 Alt 再按 B；松开这个键就会记录下这个组合键。</translation>
+    </message>
+    <message>
+        <source>The new shortcut works immediately, no restart needed.</source>
+        <translation>新快捷键立即生效，无需重启。</translation>
+    </message>
+    <message>
+        <source>Waiting for a key...</source>
+        <translation>等待按键……</translation>
     </message>
 </context>
 <context>
@@ -2799,6 +2901,24 @@ You may need to escape the &apos;#&apos; sign as in &apos;\#FFF&apos;</source>
         <location filename="../../src/config/shortcutswidget.cpp" line="215"/>
         <source>Screenshot history</source>
         <translation>屏幕截图历史</translation>
+    </message>
+    <message>
+        <source>Close Active Pinned Window</source>
+        <translation>关闭当前贴图窗口</translation>
+    </message>
+    <message>
+        <source>Restore default shortcuts</source>
+        <translation>恢复默认快捷键</translation>
+    </message>
+    <message>
+        <source>Drop every custom key binding and go back to the shipped defaults.</source>
+        <translation>清除所有自定义按键，回到内置的默认值。</translation>
+    </message>
+    <message>
+        <source>Reset every shortcut to its default value?
+Custom key bindings will be lost.</source>
+        <translation>把所有快捷键恢复为默认值？
+自定义的按键设置将会丢失。</translation>
     </message>
 </context>
 <context>
@@ -2980,6 +3100,10 @@ You may need to escape the &apos;#&apos; sign as in &apos;\#FFF&apos;</source>
         <source>Flameshot Info</source>
         <translation>火焰截图消息</translation>
     </message>
+    <message>
+        <source>AIShot Info</source>
+        <translation>AIShot 提示</translation>
+    </message>
 </context>
 <context>
     <name>TextConfig</name>
@@ -3094,6 +3218,10 @@ You may need to escape the &apos;#&apos; sign as in &apos;\#FFF&apos;</source>
         <source>&amp;Open Save Path</source>
         <translation>打开保存路径(&amp;O)</translation>
     </message>
+    <message>
+        <source>Open AI &amp;Web Chat</source>
+        <translation>打开 AI 网页对话(&amp;W)</translation>
+    </message>
 </context>
 <context>
     <name>UIcolorEditor</name>
@@ -3131,6 +3259,14 @@ You may need to escape the &apos;#&apos; sign as in &apos;\#FFF&apos;</source>
         <source>Click on this button to set the edition mode of the contrast color.</source>
         <translation>点击按钮设置对比色。</translation>
     </message>
+    <message>
+        <source>Hex for Main Color</source>
+        <translation>主色十六进制值</translation>
+    </message>
+    <message>
+        <source>Hex for Contrast Color</source>
+        <translation>对比色十六进制值</translation>
+    </message>
 </context>
 <context>
     <name>UndoTool</name>
@@ -3166,6 +3302,10 @@ You may need to escape the &apos;#&apos; sign as in &apos;\#FFF&apos;</source>
         <location filename="../../src/widgets/updatenotificationwidget.cpp" line="145"/>
         <source>Update</source>
         <translation>更新</translation>
+    </message>
+    <message>
+        <source>New AIShot version %1 is available</source>
+        <translation>AIShot 新版本 %1 已发布</translation>
     </message>
 </context>
 <context>
@@ -3268,6 +3408,15 @@ You may need to escape the &apos;#&apos; sign as in &apos;\#FFF&apos;</source>
         <location filename="../../src/config/visualseditor.cpp" line="142"/>
         <source>Flameshot must be restarted to apply these changes!</source>
         <translation>必须重启Flameshot后才能应用这些改动！</translation>
+    </message>
+    <message>
+        <source>AIShot must be restarted to apply these changes!</source>
+        <translation>需要重启 AIShot 才能应用这些更改！</translation>
+    </message>
+
+    <message>
+        <source>Drag an entry up or down to change the order of the buttons in the capture toolbar.</source>
+        <translation>按住某一行上下拖动，即可调整按钮在截图工具栏中的左右顺序。</translation>
     </message>
 </context>
 <context>
@@ -3427,6 +3576,127 @@ You may need to escape the &apos;#&apos; sign as in &apos;\#FFF&apos;</source>
         <location filename="../../build/_deps/qtcolorwidgets-src/src/QtColorWidgets/swatch.cpp" line="864"/>
         <source>%1 (%2)</source>
         <translation>%1 (%2)</translation>
+    </message>
+</context>
+<context>
+    <name>AISearchTool</name>
+    <message>
+        <source>AI Search</source>
+        <translation>AI 搜索</translation>
+    </message>
+    <message>
+        <source>Analyze the screenshot with AI</source>
+        <translation>用 AI 分析截图</translation>
+    </message>
+</context>
+<context>
+    <name>AiConfigWidget</name>
+    <message>
+        <source>&lt;b&gt;AI Chat (API)&lt;/b&gt; — send screenshots to any OpenAI-compatible service by API key. Enable it to add the "AI Chat" tab.</source>
+        <translation>&lt;b&gt;AI 对话（API）&lt;/b&gt; — 用 API Key 把截图发送给任何兼容 OpenAI 的服务。启用后会新增“AI 对话”标签页。</translation>
+    </message>
+    <message>
+        <source>Enable AI Chat (API) transport</source>
+        <translation>启用 AI 对话（API）通道</translation>
+    </message>
+    <message>
+        <source>sk-...</source>
+        <translation>sk-...</translation>
+    </message>
+    <message>
+        <source>API Key:</source>
+        <translation>API Key：</translation>
+    </message>
+    <message>
+        <source>https://api.deepseek.com (no trailing /chat/completions)</source>
+        <translation>https://api.deepseek.com（不要带 /chat/completions）</translation>
+    </message>
+    <message>
+        <source>Base URL:</source>
+        <translation>接口地址：</translation>
+    </message>
+    <message>
+        <source>deepseek-flash</source>
+        <translation>deepseek-flash</translation>
+    </message>
+    <message>
+        <source>Model:</source>
+        <translation>模型：</translation>
+    </message>
+    <message>
+        <source>&lt;b&gt;Web providers&lt;/b&gt; — sign in to use the DeepSeek / Doubao web chat. These are used when their tab is the leftmost tab.</source>
+        <translation>&lt;b&gt;网页服务&lt;/b&gt; — 登录后即可使用 DeepSeek / 豆包网页版对话。仅当对应标签页排在最左侧时，才会作为默认发送目标。</translation>
+    </message>
+    <message>
+        <source>Sign in to DeepSeek</source>
+        <translation>登录 DeepSeek</translation>
+    </message>
+    <message>
+        <source>Sign in to Doubao (豆包)</source>
+        <translation>登录豆包</translation>
+    </message>
+    <message>
+        <source>AI Chat is disabled. Enable it to add the "AI Chat" tab and use the API transport. (Restart AIShot to apply the tab change.)</source>
+        <translation>AI 对话已禁用。启用后会新增“AI 对话”标签页并使用 API 通道。（需重启 AIShot 才能应用标签变化。）</translation>
+    </message>
+    <message>
+        <source>API transport is configured. Drag the "AI Chat" tab to the leftmost position to use it as the default send target.</source>
+        <translation>API 通道已配置。把“AI 对话”标签页拖到最左侧，即可作为默认发送目标。</translation>
+    </message>
+    <message>
+        <source>No API key set yet. Enter an API key above to enable the "AI Chat" (API) transport.</source>
+        <translation>尚未设置 API Key。在上方填入 API Key 即可启用“AI 对话”（API）通道。</translation>
+    </message>
+    <message>
+        <source>API key is too long (max 512 characters). Not saved.</source>
+        <translation>API Key 过长（最多 512 个字符），未保存。</translation>
+    </message>
+    <message>
+        <source>Base URL must be a plain HTTPS endpoint without user info or query, e.g. https://api.deepseek.com. Not saved.</source>
+        <translation>接口地址必须是纯 HTTPS 端点，不能包含用户信息或查询参数，例如 https://api.deepseek.com。未保存。</translation>
+    </message>
+</context>
+<context>
+    <name>AiConversationWindow</name>
+    <message>
+        <source>AIShot AI Chat</source>
+        <translation>AIShot AI 对话</translation>
+    </message>
+    <message>
+        <source>Ask a follow-up question about the screenshot...</source>
+        <translation>就这张截图继续追问……</translation>
+    </message>
+    <message>
+        <source>Send</source>
+        <translation>发送</translation>
+    </message>
+    <message>
+        <source>AI Chat</source>
+        <translation>AI 对话</translation>
+    </message>
+    <message>
+        <source>Pin</source>
+        <translation>置顶</translation>
+    </message>
+    <message>
+        <source>Refresh</source>
+        <translation>刷新</translation>
+    </message>
+    <message>
+        <source>
+[Error] %1
+</source>
+        <translation>
+[出错] %1
+</translation>
+    </message>
+    <message>
+        <source>
+[Cancelled]
+</source>
+        <translation>
+[已取消]
+</translation>
     </message>
 </context>
 </TS>

@@ -10,6 +10,7 @@
 #include <QDebug>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QFileSystemWatcher>
 #include <QKeySequence>
 #include <QMap>
@@ -36,9 +37,11 @@ bool verifyLaunchFile()
     QSettings bootUpSettings(
       "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run",
       QSettings::NativeFormat);
-    bool res =
-      bootUpSettings.value("Flameshot").toString() ==
+    const QString appPath =
       QDir::toNativeSeparators(QCoreApplication::applicationFilePath());
+    const QString startupValue = bootUpSettings.value("AIShot").toString();
+    bool res = startupValue ==
+               QStringLiteral("\"%1\" --start-in-tray").arg(appPath);
 #endif
     return res;
 }
@@ -88,6 +91,7 @@ static QMap<class QString, QSharedPointer<ValueHandler>>
     OPTION("squareMagnifier"             ,Bool               ( false         )),
     OPTION("autoCloseIdleDaemon"         ,Bool               ( false         )),
     OPTION("startupLaunch"               ,Bool               ( false         )),
+    OPTION("takeoverAltA"                ,Bool               ( true          )),
     OPTION("showStartupLaunchMessage"    ,Bool               ( true          )),
     OPTION("showQuitPrompt"              ,Bool               ( false         )),
     OPTION("copyURLAfterUpload"          ,Bool               ( true          )),
@@ -198,7 +202,7 @@ static QMap<QString, QSharedPointer<KeySequence>> recognizedShortcuts = {
     SHORTCUT("TYPE_MOVE_DOWN"           ,   "Down"                  ),
     SHORTCUT("TYPE_COMMIT_CURRENT_TOOL" ,   "Ctrl+Return"           ),
 #if defined(Q_OS_WIN)
-    SHORTCUT("TAKE_SCREENSHOT"          ,   "Meta+Shift+x"          ),
+    SHORTCUT("TAKE_SCREENSHOT"          ,   "Alt+A"                 ),
 #endif
 #if defined(Q_OS_MACOS)
     SHORTCUT("TYPE_DELETE_CURRENT_TOOL" ,   "Backspace"             ),
@@ -211,6 +215,13 @@ static QMap<QString, QSharedPointer<KeySequence>> recognizedShortcuts = {
     SHORTCUT("TYPE_SIZEINCREASE"        ,                           ),
     SHORTCUT("TYPE_SIZEDECREASE"        ,                           ),
     SHORTCUT("TYPE_CIRCLECOUNT"         ,                           ),
+    // AIShot: the AI search button is click-only, so it has no default key.
+    // The entry still has to exist: ConfigHandler::assertKeyRecognized() sets
+    // the global "configuration has an error" state for any key that is not
+    // listed here, and the config window / capture toolbar look up the shortcut
+    // of every iterable tool button. Without this line, opening Configuration
+    // disables every setting and reports a config file error.
+    SHORTCUT("TYPE_AISEARCH"            ,                           ),
     SHORTCUT("TYPE_CLOSE_ACTIVE_PIN_WINDOW"      ,   "Ctrl+Q"                ),
 };
 // clang-format on
@@ -224,7 +235,7 @@ ConfigHandler::ConfigHandler()
                qApp->organizationName(),
                qApp->applicationName())
 #else
-  : m_settings(qApp->applicationDirPath() + "/flameshot.ini",
+  : m_settings(qApp->applicationDirPath() + "/aishot.ini",
                QSettings::IniFormat)
 #endif
 {
@@ -341,21 +352,25 @@ void ConfigHandler::setStartupLaunch(const bool start)
     if (start) {
         QString app_path =
           QDir::toNativeSeparators(QCoreApplication::applicationFilePath());
-        bootUpSettings.setValue("Flameshot", app_path);
+        bootUpSettings.setValue(
+          "AIShot", QStringLiteral("\"%1\" --start-in-tray").arg(app_path));
 
         // set application workdir
-        bootUpPath.beginGroup("flameshot.exe");
+        bootUpPath.beginGroup(QFileInfo(app_path).fileName());
         bootUpPath.setValue("Path", QCoreApplication::applicationDirPath());
         bootUpPath.endGroup();
 
     } else {
-        bootUpSettings.remove("Flameshot");
+        bootUpSettings.remove("AIShot");
 
         // remove application workdir
-        bootUpPath.beginGroup("flameshot.exe");
+        bootUpPath.beginGroup(
+          QFileInfo(QCoreApplication::applicationFilePath()).fileName());
         bootUpPath.remove("");
         bootUpPath.endGroup();
     }
+    bootUpSettings.sync();
+    bootUpPath.sync();
 #endif
 }
 
@@ -824,6 +839,11 @@ void ConfigHandler::assertKeyRecognized(const QString& key) const
             .arg(key)
             .toStdString());
 #else
+        // AIShot: name the offending key. Without this the only symptom is a
+        // generic "the configuration contains an error" banner, which sends
+        // everyone hunting through the .ini for a problem that is in the code.
+        qWarning().noquote() << "ConfigHandler: unrecognized key" << key
+                             << "- error state set";
         setErrorState(true);
 #endif
     }

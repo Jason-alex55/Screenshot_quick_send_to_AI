@@ -5,6 +5,8 @@
 
 #include "widgets/capture/capturetoolbutton.h"
 #include <QListWidget>
+#include <QPixmap>
+#include <QStyleOptionViewItem>
 
 class ButtonListView : public QListWidget
 {
@@ -21,9 +23,55 @@ private slots:
 protected:
     void initButtonList();
 
+    // Rows are reordered by hand instead of using Qt's drag and drop: the user
+    // wants to see the rows swap places *while* dragging, which the built-in
+    // InternalMove (drop indicator + move on release) does not do.
+    void mousePressEvent(QMouseEvent* event) override;
+    void mouseMoveEvent(QMouseEvent* event) override;
+    void mouseReleaseEvent(QMouseEvent* event) override;
+
+    // Both the empty slot and the row that follows the cursor are painted here,
+    // right after the list itself. An item delegate could not do it: paints that
+    // never reached the screen were observed with a delegate override, while the
+    // same painter call from paintEvent() works.
+    void paintEvent(QPaintEvent* event) override;
+
+    // A row that is selected gets the system highlight colour underneath it and
+    // a focus rectangle around it. This list is only ever dragged or ticked, so
+    // both are dropped here: they are the only thing that ever painted colour
+    // into a row, and after a drop they stayed behind as leftover paint.
+    void initViewItemOption(QStyleOptionViewItem* option) const override;
+
 private:
     QList<CaptureTool::Type> m_listButtons;
-    QMap<QString, CaptureTool::Type> m_buttonTypeByName;
 
+    // True while the rows are rebuilt/reordered from code, so the change
+    // signals do not write the config back.
+    bool m_applyingOrder = false;
+
+    // Drag state for the live reordering.
+    QListWidgetItem* m_pressItem = nullptr;
+    QPoint m_pressPos;
+    Qt::CheckState m_pressState = Qt::Unchecked;
+    bool m_dragMoved = false;
+
+    // Live drag: the row under the cursor is painted on top of the list, the
+    // slot it came from stays blank, and rows only swap once the cursor has
+    // crossed the middle of a neighbour.
+    bool m_dragging = false;
+    QPixmap m_dragPixmap;
+    QPoint m_dragTopLeft;
+    QPoint m_grabOffset;
+
+    void beginDrag(const QPoint& pos);
+    void updateDrag(const QPoint& pos);
+    void relocateRow(const QPoint& pos);
+    void endDrag();
+    void cancelDrag();
+    void paintDragOverlay(QPainter& painter);
+
+    QListWidgetItem* createRow(CaptureTool::Type type, bool checked);
+    QList<int> currentRowOrder() const;
+    void syncOrderFromView();
     void updateActiveButtons(QListWidgetItem*);
 };

@@ -8,6 +8,7 @@
 class FileNameEditor;
 class ShortcutsWidget;
 class GeneralConf;
+class AiConfigWidget;
 class QFileSystemWatcher;
 class VisualsEditor;
 class QWidget;
@@ -38,6 +39,9 @@ private:
 
     VisualsEditor* m_visuals;
     QWidget* m_visualsTab;
+
+    AiConfigWidget* m_aiConfig;
+    QWidget* m_aiConfigTab;
 
     void initErrorIndicator(QWidget* tab, QWidget* widget);
 };

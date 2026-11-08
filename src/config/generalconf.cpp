@@ -34,6 +34,9 @@ GeneralConf::GeneralConf(QWidget* parent)
     initScrollArea();
 
     initAutostart();
+#if defined(Q_OS_WIN)
+    initTakeoverAltA();
+#endif
     initAutoCloseIdleDaemon();
     initShowTrayIcon();
     initShowDesktopNotification();
@@ -93,6 +96,9 @@ void GeneralConf::_updateComponents(bool allowEmptySavePath)
     m_sysNotifications->setChecked(config.showDesktopNotification());
     m_abortNotifications->setChecked(config.showAbortNotification());
     m_autostart->setChecked(config.startupLaunch());
+#if defined(Q_OS_WIN)
+    m_takeoverAltA->setChecked(config.takeoverAltA());
+#endif
     m_saveAfterCopy->setChecked(config.saveAfterCopy());
     m_copyPathAfterSave->setChecked(config.copyPathAfterSave());
     m_antialiasingPinZoom->setChecked(config.antialiasingPinZoom());
@@ -191,6 +197,13 @@ void GeneralConf::autostartChanged(bool checked)
 {
     ConfigHandler().setStartupLaunch(checked);
 }
+
+#if defined(Q_OS_WIN)
+void GeneralConf::takeoverAltAChanged(bool checked)
+{
+    ConfigHandler().setTakeoverAltA(checked);
+}
+#endif
 
 void GeneralConf::importConfiguration()
 {
@@ -435,12 +448,28 @@ void GeneralConf::initAutostart()
 {
     m_autostart = new QCheckBox(tr("Launch in background at startup"), this);
     m_autostart->setToolTip(tr(
-      "Launch Flameshot daemon (background process) when computer is booted"));
+      "Launch AIShot daemon (background process) when computer is booted"));
     m_scrollAreaLayout->addWidget(m_autostart);
 
     connect(
       m_autostart, &QCheckBox::clicked, this, &GeneralConf::autostartChanged);
 }
+
+#if defined(Q_OS_WIN)
+void GeneralConf::initTakeoverAltA()
+{
+    m_takeoverAltA =
+      new QCheckBox(tr("Take over Alt+A for AIShot"), this);
+    m_takeoverAltA->setToolTip(tr(
+      "Register Alt+A only when enabled. Disable it to release the shortcut "
+      "for other applications."));
+    m_scrollAreaLayout->addWidget(m_takeoverAltA);
+    connect(m_takeoverAltA,
+            &QCheckBox::clicked,
+            this,
+            &GeneralConf::takeoverAltAChanged);
+}
+#endif
 
 void GeneralConf::initShowStartupLaunchMessage()
 {

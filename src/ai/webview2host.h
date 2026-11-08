@@ -1,0 +1,144 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 AIShot Contributors
+
+#pragma once
+
+#include <QElapsedTimer>
+#include <QWidget>
+
+#ifdef Q_OS_WIN
+
+#include <wrl.h>
+
+struct ICoreWebView2;
+struct ICoreWebView2Controller;
+struct ICoreWebView2Environment;
+
+// Embeds a WebView2 control inside a Qt widget. The controller owns a native
+// child HWND that is kept in sync with the widget's geometry and DPI.
+//
+// READ FIRST: src/ai/docs/INVARIANTS.md
+// The embedded renderer dies permanently if its host window is ever hidden, and
+// it drops CDP commands if it does not believe it is the foreground tab. Both
+// were real, user-visible blank-screen bugs. This class therefore has no hide /
+// suspend / resume entry point on purpose - only restoreSurface().
+class WebView2Host : public QWidget
+{
+    Q_OBJECT
+
+public:
+    explicit WebView2Host(const QString& userDataFolder,
+                          QWidget* parent = nullptr);
+    ~WebView2Host() override;
+
+    // Navigate the embedded view to `url`.
+    void navigate(const QString& url);
+
+    // Reload the current page (used to recover a blank/stale renderer).
+    void reload();
+
+    // Execute JavaScript in the page. No-op if the view is not ready.
+    void executeScript(const QString& script);
+
+    // Inject `filePath` into the page's file input via the Chrome DevTools
+    // Protocol (DOM.setFileInputFiles). This is the reliable, officially
+    // supported way to attach a local file to a web page, bypassing the
+    // browser's restriction on programmatic file input values.
+    // Returns immediately; the result is delivered via fileInjected().
+    void injectFile(const QString& filePath);
+
+    // Force Chromium to re-composite the page after the host window was
+    // hidden and shown again (e.g. a QTabWidget tab switch). Called before
+    // injecting a screenshot into a reused tab so the page is visibly alive.
+    // Optional manual API: the normal flow no longer calls it.
+    void forceRepaint();
+
+    // Tell the page it is the foreground tab (CDP Page.bringToFront). This is
+    // the browser-side "tab activated" step that WebView2 does not perform on
+    // its own; without it a page that was covered by another tab stays in the
+    // hidden lifecycle state and its renderer stops servicing CDP commands.
+    // Does NOT navigate, reload or discard the DOM.
+    void activatePage();
+
+    // The top-level host window was moved without changing the control bounds
+    // (e.g. parked offscreen for a screen capture). WebView2 must be told, or
+    // its composition origin / occlusion bookkeeping points at the old place
+    // and the surface stays blank after being moved back.
+    void notifyHostMoved();
+
+    // Re-arm the control after the *top-level* window came back from a
+    // minimize or an offscreen park. Re-applies position, real bounds and
+    // foreground-tab state so Chromium composite the page again.
+    //
+    // NOTE: there is deliberately no "hide" counterpart. Calling
+    // ICoreWebView2Controller::put_IsVisible(FALSE) - and equally just hiding
+    // the host HWND - permanently kills CDP responsiveness for that renderer
+    // on this runtime (measured 2026-11-08). The host window is therefore
+    // never hidden: closing the chat window parks it offscreen instead.
+    void restoreSurface();
+
+    // Diagnostic: ask the renderer for a PNG of the current page and save it.
+    // Only the renderer can produce this, so a saved non-blank file proves the
+    // page is alive and painted (and not just "the window is on screen").
+    void capturePageTo(const QString& filePath);
+
+signals:
+    // Emitted once the control is ready to accept navigation.
+    void ready();
+    // Emitted when a page navigation completes.
+    void navigationCompleted(const QString& url);
+    // Emitted after injectFile() completes, with the CDP result JSON.
+    void fileInjected(const QString& resultJson);
+
+protected:
+    void resizeEvent(QResizeEvent* event) override;
+    void showEvent(QShowEvent* event) override;
+    void hideEvent(QHideEvent* event) override;
+
+private:
+    void createController();
+    void resizeController();
+    bool isAllowedInjectionTarget() const;
+    void setFileInputFiles(const QString& filePath,
+                           const QString& nodeId);
+    void findAndInject(const QString& filePath, int retriesLeft);
+
+    QString m_userDataFolder;
+    QString m_pendingUrl;
+    QString m_expectedHost;        // host of the URL passed to navigate()
+    bool m_repaintPending = false; // coalesce repeated forceRepaint() calls
+    Microsoft::WRL::ComPtr<ICoreWebView2Environment> m_environment;
+    Microsoft::WRL::ComPtr<ICoreWebView2Controller> m_controller;
+    Microsoft::WRL::ComPtr<ICoreWebView2> m_webView;
+    // Bumped on every injection attempt so a late CDP completion or watchdog
+    // from a superseded attempt can be recognised and dropped.
+    quint64 m_injectTicket = 0;
+    // Timestamp of the last hide -> show of the top-level host window. A
+    // freshly re-shown control needs a moment to allocate a new composition
+    // surface; CDP DOM commands sent into that window are dropped.
+    QElapsedTimer m_reshownAt;
+};
+
+#else
+class WebView2Host : public QWidget
+{
+    Q_OBJECT
+public:
+    explicit WebView2Host(const QString&, QWidget* parent = nullptr)
+      : QWidget(parent)
+    {}
+    void navigate(const QString&) {}
+    void reload() {}
+    void executeScript(const QString&) {}
+    void injectFile(const QString&) {}
+    void forceRepaint() {}
+    void activatePage() {}
+    void notifyHostMoved() {}
+    void restoreSurface() {}
+    void capturePageTo(const QString&) {}
+signals:
+    void ready();
+    void navigationCompleted(const QString& url);
+    void fileInjected(const QString& resultJson);
+};
+#endif

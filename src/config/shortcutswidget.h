@@ -11,6 +11,7 @@
 
 class SetShortcutDialog;
 class QCheckBox;
+class QPushButton;
 class QTableWidget;
 class QVBoxLayout;
 
@@ -22,6 +23,7 @@ public:
 
 private:
     void initInfoTable();
+    void initResetButton();
 #if (defined(Q_OS_MACOS))
     const QString& nativeOSHotKeyText(const QString& text);
 #endif

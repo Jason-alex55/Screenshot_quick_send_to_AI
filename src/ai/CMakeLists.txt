@@ -1,0 +1,20 @@
+target_sources(
+  flameshot
+  PRIVATE
+  captureaicoordinator.h
+  captureaicoordinator.cpp
+  provideradapter.cpp
+  mockprovideradapter.h
+  mockprovideradapter.cpp
+  openaiadapter.h
+  openaiadapter.cpp
+  aisettings.h
+  aisettings.cpp
+  aiconversationwindow.h
+  aiconversationwindow.cpp
+  historyrepository.h
+  historyrepository.cpp
+  webview2host.h
+  webview2host.cpp
+  webprovideradapter.h
+  webprovideradapter.cpp)

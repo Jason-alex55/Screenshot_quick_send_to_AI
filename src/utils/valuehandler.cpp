@@ -331,8 +331,17 @@ QVariant ButtonList::process(const QVariant& val)
 {
     auto intButtons = val.value<QList<int>>();
     auto buttons = ButtonList::fromIntList(intButtons);
-    sortButtons(buttons);
-    return QVariant::fromValue(buttons);
+    // AIShot: keep the stored order. This used to be re-sorted by the built-in
+    // priority, which silently threw away the order the user set by dragging
+    // the rows in "Button Selection". Only drop duplicates, keeping the first
+    // occurrence.
+    QList<CaptureTool::Type> ordered;
+    for (const auto b : buttons) {
+        if (!ordered.contains(b)) {
+            ordered << b;
+        }
+    }
+    return QVariant::fromValue(ordered);
 }
 
 QVariant ButtonList::fallback()

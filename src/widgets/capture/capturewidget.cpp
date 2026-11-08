@@ -10,6 +10,7 @@
 // <http://www.gnu.org/licenses/old-licenses/library.txt>
 
 #include "capturewidget.h"
+#include "ai/ailogging.h"
 #include "config/cacheutils.h"
 #include "config/generalconf.h"
 #include "core/flameshot.h"
@@ -32,12 +33,20 @@
 #include <QCheckBox>
 #include <QDateTime>
 #include <QFontMetrics>
+#include <QHash>
 #include <QMessageBox>
 #include <QPaintEvent>
 #include <QPainter>
 #include <QScreen>
 #include <QShortcut>
+#include <QShowEvent>
 #include <QWindow>
+
+#if defined(Q_OS_WIN)
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#endif
 
 #if !defined(DISABLE_UPDATE_CHECKER)
 #include "widgets/updatenotificationwidget.h"
@@ -47,6 +56,52 @@
 
 auto const MOUSE_WHEEL_TRESHOLD = 60;
 
+#if defined(Q_OS_WIN)
+// AIShot: Escape escape-hatch.
+//
+// Rationale (measured 2026-11-08): relying on Qt's QShortcut is not enough.
+// The capture is a Qt widget, so its shortcut only fires while ITS window owns
+// keyboard focus. The AI chat window stays WS_VISIBLE off-screen (it must, see
+// src/ai/docs/INVARIANTS.md) and its embedded WebView2 child HWND keeps Win32
+// keyboard focus; in those runs not a single Qt key event reached the capture,
+// so Escape looked completely dead.
+//
+// A WH_KEYBOARD_LL hook does not care who owns focus: it sees the keystroke
+// before it is dispatched anywhere. It is installed only while a capture is on
+// screen and removed the moment it closes, so it never affects normal use.
+namespace {
+QPointer<CaptureWidget> g_escapeTarget;
+HHOOK g_escapeHook = nullptr;
+
+LRESULT CALLBACK escapeHookProc(int code, WPARAM wParam, LPARAM lParam)
+{
+    if (code == HC_ACTION && g_escapeTarget &&
+        (wParam == WM_KEYDOWN || wParam == WM_SYSKEYDOWN)) {
+        const auto* info = reinterpret_cast<const KBDLLHOOKSTRUCT*>(lParam);
+        if (info && info->vkCode == VK_ESCAPE) {
+            CaptureWidget* target = g_escapeTarget.data();
+            // debug level: only written with AISHOT_AI_DEBUG=1, used by the
+            // unattended hook test to prove the hook really fires.
+            AiLog::debug(QStringLiteral(
+                           "Escape hook: observed VK_ESCAPE (visible=%1)")
+                           .arg(target && target->isVisible() ? "true"
+                                                             : "false"));
+            // A visible "really quit?" dialog owns Escape itself.
+            if (target && target->isVisible() &&
+                !target->escapeBelongsToDialog()) {
+                AiLog::info(QStringLiteral(
+                  "Escape hook: VK_ESCAPE -> leaving the capture"));
+                QMetaObject::invokeMethod(
+                  target, "deleteToolWidgetOrClose", Qt::QueuedConnection);
+                return 1; // swallow: the capture owns the keyboard
+            }
+        }
+    }
+    return CallNextHookEx(g_escapeHook, code, wParam, lParam);
+}
+} // namespace
+#endif
+
 // CaptureWidget is the main component used to capture the screen. It contains
 // an area of selection with its respective buttons.
 
@@ -54,7 +109,9 @@ auto const MOUSE_WHEEL_TRESHOLD = 60;
 
 CaptureWidget::CaptureWidget(const CaptureRequest& req,
                              bool fullScreen,
-                             QWidget* parent)
+                             QWidget* parent,
+                             const QPixmap& reuseSnapshot,
+                             QScreen* reuseScreen)
   : QWidget(parent)
   , m_toolSizeByKeyboard(0)
   , m_mouseIsClicked(false)
@@ -84,6 +141,7 @@ CaptureWidget::CaptureWidget(const CaptureRequest& req,
 {
     m_undoStack.setUndoLimit(ConfigHandler().undoLimit());
     m_context.circleCount = 1;
+    m_createdMs = QDateTime::currentMSecsSinceEpoch();
 
     // Base config of the widget
     m_eventFilter = new HoverEventFilter(this);
@@ -121,15 +179,31 @@ CaptureWidget::CaptureWidget(const CaptureRequest& req,
         } else {
             preSelectedMonitor = -1;
         }
-        m_context.screenshot =
-          grabber.grabEntireDesktop(ok, preSelectedMonitor);
-        if (!ok) {
-            // Error already logged in ScreenGrabber
-            this->close();
+        if (reuseSnapshot.isNull()) {
+            m_context.screenshot =
+              grabber.grabEntireDesktop(ok, preSelectedMonitor);
+            if (!ok) {
+                // Error already logged in ScreenGrabber
+                this->close();
+            }
+            selectedScreen = grabber.getSelectedScreen();
+        } else {
+            // Replacing an overlay that is still on screen: reuse its grab.
+            // A fresh grab would photograph the old overlay (it covers every
+            // pixel), and skipping it also closes the visible gap between the
+            // two overlays.
+            m_context.screenshot = reuseSnapshot;
+            selectedScreen = reuseScreen != nullptr
+                               ? reuseScreen
+                               : QGuiAppCurrentScreen().currentScreen();
+            AiLog::info(
+              QStringLiteral("capture: reusing the previous grab (%1x%2), no "
+                             "re-grab")
+                .arg(reuseSnapshot.width())
+                .arg(reuseSnapshot.height()));
         }
         m_context.origScreenshot = m_context.screenshot;
 
-        selectedScreen = grabber.getSelectedScreen();
 
 #if defined(Q_OS_WIN)
 #if !defined(FLAMESHOT_DEBUG_CAPTURE)
@@ -303,6 +377,8 @@ CaptureWidget::CaptureWidget(const CaptureRequest& req,
 
 CaptureWidget::~CaptureWidget()
 {
+    // AIShot: never leave a global keyboard hook behind.
+    removeEscapeHook();
 #if defined(Q_OS_MACOS)
     for (QWidget* widget : qApp->topLevelWidgets()) {
         QString className(widget->metaObject()->className());
@@ -335,10 +411,18 @@ void CaptureWidget::initButtons()
 {
     auto allButtonTypes = CaptureToolButton::getIterableButtonTypes();
     auto visibleButtonTypes = m_config.buttons();
-    if ((m_context.request.tasks() == CaptureRequest::NO_TASK) ||
-        (m_context.request.tasks() == CaptureRequest::PRINT_GEOMETRY)) {
+    const auto requestTasks = m_context.request.tasks();
+    if (requestTasks == CaptureRequest::PRINT_GEOMETRY) {
+        // Only the geometry is printed, there is nothing to accept.
         allButtonTypes.removeOne(CaptureTool::TYPE_ACCEPT);
         visibleButtonTypes.removeOne(CaptureTool::TYPE_ACCEPT);
+    } else if (requestTasks == CaptureRequest::NO_TASK) {
+        // AIShot: a normal GUI capture keeps the ✓ button. Upstream removed it
+        // here, so enabling "Accept" in the button-selection list had no visible
+        // effect - the button was created and then dropped before layout. In
+        // this mode the ✓ finishes the capture and puts it on the clipboard
+        // (see AcceptTool::pressed).
+        // Save / Copy / Pin stay available as well.
     } else {
         // Remove irrelevant buttons from both lists
         for (auto* buttonList : { &allButtonTypes, &visibleButtonTypes }) {
@@ -352,6 +436,7 @@ void CaptureWidget::initButtons()
         }
     }
     QVector<CaptureToolButton*> vectorButtons;
+    QHash<CaptureTool::Type, CaptureToolButton*> buttonByType;
 
     // Add all buttons but hide those that were disabled in the Interface config
     // This will allow keyboard shortcuts for those buttons to work
@@ -403,8 +488,18 @@ void CaptureWidget::initButtons()
                         this,
                         &CaptureWidget::handleButtonRightClick);
             }
+        }
+        buttonByType.insert(t, b);
+    }
 
-            vectorButtons << b;
+    // AIShot: lay the buttons out in the order chosen in "Button Selection"
+    // instead of the hard-coded buttonTypeOrder. Buttons that are not enabled
+    // are still created (hidden) above, so their shortcuts keep working.
+    vectorButtons.clear();
+    for (const CaptureTool::Type t : visibleButtonTypes) {
+        auto* button = buttonByType.value(t, nullptr);
+        if (button != nullptr && !vectorButtons.contains(button)) {
+            vectorButtons << button;
         }
     }
     m_buttonHandler->setButtons(vectorButtons);
@@ -499,6 +594,49 @@ QPixmap CaptureWidget::pixmap()
     return m_context.selectedScreenshotArea();
 }
 
+QPixmap CaptureWidget::originalScreenshot() const
+{
+    return m_context.origScreenshot;
+}
+
+void CaptureWidget::markReplaced()
+{
+    m_beingReplaced = true;
+}
+
+bool CaptureWidget::waitingForFirstFrame() const
+{
+    return !m_replacedOverlay.isNull();
+}
+
+void CaptureWidget::closeReplacedOverlayAfterFirstPaint(CaptureWidget* previous)
+{
+    if (previous == nullptr) {
+        return;
+    }
+    m_replacedOverlay = previous;
+    // Safety net: if the first paint never arrives (window fully occluded), the
+    // old overlay must not stay on screen forever.
+    QPointer<CaptureWidget> guard(previous);
+    QTimer::singleShot(400, this, [this, guard]() {
+        if (m_replacedOverlay.isNull()) {
+            return;
+        }
+        m_replacedOverlay = nullptr;
+        AiLog::warn(QStringLiteral(
+          "capture: no first paint within 400 ms, closing the replaced "
+          "overlay anyway"));
+        if (guard) {
+            guard->close();
+        }
+    });
+}
+
+QImage CaptureWidget::editedSelectionImage() const
+{
+    return m_context.selectedScreenshotArea().toImage();
+}
+
 // Finish whatever the current tool is doing, if there is a current active
 // tool.
 bool CaptureWidget::commitCurrentTool()
@@ -558,34 +696,86 @@ bool CaptureWidget::promptQuit()
     return m_quitPrompt->exec() == QMessageBox::Yes;
 }
 
+bool CaptureWidget::escapeBelongsToDialog() const
+{
+    return m_quitPrompt && m_quitPrompt->isVisible();
+}
+
+void CaptureWidget::installEscapeHook()
+{
+#if defined(Q_OS_WIN)
+    // Always claim the hook for the newest capture: when Alt+A replaces an
+    // overlay, the old widget is still alive (and still owns the hook) while
+    // the new one is being shown.
+    g_escapeTarget = this;
+    if (g_escapeHook) {
+        return;
+    }
+    g_escapeHook = SetWindowsHookExW(
+      WH_KEYBOARD_LL, escapeHookProc, GetModuleHandleW(nullptr), 0);
+    if (g_escapeHook) {
+        AiLog::info(QStringLiteral("Escape hook: installed"));
+    } else {
+        AiLog::warn(QStringLiteral("Escape hook: SetWindowsHookEx failed, err=%1")
+                      .arg(static_cast<qulonglong>(GetLastError())));
+        g_escapeTarget = nullptr;
+    }
+#endif
+}
+
+void CaptureWidget::removeEscapeHook()
+{
+#if defined(Q_OS_WIN)
+    if (g_escapeTarget != this) {
+        // A newer capture took the hook over; leaving it alone keeps Escape
+        // working for that one (replacing an overlay closes the old widget
+        // after the new one is already up).
+        return;
+    }
+    if (g_escapeHook) {
+        UnhookWindowsHookEx(g_escapeHook);
+        g_escapeHook = nullptr;
+        AiLog::info(QStringLiteral("Escape hook: removed"));
+    }
+    g_escapeTarget = nullptr;
+#endif
+}
+
+void CaptureWidget::showEvent(QShowEvent* event)
+{
+    QWidget::showEvent(event);
+    installEscapeHook();
+    if (isVisible()) {
+        // Qt-level focus is still worth having (typing, tab order, tooltips).
+        activateWindow();
+        raise();
+        setFocus(Qt::ActiveWindowFocusReason);
+    }
+    if (m_shownMs == 0) {
+        m_shownMs = QDateTime::currentMSecsSinceEpoch();
+    }
+}
+
 void CaptureWidget::deleteToolWidgetOrClose()
 {
-    if (m_activeButton != nullptr) {
-        uncheckActiveTool();
-    } else if (m_panel->activeLayerIndex() >= 0) {
-        // remove active tool selection
-        m_panel->setActiveLayer(-1);
-    } else if (m_panel->isVisible()) {
-        // hide panel if visible
-        m_panel->hide();
-    } else if (m_toolWidget) {
-        // delete toolWidget if exists
-        m_toolWidget->hide();
-        delete m_toolWidget;
-        m_toolWidget = nullptr;
-    } else if (m_colorPicker && m_colorPicker->isVisible()) {
-        m_colorPicker->hide();
-    } else {
-        // close CaptureWidget
-        if (m_config.showQuitPrompt()) {
-            // need to show prompt
-            if (m_quitPrompt->isHidden() && promptQuit()) {
-                close();
-            }
-        } else {
-            close();
-        }
+    // AIShot: Escape leaves the screenshot, whatever state the capture is in.
+    // It also dismisses the AI chat window (see captureCancelled below): one
+    // key press puts the user back on the desktop, with neither the capture
+    // overlay nor the chat window left behind.
+    //
+    // READ FIRST: src/ai/docs/INVARIANTS.md (Escape contract).
+    AiLog::info(QStringLiteral("Escape: leaving the capture and the AI window"));
+
+    // Keep honouring the user's "ask before quitting" preference; everything
+    // else is gone.
+    if (m_config.showQuitPrompt() && m_quitPrompt->isHidden() &&
+        !promptQuit()) {
+        return;
     }
+    // Emitted before close(): the destroyed() handler in Flameshot runs later
+    // and would otherwise restore the parked chat window instead of closing it.
+    emit captureCancelled();
+    close();
 }
 
 void CaptureWidget::releaseActiveTool()
@@ -624,6 +814,9 @@ void CaptureWidget::uncheckActiveTool()
 
 void CaptureWidget::closeEvent(QCloseEvent* event)
 {
+    // AIShot: drop the global Escape hook as soon as the capture starts
+    // closing, so it can never leak into normal use.
+    removeEscapeHook();
 #if !(defined(Q_OS_MACOS) || defined(Q_OS_WIN))
     /* GNOME copy problem workaround, copy
        operation seems to work only when there
@@ -778,9 +971,9 @@ void CaptureWidget::paintEvent(QPaintEvent* paintEvent)
     // draw inactive region
     drawInactiveRegion(&painter);
 
-    if (!isActiveWindow()) {
+    if (!m_beingReplaced && !isActiveWindow()) {
         drawErrorMessage(
-          tr("Flameshot has lost focus. Keyboard shortcuts won't "
+          tr("AIShot has lost focus. Keyboard shortcuts won't "
              "work until you click somewhere."),
           &painter);
     } else if (m_configError) {
@@ -789,6 +982,35 @@ void CaptureWidget::paintEvent(QPaintEvent* paintEvent)
         drawErrorMessage(tr("Configuration error resolved. Launch `flameshot "
                             "gui` again to apply it."),
                          &painter);
+    }
+
+    // Alt+A replaced an overlay: this widget has now painted its first frame,
+    // so the old overlay can go without the desktop showing through. Doing this
+    // from a timer instead raced with the paint - that is why the flash only
+    // happened "sometimes".
+    if (!m_firstFrameEmitted) {
+        m_firstFrameEmitted = true;
+        // Direct connection on purpose: the receiver raises this window (and
+        // takes the foreground) before the replaced overlay is closed below.
+        emit firstFramePainted();
+    }
+    if (!m_replacedOverlay.isNull()) {
+        QPointer<CaptureWidget> previous = m_replacedOverlay;
+        m_replacedOverlay = nullptr;
+        AiLog::info(QStringLiteral(
+                      "capture: first frame painted %1 ms after creation (%2 ms "
+                      "after show), closing the replaced overlay")
+                      .arg(QDateTime::currentMSecsSinceEpoch() - m_createdMs)
+                      .arg(m_shownMs == 0
+                             ? -1
+                             : QDateTime::currentMSecsSinceEpoch() -
+                                 m_shownMs));
+        QTimer::singleShot(0, this, [this, previous]() {
+            raise();
+            if (previous) {
+                previous->close();
+            }
+        });
     }
 }
 
@@ -1096,6 +1318,15 @@ void CaptureWidget::setToolSize(int size)
 
 void CaptureWidget::keyPressEvent(QKeyEvent* e)
 {
+    if (e->key() == Qt::Key_Escape) {
+        // The Escape QShortcut normally consumes this key, so reaching here
+        // means it did not fire (focus landed on the capture widget itself
+        // instead of a child). Escape must never be a no-op: close anyway.
+        AiLog::info(QStringLiteral(
+          "ESC: reached keyPressEvent, shortcut did not fire -> closing"));
+        deleteToolWidgetOrClose();
+        return;
+    }
     // If the key is a digit, change the tool size
     bool ok;
     int digit = e->text().toInt(&ok);
@@ -1363,6 +1594,11 @@ void CaptureWidget::initSelection()
     });
     connect(m_selection, &SelectionWidget::geometrySettled, this, [this]() {
         if (m_selection->isVisibleTo(this)) {
+            if (!m_aiSelectionCommitted && !m_context.selection.isEmpty()) {
+                m_aiSelectionCommitted = true;
+                emit selectionCommitted(
+                  m_context.origScreenshot.copy(m_context.selection).toImage());
+            }
             auto& req = m_context.request;
             if (req.tasks() & CaptureRequest::ACCEPT_ON_SELECT) {
                 req.removeTask(CaptureRequest::ACCEPT_ON_SELECT);
@@ -1466,6 +1702,14 @@ void CaptureWidget::handleToolSignal(CaptureTool::Request r)
                 m_panel->setActiveLayer(-1);
                 drawToolsData(false);
             }
+            break;
+        case CaptureTool::REQ_AI_SEARCH:
+            // Stay on screen: the overlay has to remain behind the
+            // (always-on-top) AI window so the user can keep looking at what
+            // was selected. Do NOT close() here - a leftover overlay no longer
+            // swallows the shortcut, because Flameshot::gui() replaces it with
+            // a fresh capture on the next Alt+A (INVARIANTS §2.5).
+            emit aiSearchRequested(editedSelectionImage());
             break;
         case CaptureTool::REQ_ADD_CHILD_WIDGET:
             if (!m_activeTool) {

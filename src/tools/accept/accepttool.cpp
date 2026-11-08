@@ -48,6 +48,16 @@ CaptureTool* AcceptTool::copy(QObject* parent)
 
 void AcceptTool::pressed(CaptureContext& context)
 {
+    // AIShot: in a normal GUI capture no export task is set, so finishing used
+    // to do literally nothing (Flameshot::exportCapture only handles the tasks
+    // it is given). The user-visible contract for the ✓ button is "I'm done,
+    // give me the shot" - put it on the clipboard, exactly like the Copy
+    // button does, without baking the selection UI into the image.
+    if (context.request.tasks() == CaptureRequest::NO_TASK) {
+        emit requestAction(REQ_CLEAR_SELECTION);
+        context.request.addTask(CaptureRequest::COPY);
+    }
+
     emit requestAction(REQ_CAPTURE_DONE_OK);
     if (context.request.tasks() & CaptureRequest::PIN) {
         QRect geometry = context.selection;

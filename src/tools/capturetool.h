@@ -51,6 +51,7 @@ public:
         TYPE_INVERT = 22,
         TYPE_ACCEPT = 23,
         TYPE_CANCEL = 24,
+        TYPE_AISEARCH = 25,
     };
     Q_ENUM(Type);
 
@@ -80,7 +81,9 @@ public:
         // decrease tool size for all tools
         REQ_DECREASE_TOOL_SIZE,
         // Commit the active tool.
-        REQ_COMMIT_CURRENT_TOOL
+        REQ_COMMIT_CURRENT_TOOL,
+        // Trigger AI search with the current edited canvas.
+        REQ_AI_SEARCH
     };
 
     explicit CaptureTool(QObject* parent = nullptr)

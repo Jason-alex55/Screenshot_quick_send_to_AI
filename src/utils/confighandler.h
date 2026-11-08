@@ -108,6 +108,7 @@ public:
                          setAllowMultipleGuiInstances,
                          bool)
     CONFIG_GETTER_SETTER(autoCloseIdleDaemon, setAutoCloseIdleDaemon, bool)
+    CONFIG_GETTER_SETTER(takeoverAltA, setTakeoverAltA, bool)
     CONFIG_GETTER_SETTER(showStartupLaunchMessage,
                          setShowStartupLaunchMessage,
                          bool)

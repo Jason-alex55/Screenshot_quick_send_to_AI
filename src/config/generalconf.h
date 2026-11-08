@@ -44,6 +44,9 @@ private slots:
     void allowMultipleGuiInstancesChanged(bool checked);
     void autoCloseIdleDaemonChanged(bool checked);
     void autostartChanged(bool checked);
+#if defined(Q_OS_WIN)
+    void takeoverAltAChanged(bool checked);
+#endif
     void historyConfirmationToDelete(bool checked);
     void uploadHistoryMaxChanged(int max);
     void undoLimit(int limit);
@@ -78,6 +81,9 @@ private:
     void initAntialiasingPinZoom();
     void initAutoCloseIdleDaemon();
     void initAutostart();
+#if defined(Q_OS_WIN)
+    void initTakeoverAltA();
+#endif
 #if !defined(DISABLE_UPDATE_CHECKER)
     void initCheckForUpdates();
 #endif
@@ -136,6 +142,9 @@ private:
     QCheckBox* m_allowMultipleGuiInstances;
     QCheckBox* m_autoCloseIdleDaemon;
     QCheckBox* m_autostart;
+#if defined(Q_OS_WIN)
+    QCheckBox* m_takeoverAltA;
+#endif
     QCheckBox* m_showStartupLaunchMessage;
     QCheckBox* m_showQuitPrompt;
     QCheckBox* m_copyURLAfterUpload;

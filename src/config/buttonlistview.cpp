@@ -5,97 +5,441 @@
 #include "tools/toolfactory.h"
 #include "utils/confighandler.h"
 
+#include <QApplication>
 #include <QListWidgetItem>
-#include <algorithm>
+#include <QMouseEvent>
+#include <QPaintEvent>
+#include <QPainter>
+#include <QScrollBar>
+#include <QSet>
+
+namespace {
+// Distance the cursor has to travel before a press turns into a reorder drag.
+int dragThreshold()
+{
+    return qMax(QApplication::startDragDistance(), 6);
+}
+} // namespace
 
 ButtonListView::ButtonListView(QWidget* parent)
   : QListWidget(parent)
 {
     setMouseTracking(true);
     setFlow(QListWidget::TopToBottom);
+    setSelectionMode(QAbstractItemView::SingleSelection);
+    setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
+
     initButtonList();
     updateComponents();
     connect(
       this, &QListWidget::itemClicked, this, &ButtonListView::reverseItemCheck);
+    // Ticking the check box itself changes the state natively (Qt's item
+    // delegate does that); keep the config in sync with that path too.
+    connect(this,
+            &QListWidget::itemChanged,
+            this,
+            [this](QListWidgetItem*) {
+                if (!m_applyingOrder && !m_dragging) {
+                    syncOrderFromView();
+                }
+            });
+}
+
+QListWidgetItem* ButtonListView::createRow(CaptureTool::Type type,
+                                           bool checked)
+{
+    ToolFactory factory;
+    CaptureTool* tool = factory.CreateTool(type);
+
+    auto* item = new QListWidgetItem();
+    // when the background is lighter than gray, it uses the white icons
+    const QColor bgColor = this->palette().color(QWidget::backgroundRole());
+    item->setIcon(tool->icon(bgColor, false));
+    item->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable |
+                   Qt::ItemIsUserCheckable);
+    item->setForeground(this->palette().color(QWidget::foregroundRole()));
+    item->setText(tool->name());
+    item->setToolTip(tool->description());
+    item->setData(Qt::UserRole, static_cast<int>(type));
+    item->setCheckState(checked ? Qt::Checked : Qt::Unchecked);
+    tool->deleteLater();
+
+    addItem(item);
+    return item;
 }
 
 void ButtonListView::initButtonList()
 {
-    ToolFactory factory;
-    auto listTypes = CaptureToolButton::getIterableButtonTypes();
-
-    for (const CaptureTool::Type t : listTypes) {
-        CaptureTool* tool = factory.CreateTool(t);
-
-        // add element to the local map
-        m_buttonTypeByName.insert(tool->name(), t);
-
-        // init the menu option
-        auto* m_buttonItem = new QListWidgetItem(this);
-
-        // when the background is lighter than gray, it uses the white icons
-        QColor bgColor = this->palette().color(QWidget::backgroundRole());
-        m_buttonItem->setIcon(tool->icon(bgColor, false));
-
-        m_buttonItem->setFlags(Qt::ItemIsUserCheckable);
-        QColor foregroundColor =
-          this->palette().color(QWidget::foregroundRole());
-        m_buttonItem->setForeground(foregroundColor);
-
-        m_buttonItem->setText(tool->name());
-        m_buttonItem->setToolTip(tool->description());
-        tool->deleteLater();
+    for (const CaptureTool::Type t :
+         CaptureToolButton::getIterableButtonTypes()) {
+        createRow(t, false);
     }
+}
+
+QList<int> ButtonListView::currentRowOrder() const
+{
+    QList<int> order;
+    order.reserve(count());
+    for (int i = 0; i < count(); ++i) {
+        order << item(i)->data(Qt::UserRole).toInt();
+    }
+    return order;
 }
 
 void ButtonListView::updateActiveButtons(QListWidgetItem* item)
 {
-    CaptureTool::Type bType = m_buttonTypeByName[item->text()];
-    if (item->checkState() == Qt::Checked) {
-        // Refactored to avoid external sort: insert into the correct position
-        using bt = CaptureTool::Type;
-        auto it = std::lower_bound(
-          m_listButtons.begin(), m_listButtons.end(), bType, [](bt a, bt b) {
-              return CaptureToolButton::getPriorityByButton(a) <
-                     CaptureToolButton::getPriorityByButton(b);
-          });
-        m_listButtons.insert(it, bType);
-    } else {
-        m_listButtons.removeOne(bType);
+    Q_UNUSED(item)
+    syncOrderFromView();
+}
+
+void ButtonListView::syncOrderFromView()
+{
+    if (m_applyingOrder) {
+        return;
     }
-    ConfigHandler().setButtons(m_listButtons);
+
+    QList<CaptureTool::Type> order;
+    for (int i = 0; i < count(); ++i) {
+        auto* row = item(i);
+        if (row->checkState() != Qt::Checked) {
+            continue;
+        }
+        order << static_cast<CaptureTool::Type>(
+          row->data(Qt::UserRole).toInt());
+    }
+
+    if (order == m_listButtons) {
+        return;
+    }
+    m_listButtons = order;
+    ConfigHandler().setButtons(order);
 }
 
 void ButtonListView::reverseItemCheck(QListWidgetItem* item)
 {
-    if (item->checkState() == Qt::Checked) {
-        item->setCheckState(Qt::Unchecked);
-    } else {
-        item->setCheckState(Qt::Checked);
+    if (m_dragMoved) {
+        // The press ended a reorder drag, not a click on the check box. Save the
+        // order here: this runs inside the base class' release handler, before
+        // mouseReleaseEvent() gets control back.
+        m_dragMoved = false;
+        syncOrderFromView();
+        return;
     }
-    updateActiveButtons(item);
+    if (item == nullptr || item != m_pressItem) {
+        return;
+    }
+    if (item->checkState() != m_pressState) {
+        // The click landed on the check box indicator, which Qt toggles by
+        // itself; toggling again here would cancel it out.
+        return;
+    }
+
+    m_applyingOrder = true;
+    item->setCheckState(m_pressState == Qt::Checked ? Qt::Unchecked
+                                                    : Qt::Checked);
+    m_applyingOrder = false;
+    syncOrderFromView();
+}
+
+void ButtonListView::mousePressEvent(QMouseEvent* event)
+{
+    if (event->button() == Qt::LeftButton) {
+        m_pressItem = itemAt(event->pos());
+        m_pressPos = event->pos();
+        m_pressState = m_pressItem ? m_pressItem->checkState() : Qt::Unchecked;
+        m_dragMoved = false;
+    }
+    QListWidget::mousePressEvent(event);
+}
+
+void ButtonListView::mouseMoveEvent(QMouseEvent* event)
+{
+    const bool leftHeld = event->buttons() & Qt::LeftButton;
+    if (!leftHeld || m_pressItem == nullptr) {
+        QListWidget::mouseMoveEvent(event);
+        return;
+    }
+    if (!m_dragging) {
+        if ((event->pos() - m_pressPos).manhattanLength() < dragThreshold()) {
+            QListWidget::mouseMoveEvent(event);
+            return;
+        }
+        beginDrag(event->pos());
+    }
+
+    updateDrag(event->pos());
+    event->accept();
+}
+
+void ButtonListView::mouseReleaseEvent(QMouseEvent* event)
+{
+    const bool wasDragging = m_dragging;
+    if (wasDragging) {
+        endDrag();
+    }
+    QListWidget::mouseReleaseEvent(event);
+    // Rows are only ever ticked or dragged; a row left selected would keep the
+    // system highlight colour (pink on this machine) and its focus rectangle.
+    // Dropping the selection here covers the plain click as well, not just the
+    // drag, and repaint() makes sure the tint is gone right away.
+    clearSelection();
+    setCurrentItem(nullptr);
+    viewport()->repaint();
+    if (m_dragMoved) {
+        syncOrderFromView();
+    }
+    m_pressItem = nullptr;
+    m_dragMoved = false;
+}
+
+// ---------------------------------------------------------------------------
+// Live drag
+//
+// The row being dragged is grabbed into a pixmap; while the mouse moves that
+// pixmap is painted on top of the list, and the slot the row came from is
+// painted as an empty outline. Everything happens in paintEvent(), after the
+// list has drawn itself: no second window, no item delegate.
+// ---------------------------------------------------------------------------
+
+void ButtonListView::beginDrag(const QPoint& pos)
+{
+    if (m_pressItem == nullptr) {
+        return;
+    }
+    const QRect rect = visualItemRect(m_pressItem);
+    if (!rect.isValid()) {
+        m_pressItem = nullptr;
+        return;
+    }
+
+    // The press selected this row, and a selected row is rendered on top of the
+    // system highlight colour. Drop that state *before* grabbing, so the colour
+    // never ends up inside the floating copy; grab() re-renders the row, it does
+    // not copy pixels off the screen.
+    clearSelection();
+    setCurrentItem(nullptr);
+
+    m_dragPixmap = viewport()->grab(rect);
+
+    m_dragging = true;
+    m_dragMoved = true;
+    m_grabOffset = pos - rect.topLeft();
+    m_dragTopLeft = rect.topLeft();
+    viewport()->setCursor(Qt::ClosedHandCursor);
+    viewport()->update();
+}
+
+void ButtonListView::paintEvent(QPaintEvent* event)
+{
+    QListWidget::paintEvent(event);
+    if (!m_dragging) {
+        return;
+    }
+    QPainter painter(viewport());
+    paintDragOverlay(painter);
+}
+
+void ButtonListView::initViewItemOption(QStyleOptionViewItem* option) const
+{
+    QListWidget::initViewItemOption(option);
+    // Selection and focus are internal state only: the row must never be
+    // painted with the highlight colour or a focus rectangle around it.
+    option->state &=
+      ~(QStyle::State_Selected | QStyle::State_HasFocus);
+}
+
+void ButtonListView::paintDragOverlay(QPainter& painter)
+{
+    // 1. Blank out the slot the row came from, so it reads as an empty place.
+    if (m_pressItem != nullptr) {
+        const QRect slot = visualItemRect(m_pressItem);
+        if (slot.isValid()) {
+            // Use the colour the list actually paints its rows with, otherwise
+            // the blank slot turns into a visible block of a different shade.
+            const QColor background =
+              viewport()->palette().color(viewport()->backgroundRole());
+            painter.fillRect(slot, background);
+            QPen pen(palette().color(QPalette::Mid));
+            pen.setStyle(Qt::DashLine);
+            painter.setPen(pen);
+            painter.setBrush(Qt::NoBrush);
+            painter.drawRoundedRect(QRectF(slot).adjusted(3, 3, -3, -3), 3, 3);
+        }
+    }
+
+    // 2. The floating copy, following the cursor.
+    if (m_dragPixmap.isNull()) {
+        return;
+    }
+    painter.drawPixmap(m_dragTopLeft, m_dragPixmap);
+    const QSize logical = m_dragPixmap.deviceIndependentSize().toSize();
+    painter.setPen(QPen(palette().color(QPalette::Mid), 1));
+    painter.setBrush(Qt::NoBrush);
+    painter.drawRect(QRect(m_dragTopLeft, logical).adjusted(0, 0, -1, -1));
+}
+
+void ButtonListView::relocateRow(const QPoint& pos)
+{
+    if (m_pressItem == nullptr) {
+        return;
+    }
+    const int from = row(m_pressItem);
+    if (from < 0) {
+        return;
+    }
+
+    // Insertion point in the *current* row order, before the dragged row is
+    // taken out: above the middle of a row means "before it", below means
+    // "after it". That is what makes a neighbour only slide away once the
+    // floating copy has covered half of it.
+    int insertAt = -1;
+    if (QListWidgetItem* over = itemAt(pos)) {
+        const QRect rect = visualItemRect(over);
+        insertAt = row(over) + (pos.y() > rect.center().y() ? 1 : 0);
+    } else if (count() > 0) {
+        insertAt = (pos.y() < visualItemRect(item(0)).top()) ? 0 : count();
+    }
+    if (insertAt < 0) {
+        return;
+    }
+    if (insertAt > from) {
+        --insertAt; // the row is removed before it is re-inserted
+    }
+    if (insertAt == from) {
+        return;
+    }
+
+    m_applyingOrder = true;
+    QListWidgetItem* moved = takeItem(from);
+    insertItem(insertAt, moved);
+    m_applyingOrder = false;
+}
+
+void ButtonListView::updateDrag(const QPoint& pos)
+{
+    if (m_dragPixmap.isNull()) {
+        return;
+    }
+    viewport()->setCursor(Qt::ClosedHandCursor);
+    m_dragTopLeft = pos - m_grabOffset;
+
+    // Auto-scroll while the cursor sits near the top/bottom edge. Done before
+    // the row calculation so the row under the cursor is the post-scroll one.
+    QScrollBar* bar = verticalScrollBar();
+    if (pos.y() < 18) {
+        bar->setValue(bar->value() - 12);
+    } else if (pos.y() > viewport()->height() - 18) {
+        bar->setValue(bar->value() + 12);
+    }
+
+    relocateRow(pos);
+    // Whole viewport: the previous position of the floating row has to be
+    // cleaned up as well.
+    viewport()->update();
+}
+
+void ButtonListView::endDrag()
+{
+    cancelDrag();
+    syncOrderFromView();
+}
+
+void ButtonListView::cancelDrag()
+{
+    m_dragging = false;
+    m_dragPixmap = QPixmap();
+    viewport()->unsetCursor();
+    // repaint(), not update(): the empty slot and the floating row are painted
+    // straight onto the viewport, and an asynchronous update left them behind
+    // on screen after the drop.
+    viewport()->repaint();
 }
 
 void ButtonListView::selectAll()
 {
-    ConfigHandler().setAllTheButtons();
+    // "Select all" must not throw away the order the user dragged the rows into:
+    // it only ticks everything. The resulting order is the current row order,
+    // i.e. the configured order followed by the buttons that were still off.
+    m_applyingOrder = true;
     for (int i = 0; i < this->count(); ++i) {
         QListWidgetItem* item = this->item(i);
         item->setCheckState(Qt::Checked);
     }
+    m_applyingOrder = false;
+    syncOrderFromView();
 }
 
 void ButtonListView::updateComponents()
 {
-    m_listButtons = ConfigHandler().buttons();
-    auto listTypes = CaptureToolButton::getIterableButtonTypes();
-    for (int i = 0; i < this->count(); ++i) {
-        QListWidgetItem* item = this->item(i);
-        auto elem = static_cast<CaptureTool::Type>(listTypes.at(i));
-        if (m_listButtons.contains(elem)) {
-            item->setCheckState(Qt::Checked);
-        } else {
-            item->setCheckState(Qt::Unchecked);
+    // Rebuilding the rows below invalidates the item pointers held by an
+    // in-flight drag, so drop the drag first.
+    if (m_dragging) {
+        cancelDrag();
+    }
+    m_pressItem = nullptr;
+    m_dragMoved = false;
+
+    // Deduplicated copy of the configured order.
+    QList<CaptureTool::Type> configured;
+    for (const CaptureTool::Type t : ConfigHandler().buttons()) {
+        if (!configured.contains(t)) {
+            configured << t;
         }
     }
+    m_listButtons = configured;
+
+    // Desired row order: the enabled buttons in their configured order first,
+    // then the remaining ones in the built-in order.
+    QList<int> desired;
+    for (const CaptureTool::Type t : configured) {
+        desired << static_cast<int>(t);
+    }
+    for (const CaptureTool::Type t :
+         CaptureToolButton::getIterableButtonTypes()) {
+        if (!configured.contains(t)) {
+            desired << static_cast<int>(t);
+        }
+    }
+
+    QList<int> currentChecked;
+    for (int i = 0; i < count(); ++i) {
+        if (item(i)->checkState() == Qt::Checked) {
+            currentChecked << item(i)->data(Qt::UserRole).toInt();
+        }
+    }
+    QList<int> desiredChecked;
+    for (const CaptureTool::Type t : configured) {
+        desiredChecked << static_cast<int>(t);
+    }
+
+    const QList<int> current = currentRowOrder();
+    const bool sameRows =
+      QSet<int>(current.begin(), current.end()) ==
+      QSet<int>(desired.begin(), desired.end());
+
+    // Rebuilding the rows is only needed when the stored order really changed
+    // (or the row set differs). Rebuilding on every config change would make the
+    // list jump around, and the config file is rewritten after every capture
+    // (draw colour, thickness ...).
+    if (!sameRows || currentChecked != desiredChecked) {
+        m_applyingOrder = true;
+        clear();
+        for (const int t : desired) {
+            const auto type = static_cast<CaptureTool::Type>(t);
+            createRow(type, configured.contains(type));
+        }
+        m_applyingOrder = false;
+        return;
+    }
+
+    // Same rows in the same order: only refresh the check marks.
+    m_applyingOrder = true;
+    for (int i = 0; i < count(); ++i) {
+        auto* row = item(i);
+        const auto t =
+          static_cast<CaptureTool::Type>(row->data(Qt::UserRole).toInt());
+        row->setCheckState(configured.contains(t) ? Qt::Checked
+                                                  : Qt::Unchecked);
+    }
+    m_applyingOrder = false;
 }

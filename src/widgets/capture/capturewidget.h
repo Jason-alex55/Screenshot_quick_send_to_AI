@@ -21,10 +21,12 @@
 #include "widgets/capture/selectionwidget.h"
 
 #include <QMessageBox>
+#include <QImage>
 #include <QPointer>
 #include <QTimer>
 #include <QUndoStack>
 #include <QWidget>
+#include <functional>
 
 class QLabel;
 class QPaintEvent;
@@ -48,12 +50,38 @@ class CaptureWidget : public QWidget
     Q_OBJECT
 
 public:
+    // reuseSnapshot / reuseScreen: pass the picture and screen of an overlay
+    // that is being replaced (Alt+A while a capture is still on screen). The
+    // old overlay still covers the desktop, so a fresh grab would photograph
+    // it - and skipping the grab also removes the gap in which the desktop
+    // shows through (the "screen flashes" report).
     explicit CaptureWidget(const CaptureRequest& req,
                            bool fullScreen = true,
-                           QWidget* parent = nullptr);
+                           QWidget* parent = nullptr,
+                           const QPixmap& reuseSnapshot = QPixmap(),
+                           QScreen* reuseScreen = nullptr);
     ~CaptureWidget();
 
     QPixmap pixmap();
+    // The untouched full-screen grab the overlay was built from.
+    QPixmap originalScreenshot() const;
+
+    // Alt+A replaces an overlay: hand the old one over here instead of closing
+    // it right away. It is closed from paintEvent() of this widget, i.e. only
+    // once the replacement has actually painted its first frame - closing on a
+    // timer instead raced with that paint, which is why the desktop flashed
+    // "sometimes" depending on event ordering.
+    void closeReplacedOverlayAfterFirstPaint(CaptureWidget* previous);
+
+    // Marks this overlay as "being replaced by a newer one": it stays in front
+    // (so the screen keeps showing a painted picture) until the replacement has
+    // painted, and it must not paint the "lost focus" hint while doing so.
+    void markReplaced();
+    // True between show() and the first paintEvent. Used to postpone the
+    // "grab the foreground" step: doing it earlier puts the still-empty window
+    // on top of the overlay it replaces.
+    bool waitingForFirstFrame() const;
+    QImage editedSelectionImage() const;
     void setCaptureToolObjects(const CaptureToolObjects& captureToolObjects);
 #if !defined(DISABLE_UPDATE_CHECKER)
     void showAppUpdateNotification(const QString& appLatestVersion,
@@ -67,6 +95,13 @@ public slots:
 signals:
     void colorChanged(const QColor& c);
     void toolSizeChanged(int size);
+    void selectionCommitted(const QImage& image);
+    void aiSearchRequested(const QImage& image);
+    // AIShot: the user aborted with Escape. Emitted right before close() so
+    // the owner can dismiss the AI chat window instead of restoring it.
+    void captureCancelled();
+    // Emitted once, right after the first frame has been painted.
+    void firstFramePainted();
 
 private slots:
     void undo();
@@ -98,7 +133,19 @@ public:
     void removeToolObject(int index = -1);
     void showxywh();
 
+    // AIShot: Escape must leave the capture no matter which window currently
+    // owns the keyboard. The Windows-level hook asks the widget first, so the
+    // "really quit?" dialog keeps its own Escape handling.
+    bool escapeBelongsToDialog() const;
+
+    // AIShot: global Escape interception. Public only so the unattended
+    // diagnostic can prove the hook fires without showing a fullscreen
+    // capture; normal code paths call them from showEvent/closeEvent.
+    void installEscapeHook();
+    void removeEscapeHook();
+
 protected:
+    void showEvent(QShowEvent* event) override;
     void paintEvent(QPaintEvent* paintEvent) override;
     void mousePressEvent(QMouseEvent* mouseEvent) override;
     void mouseMoveEvent(QMouseEvent* mouseEvent) override;
@@ -113,8 +160,8 @@ protected:
     void closeEvent(QCloseEvent* event) override;
 
 private:
-    void pushObjectsStateToUndoStack();
     void releaseActiveTool();
+    void pushObjectsStateToUndoStack();
     void uncheckActiveTool();
     int selectToolItemAtPos(const QPoint& pos);
     void showColorPicker(const QPoint& pos);
@@ -183,6 +230,15 @@ private:
     bool m_adjustmentButtonPressed;
     bool m_configError;
     bool m_configErrorResolved;
+    bool m_aiSelectionCommitted = false;
+
+    // Overlay this one replaces (Alt+A while a capture was on screen). Closed
+    // after the first paintEvent so the desktop is never uncovered.
+    QPointer<CaptureWidget> m_replacedOverlay;
+    bool m_beingReplaced = false;
+    bool m_firstFrameEmitted = false;
+    qint64 m_createdMs = 0;
+    qint64 m_shownMs = 0;
 
 #if !defined(DISABLE_UPDATE_CHECKER)
     UpdateNotificationWidget* m_updateNotificationWidget;

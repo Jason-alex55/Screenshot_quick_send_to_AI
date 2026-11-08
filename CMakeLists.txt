@@ -3,13 +3,12 @@ cmake_minimum_required(VERSION 3.22)
 
 set(FLAMESHOT_VERSION 15.0.0)
 
-# Flameshot-org
-set(GIT_API_URL "https://api.github.com/repos/flameshot-org/flameshot/releases/latest")
-
 project(
   flameshot
   VERSION ${FLAMESHOT_VERSION}
   LANGUAGES CXX)
+
+option(BUILD_AI_SELF_TEST "Build the AIShot M2 coordinator self-test" ON)
 set(PROJECT_NAME_CAPITALIZED "Flameshot")
 
 include(FetchContent)
@@ -65,7 +64,9 @@ endif()
 # Configuration options
 set(DEFAULT_USE_PORTABLE_CONFIG FALSE)
 if(WIN32)
-  set(DEFAULT_USE_PORTABLE_CONFIG TRUE)
+  # AIShot stores settings in the current user's profile, not beside the
+  # installed executable where standard users may not have write access.
+  set(DEFAULT_USE_PORTABLE_CONFIG FALSE)
   # For Windows RC file.
   add_definitions(-DFLAMESHOT_VERSION_MAJOR=${CMAKE_PROJECT_VERSION_MAJOR})
   add_definitions(-DFLAMESHOT_VERSION_MINOR=${CMAKE_PROJECT_VERSION_MINOR})
@@ -89,7 +90,9 @@ option(USE_KDSINGLEAPPLICATION "Use KDSingleApplication library" ON)
 option(USE_BUNDLED_KDSINGLEAPPLICATION "Use a bundled version of the KDSingleApplication library" ${USE_KDSINGLEAPPLICATION})
 option(USE_LAUNCHER_ABSOLUTE_PATH "Use absolute path for the desktop launcher" ON)
 option(USE_WAYLAND_CLIPBOARD "USE KF Gui Wayland Clipboard" OFF)
-option(DISABLE_UPDATE_CHECKER "Disable check for updates" OFF)
+# AIShot is distributed through explicit user-initiated downloads. Do not
+# compile the upstream update checker or its network request path.
+set(DISABLE_UPDATE_CHECKER ON CACHE BOOL "Disable check for updates" FORCE)
 option(ENABLE_IMGUR "Enable Imgur Uploader" OFF)
 
 if(ENABLE_IMGUR)
@@ -156,6 +159,10 @@ if(WIN32 OR APPLE)
 endif()
 
 add_subdirectory(src)
+if(BUILD_AI_SELF_TEST)
+  enable_testing()
+  add_subdirectory(tests)
+endif()
 
 # CPack
 set(CPACK_PACKAGE_VENDOR "flameshot-org")

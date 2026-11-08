@@ -16,8 +16,10 @@
 #include <QKeyEvent>
 #include <QLabel>
 #include <QMessageBox>
+#include <QPushButton>
 #include <QRect>
 #include <QScreen>
+#include <QSettings>
 #include <QStringList>
 #include <QTableWidget>
 #include <QVBoxLayout>
@@ -43,6 +45,7 @@ ShortcutsWidget::ShortcutsWidget(QWidget* parent)
 #endif
 
     initInfoTable();
+    initResetButton();
     connect(ConfigHandler::getInstance(),
             &ConfigHandler::fileChanged,
             this,
@@ -125,6 +128,40 @@ void ShortcutsWidget::populateInfoTable()
             item->setFlags(item->flags() ^ Qt::ItemIsEditable);
         }
     }
+}
+
+void ShortcutsWidget::initResetButton()
+{
+    auto* reset = new QPushButton(tr("Restore default shortcuts"), this);
+    reset->setToolTip(
+      tr("Drop every custom key binding and go back to the shipped defaults."));
+    reset->setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Fixed);
+    m_layout->addWidget(reset, 0, Qt::AlignHCenter);
+    connect(reset, &QPushButton::clicked, this, [this]() {
+        const auto answer = QMessageBox::question(
+          this,
+          tr("Restore default shortcuts"),
+          tr("Reset every shortcut to its default value?\n"
+             "Custom key bindings will be lost."),
+          QMessageBox::Yes | QMessageBox::No,
+          QMessageBox::No);
+        if (answer != QMessageBox::Yes) {
+            return;
+        }
+        // Every custom binding lives in the [Shortcuts] group; a shortcut with
+        // no entry falls back to its built-in default, so dropping the whole
+        // group is exactly "restore defaults". QSettings::remove("") clears all
+        // keys of the current group (and its sub groups).
+        QSettings settings(QSettings::IniFormat,
+                           QSettings::UserScope,
+                           qApp->organizationName(),
+                           qApp->applicationName());
+        settings.beginGroup(QStringLiteral("Shortcuts"));
+        settings.remove(QString());
+        settings.endGroup();
+        settings.sync();
+        populateInfoTable();
+    });
 }
 
 void ShortcutsWidget::onShortcutCellClicked(int row, int col)

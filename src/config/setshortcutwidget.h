@@ -8,6 +8,7 @@
 #include <QObject>
 
 class QVBoxLayout;
+class QLabel;
 
 class SetShortcutDialog : public QDialog
 {
@@ -27,8 +28,13 @@ private slots:
 
 private:
     void startCapture();
+    void updatePreview();
 
     QVBoxLayout* m_layout;
-    QString m_modifier;
+    QLabel* m_preview = nullptr;
     QKeySequence m_ks;
+    // Set once a real (non-modifier) key has been pressed. Releasing a modifier
+    // on its own must NOT confirm the dialog: that produced values like
+    // "Alt+" which are not valid shortcuts.
+    bool m_gotKey = false;
 };

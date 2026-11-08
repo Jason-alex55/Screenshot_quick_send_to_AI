@@ -93,6 +93,14 @@ void VisualsEditor::initWidgets()
             m_buttonList,
             &ButtonListView::selectAll);
     listLayout->addWidget(setAllButtons);
+
+    // AIShot: tell the user the rows can be dragged, and that the row order is
+    // what the capture toolbar uses.
+    auto* orderHint = new QLabel(
+      tr("Drag an entry up or down to change the order of the buttons in the "
+         "capture toolbar."));
+    orderHint->setWordWrap(true);
+    listLayout->addWidget(orderHint);
 }
 
 void VisualsEditor::initTranslations()
@@ -139,7 +147,7 @@ void VisualsEditor::initTranslations()
                 QMessageBox::information(
                   this,
                   tr("Configuration"),
-                  tr("Flameshot must be restarted to apply these changes!"));
+                  tr("AIShot must be restarted to apply these changes!"));
             });
 
     localLayout->addWidget(m_selectTranslation);

@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2017-2019 Alejandro Sirgo Rica & Contributors
 
 #include "configwindow.h"
+#include "config/aiconfigwidget.h"
 #include "config/configresolver.h"
 #include "config/filenameeditor.h"
 #include "config/generalconf.h"
@@ -89,6 +90,15 @@ ConfigWindow::ConfigWindow(QWidget* parent)
     shortcutsLayout->addWidget(m_shortcuts);
     m_tabWidget->addTab(
       m_shortcutsTab, QIcon(modifier + "shortcut.svg"), tr("Shortcuts"));
+
+    // AI (API key + web sign-in)
+    m_aiConfig = new AiConfigWidget();
+    m_aiConfigTab = new QWidget();
+    auto* aiConfigLayout = new QVBoxLayout(m_aiConfigTab);
+    m_aiConfigTab->setLayout(aiConfigLayout);
+    aiConfigLayout->addWidget(m_aiConfig);
+    m_tabWidget->addTab(
+      m_aiConfigTab, QIcon(modifier + "config.svg"), tr("AI"));
 
     // connect update sigslots
     connect(this,
