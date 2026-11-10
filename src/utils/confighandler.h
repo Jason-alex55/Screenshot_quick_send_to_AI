@@ -113,6 +113,12 @@ public:
                          setShowStartupLaunchMessage,
                          bool)
     CONFIG_GETTER_SETTER(showQuitPrompt, setShowQuitPrompt, bool)
+    // First-run onboarding. `welcomeShown` flips to true once the welcome
+    // wizard has been completed or explicitly dismissed; `defaultAiProvider`
+    // holds the provider id ("deepseek" / "doubao") whose tab is registered
+    // first, i.e. the default send target.
+    CONFIG_GETTER_SETTER(welcomeShown, setWelcomeShown, bool)
+    CONFIG_GETTER_SETTER(defaultAiProvider, setDefaultAiProvider, QString)
     CONFIG_GETTER_SETTER(contrastOpacity, setContrastOpacity, int)
     CONFIG_GETTER_SETTER(copyURLAfterUpload, setCopyURLAfterUpload, bool)
     CONFIG_GETTER_SETTER(historyConfirmationToDelete,

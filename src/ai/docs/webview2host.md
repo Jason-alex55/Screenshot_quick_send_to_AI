@@ -29,13 +29,18 @@ WebView2Host(const QString& userDataFolder,   // 隔离的 User Data Folder（�
 | `restoreSurface()` | 窗口从离屏 / 最小化回来后重新武装控件：`NotifyParentWindowPositionChanged` → `put_Bounds(真实尺寸)` → `activatePage` → `forceRepaint`。**没有对应的 hide 方法** |
 | `forceRepaint()` | 可选的手动强制重合成（一次 bounds 抖动）；`restoreSurface()` 内部会调用 |
 | `capturePageTo(const QString& path)` | 诊断用：CDP `Page.captureScreenshot` 把 renderer 侧 PNG 落盘，用于证明页面真的画出来了 |
+| `currentUrl() const` | 当前文档 URL（`get_Source`）。地址栏用它显示，未导航时为空 |
 
 ## 信号
 
 | 信号 | 说明 |
 |---|---|
 | `ready()` | 控制器创建完成，可接受导航 |
+| `navigationStarted(const QString& url)` | 导航开始（`NavigationStarting`）。标签页据此显示旋转加载圈；SPA 的 pushState 也会触发 |
 | `navigationCompleted(const QString& url)` | 页面导航完成（`get_Source` 取 URL） |
+| `sourceChanged(const QString& url)` | 文档 URL 变化（`SourceChanged`），含 SPA 路由切换。地址栏刷新用 |
+| `faviconChanged(const QPixmap&)` | 站点图标（`ICoreWebView2_15::add_FaviconChanged` + `GetFavicon(PNG)`）。旧 runtime 没有 `_15` 时不会触发，调用方必须保留内置兜底 |
+| `newWindowRequested(const QString& url)` | 页面请求新窗口（`target="_blank"`、`window.open()`、Ctrl+点击、页面内搜索提交）。回调里**先 `put_Handled(TRUE)` 取消系统窗口**再发此信号；`url` 为空表示 `about:blank` 脚本弹窗（已被丢弃，不发信号） |
 | `fileInjected(const QString& resultJson)` | `injectFile` 完成，返回 CDP 结果 JSON |
 
 ## 内部实现要点

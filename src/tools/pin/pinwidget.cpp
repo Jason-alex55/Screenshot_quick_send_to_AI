@@ -5,15 +5,25 @@
 #include "core/qguiappcurrentscreen.h"
 #include "utils/confighandler.h"
 #include "utils/globalvalues.h"
+#include "utils/pathinfo.h"
 #include "utils/screenshotsaver.h"
+
+#ifdef Q_OS_WIN
+#define NOMINMAX
+#include <windows.h>
+#endif
 
 #include <QGraphicsDropShadowEffect>
 #include <QGraphicsOpacityEffect>
+#include <QIcon>
 #include <QLabel>
 #include <QMenu>
+#include <QPainter>
 #include <QPinchGesture>
+#include <QResizeEvent>
 #include <QScreen>
 #include <QShortcut>
+#include <QToolButton>
 #include <QVBoxLayout>
 #include <QWheelEvent>
 #include <QWindow>
@@ -23,7 +33,69 @@ constexpr int MARGIN = 7;
 constexpr int BLUR_RADIUS = 2 * MARGIN;
 constexpr qreal STEP = 0.03;
 constexpr qreal MIN_SIZE = 100.0;
+
+constexpr int kButtonSize = 22;
+constexpr int kButtonGap = 2;
+
+// Hairline drawn around the capture. A frameless window with a soft drop
+// shadow is indistinguishable from the desktop behind it when the screenshot
+// is mostly one color, so the pinned image gets a hard black edge.
+constexpr int kBorderWidth = 1;
+
+// Small white glyphs, drawn by hand: the pinned image can be any color, so a
+// fixed monochrome glyph on a translucent dark chip is the only predictable
+// option (QStyle title-bar icons follow the palette and disappear on light
+// screenshots).
+QPixmap glyphPixmap(int kind)
+{
+    QPixmap pixmap(16, 16);
+    pixmap.fill(Qt::transparent);
+    QPainter painter(&pixmap);
+    painter.setRenderHint(QPainter::Antialiasing);
+    QPen pen(Qt::white, 1.6);
+    pen.setCapStyle(Qt::RoundCap);
+    painter.setPen(pen);
+    switch (kind) {
+        case 0: // minimize
+            painter.drawLine(QPointF(3.5, 11.5), QPointF(12.5, 11.5));
+            break;
+        case 1: // maximize
+            painter.drawRect(QRectF(4, 4, 8, 8));
+            break;
+        case 2: // restore
+            painter.drawRect(QRectF(3.5, 5.5, 6.5, 6.5));
+            painter.drawRect(QRectF(6, 3.5, 6.5, 6.5));
+            break;
+        default: // close
+            painter.drawLine(QPointF(4.5, 4.5), QPointF(11.5, 11.5));
+            painter.drawLine(QPointF(11.5, 4.5), QPointF(4.5, 11.5));
+            break;
+    }
+    return pixmap;
 }
+
+// The original pin artwork, tinted green while the window is always-on-top.
+QPixmap pinPixmap(bool onTop)
+{
+    QPixmap pixmap =
+      QIcon(PathInfo::whiteIconPath() + QStringLiteral("pin.svg"))
+        .pixmap(16, 16);
+    if (pixmap.isNull()) {
+        pixmap = QPixmap(16, 16);
+        pixmap.fill(Qt::transparent);
+        QPainter painter(&pixmap);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(Qt::white);
+        painter.drawEllipse(QRectF(3, 3, 10, 10));
+    }
+    QPainter painter(&pixmap);
+    painter.setCompositionMode(QPainter::CompositionMode_SourceIn);
+    painter.fillRect(pixmap.rect(),
+                     onTop ? QColor(0x35, 0xc7, 0x59) : QColor(Qt::white));
+    return pixmap;
+}
+} // namespace
 
 PinWidget::PinWidget(const QPixmap& pixmap,
                      const QRect& geometry,
@@ -35,12 +107,23 @@ PinWidget::PinWidget(const QPixmap& pixmap,
   , m_shadowEffect(new QGraphicsDropShadowEffect(this))
 {
     setWindowIcon(QIcon(GlobalValues::iconPath()));
+    // A real top-level window rather than Qt::Dialog: minimizing must leave a
+    // taskbar entry behind, otherwise the pin is gone for good.
+    //
+    // On Windows the always-on-top state is NOT a Qt flag: toggling
+    // Qt::WindowStaysOnTopHint recreates the HWND (Qt destroys and re-creates
+    // the native window), which left the pin minimized and impossible to
+    // restore. The z-order is changed in place by applyOnTop() instead.
+#ifdef Q_OS_WIN
+    setWindowFlags(Qt::FramelessWindowHint | Qt::Window);
+#else
     setWindowFlags(Qt::WindowStaysOnTopHint | Qt::FramelessWindowHint |
-                   Qt::Dialog);
+                   Qt::Window);
+#endif
     setFocusPolicy(Qt::StrongFocus);
     setAttribute(Qt::WA_TranslucentBackground);
     setAttribute(Qt::WA_DeleteOnClose);
-    setWindowTitle("flameshot-pin");
+    setWindowTitle(tr("Pinned image"));
     ConfigHandler conf;
     m_baseColor = conf.uiColor();
     m_hoverColor = conf.contrastUiColor();
@@ -85,6 +168,13 @@ PinWidget::PinWidget(const QPixmap& pixmap,
         move(adjusted_pos.x(), adjusted_pos.y());
     }
 
+#ifdef Q_OS_WIN
+    // Create the native window now and mark it top-most as a z-order bit, so
+    // the first show() already has the correct behaviour and no Qt flag has
+    // to be touched later.
+    applyOnTop(m_onTop);
+#endif
+
     grabGesture(Qt::PinchGesture);
 
     this->setContextMenuPolicy(Qt::CustomContextMenu);
@@ -93,6 +183,196 @@ PinWidget::PinWidget(const QPixmap& pixmap,
             &QWidget::customContextMenuRequested,
             this,
             &PinWidget::showContextMenu);
+
+    createToolButtons();
+    repositionToolButtons();
+}
+
+void PinWidget::createToolButtons()
+{
+    auto makeButton = [this](const QPixmap& pixmap, const QString& tip) {
+        auto* button = new QToolButton(this);
+        button->setIcon(QIcon(pixmap));
+        button->setIconSize(QSize(16, 16));
+        button->setFixedSize(kButtonSize, kButtonSize);
+        button->setToolTip(tip);
+        button->setCursor(Qt::ArrowCursor);
+        button->setFocusPolicy(Qt::NoFocus);
+        button->setAutoRaise(true);
+        button->setStyleSheet(QStringLiteral(
+          "QToolButton { border: none; border-radius: 4px;"
+          " background: rgba(0, 0, 0, 150); }"
+          "QToolButton:hover { background: rgba(0, 0, 0, 210); }"
+          "QToolButton:pressed { background: rgba(255, 255, 255, 60); }"));
+        button->raise();
+        return button;
+    };
+
+    // Pin toggle in the top-left corner, window buttons top-right (title-bar
+    // convention). Both rows are always visible: the user should not have to
+    // discover them by hovering.
+    m_pinButton = makeButton(pinPixmap(m_onTop), QString());
+    m_minButton = makeButton(glyphPixmap(0), tr("Minimize"));
+    m_maxButton = makeButton(glyphPixmap(1), tr("Maximize"));
+    m_closeButton = makeButton(glyphPixmap(3), tr("Close"));
+    // Object names: stable handles for the pin diagnostic and for anyone
+    // reading the widget tree (tooltips are translated).
+    m_pinButton->setObjectName(QStringLiteral("pinButton"));
+    m_minButton->setObjectName(QStringLiteral("minButton"));
+    m_maxButton->setObjectName(QStringLiteral("maxButton"));
+    m_closeButton->setObjectName(QStringLiteral("closeButton"));
+    updatePinButton();
+
+    connect(m_pinButton, &QToolButton::clicked, this, &PinWidget::toggleOnTop);
+    connect(
+      m_minButton, &QToolButton::clicked, this, &QWidget::showMinimized);
+    connect(
+      m_maxButton, &QToolButton::clicked, this, &PinWidget::toggleMaximize);
+    connect(m_closeButton, &QToolButton::clicked, this, &QWidget::close);
+}
+
+void PinWidget::repositionToolButtons()
+{
+    if (m_pinButton == nullptr) {
+        return;
+    }
+    const int inset = MARGIN + 2;
+    const int needed =
+      inset * 2 + 4 * kButtonSize + 3 * kButtonGap;
+    // A tiny pinned image cannot host four buttons without covering all of it.
+    const bool room = width() >= needed && height() >= kButtonSize + inset * 2;
+    for (QToolButton* button :
+         { m_pinButton, m_minButton, m_maxButton, m_closeButton }) {
+        button->setVisible(room);
+    }
+    if (!room) {
+        return;
+    }
+    m_pinButton->move(inset, inset);
+    int x = width() - inset - kButtonSize;
+    m_closeButton->move(x, inset);
+    x -= kButtonSize + kButtonGap;
+    m_maxButton->move(x, inset);
+    x -= kButtonSize + kButtonGap;
+    m_minButton->move(x, inset);
+    for (QToolButton* button :
+         { m_pinButton, m_minButton, m_maxButton, m_closeButton }) {
+        button->raise();
+    }
+}
+
+void PinWidget::updatePinButton()
+{
+    if (m_pinButton == nullptr) {
+        return;
+    }
+    m_pinButton->setIcon(QIcon(pinPixmap(m_onTop)));
+    m_pinButton->setToolTip(m_onTop ? tr("Always on top: on")
+                                    : tr("Always on top: off"));
+}
+
+void PinWidget::toggleOnTop()
+{
+    m_onTop = !m_onTop;
+    applyOnTop(m_onTop);
+    if (m_onTop) {
+        // Turning top-most back on should put the pin above everything at
+        // once, not only after the next click on it.
+        raise();
+    }
+    updatePinButton();
+}
+
+void PinWidget::applyOnTop(bool onTop)
+{
+#ifdef Q_OS_WIN
+    const HWND handle = reinterpret_cast<HWND>(winId());
+    if (handle == nullptr) {
+        return;
+    }
+    // HWND_NOTOPMOST does not hide or minimize anything: the pin stays where
+    // it is and simply sinks behind the next window the user activates.
+    SetWindowPos(handle,
+                 onTop ? HWND_TOPMOST : HWND_NOTOPMOST,
+                 0,
+                 0,
+                 0,
+                 0,
+                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+#else
+    setWindowFlag(Qt::WindowStaysOnTopHint, onTop);
+    show();
+#endif
+}
+
+bool PinWidget::isAlwaysOnTop() const
+{
+#ifdef Q_OS_WIN
+    auto* self = const_cast<PinWidget*>(this);
+    const HWND handle = reinterpret_cast<HWND>(self->winId());
+    if (handle == nullptr) {
+        return false;
+    }
+    return (GetWindowLongPtr(handle, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0;
+#else
+    return m_onTop;
+#endif
+}
+
+void PinWidget::toggleMaximize()
+{
+    if (!m_maximized) {
+        m_restoreGeometry = geometry();
+        m_preMaximizePixmap = m_label->pixmap(Qt::ReturnByValue);
+        m_maximized = true;
+        QScreen* screen = QGuiAppCurrentScreen().currentScreen();
+        const QRect target =
+          screen != nullptr ? screen->availableGeometry()
+                            : QRect(QPoint(0, 0), QSize(1280, 720));
+        setGeometry(target);
+        applyMaximizedPixmap();
+        m_maxButton->setIcon(QIcon(glyphPixmap(2)));
+        m_maxButton->setToolTip(tr("Restore"));
+    } else {
+        m_maximized = false;
+        if (!m_preMaximizePixmap.isNull()) {
+            m_label->setPixmap(m_preMaximizePixmap);
+        }
+        // The layout still carries the maximized minimum size at this point
+        // (a QLabel's minimum is its pixmap). Recompute it, otherwise
+        // setGeometry() is clamped and the pin stays screen-sized.
+        m_layout->invalidate();
+        m_layout->activate();
+        setGeometry(m_restoreGeometry);
+        m_maxButton->setIcon(QIcon(glyphPixmap(1)));
+        m_maxButton->setToolTip(tr("Maximize"));
+    }
+    repositionToolButtons();
+}
+
+void PinWidget::applyMaximizedPixmap()
+{
+    if (m_label == nullptr || m_applyingMaximizedPixmap) {
+        return;
+    }
+    m_applyingMaximizedPixmap = true;
+    const QSize available = size() - QSize(2 * MARGIN, 2 * MARGIN);
+    if (available.width() > 0 && available.height() > 0) {
+        m_label->setAlignment(Qt::AlignCenter);
+        m_label->setPixmap(m_pixmap.scaled(available,
+                                           Qt::KeepAspectRatio,
+                                           Qt::SmoothTransformation));
+    }
+    m_applyingMaximizedPixmap = false;
+}
+
+void PinWidget::resizeEvent(QResizeEvent* event)
+{
+    QWidget::resizeEvent(event);
+    if (m_maximized) {
+        applyMaximizedPixmap();
+    }
+    repositionToolButtons();
 }
 
 void PinWidget::closePin()
@@ -227,6 +507,11 @@ bool PinWidget::event(QEvent* event)
     if (event->type() == QEvent::Gesture) {
         return gestureEvent(static_cast<QGestureEvent*>(event));
     } else if (event->type() == QEvent::Wheel) {
+        // While maximized the pixmap is fitted to the screen; wheel zooming
+        // would fight the fitting. Restore first.
+        if (m_maximized) {
+            return true;
+        }
         return scrollEvent(static_cast<QWheelEvent*>(event));
     }
     return QWidget::event(event);
@@ -254,6 +539,29 @@ void PinWidget::paintEvent(QPaintEvent* event)
         m_label->setPixmap(pix);
         adjustSize();
         m_sizeChanged = false;
+    }
+
+    // Hard black hairline hugging the capture, drawn in the margin just
+    // outside the label (the label is a child widget and paints over anything
+    // inside its own rect). The frameless window plus a soft drop shadow is
+    // not enough to read as an edge: a screenshot of a white page pinned on a
+    // white background looks like part of the desktop.
+    if (m_label != nullptr && !m_label->size().isEmpty()) {
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing, false);
+        painter.setPen(QPen(Qt::black, kBorderWidth));
+        // Four explicit lines instead of drawRect(): drawRect() grows the
+        // outline by a pixel, which put the right/bottom edge one pixel
+        // further out than the left/top one.
+        const QRect g = m_label->geometry();
+        const int left = g.left() - kBorderWidth;
+        const int right = g.right() + kBorderWidth;
+        const int top = g.top() - kBorderWidth;
+        const int bottom = g.bottom() + kBorderWidth;
+        painter.drawLine(left, top, right, top);
+        painter.drawLine(left, bottom, right, bottom);
+        painter.drawLine(left, top, left, bottom);
+        painter.drawLine(right, top, right, bottom);
     }
 }
 

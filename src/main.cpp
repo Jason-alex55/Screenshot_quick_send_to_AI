@@ -10,6 +10,7 @@
 #endif
 
 #include "cli/commandlineparser.h"
+#include "ai/ailogging.h"
 #include "config/cacheutils.h"
 #include "config/styleoverride.h"
 #include "core/capturerequest.h"
@@ -20,6 +21,7 @@
 #include "utils/filenamehandler.h"
 #include "utils/pathinfo.h"
 #include "tools/capturetool.h"
+#include "tools/pin/pinwidget.h"
 #include "utils/valuehandler.h"
 #include "widgets/capture/capturetoolbutton.h"
 
@@ -32,11 +34,16 @@
 #include <QApplication>
 #include <QDir>
 #include <QFile>
+#include <QFont>
 #include <QLibraryInfo>
 #include <QNetworkProxyFactory>
+#include <QPainter>
+#include <QPixmap>
 #include <QSettings>
 #include <QSharedMemory>
+#include <QStandardPaths>
 #include <QTimer>
+#include <QToolButton>
 #include <QTranslator>
 #include <QtGlobal>
 
@@ -245,9 +252,17 @@ int main(int argc, char* argv[])
       aiWebArg && qEnvironmentVariableIsSet("AISHOT_AI_SMOKE");
     const bool escDiag =
       aiWebArg && qEnvironmentVariableIsSet("AISHOT_ESC_DIAG");
+    // AISHOT_BROWSE_DIAG=1 opens an address-bar tab unattended and saves a PNG
+    // of the Qt chrome (tab bar + address bar) for layout checks.
+    const bool browseDiag =
+      aiWebArg && qEnvironmentVariableIsSet("AISHOT_BROWSE_DIAG");
+    // AISHOT_AIPIN_DIAG=1 exercises the AI window's pin button unattended.
+    const bool aiPinDiag =
+      aiWebArg && qEnvironmentVariableIsSet("AISHOT_AIPIN_DIAG");
     const bool aiWeb =
       aiWebArg &&
-      (aiSmoke || escDiag || qEnvironmentVariableIsSet("AISHOT_AI_WEB_DIAG"));
+      (aiSmoke || escDiag || browseDiag || aiPinDiag ||
+       qEnvironmentVariableIsSet("AISHOT_AI_WEB_DIAG"));
 
     // No arguments, or the explicit startup switch, launches the resident
     // process without opening a foreground window.
@@ -352,6 +367,12 @@ int main(int argc, char* argv[])
             // Diagnostic entry point: open the Web mode shortly after startup.
             QTimer::singleShot(500, c, &Flameshot::openWebMode);
         }
+        if (argc == 1 && c->shouldShowWelcome()) {
+            // Plain launch (double-click / autostart entry removed) on a fresh
+            // profile: explain the workflow. Delayed so the tray icon and the
+            // capture hotkey are already in place behind the wizard.
+            QTimer::singleShot(600, c, &Flameshot::showWelcomeWizard);
+        }
         if (aiSmoke) {
             // Give the first page time to load, then replay a second send.
             QTimer::singleShot(9000, c, &Flameshot::runWebSmokeTest);
@@ -359,6 +380,126 @@ int main(int argc, char* argv[])
         if (escDiag) {
             // Let the page load and count as "open", then exercise Escape.
             QTimer::singleShot(6000, c, &Flameshot::runEscDiagnostic);
+        }
+        if (browseDiag) {
+            // Let the provider page settle first, then open a Bing tab.
+            QTimer::singleShot(7000, c, &Flameshot::runBrowseDiagnostic);
+        }
+        if (aiPinDiag) {
+            // Let the provider page settle, then drive the pin button.
+            QTimer::singleShot(7000, c, &Flameshot::runAiPinDiagnostic);
+        }
+        if (qEnvironmentVariableIsSet("AISHOT_PIN_DIAG")) {
+            // Diagnostic: build a pinned image, press its own buttons and save
+            // a PNG of every state (normal / top-most off / maximized /
+            // restored). Runs with --start-in-tray, no capture needed.
+            QTimer::singleShot(800, qApp, []() {
+                QPixmap sample(640, 420);
+                sample.fill(QColor(0x1b, 0x3a, 0x5c));
+                {
+                    QPainter painter(&sample);
+                    painter.setPen(Qt::white);
+                    QFont font = painter.font();
+                    font.setPixelSize(30);
+                    painter.setFont(font);
+                    painter.drawText(sample.rect(),
+                                     Qt::AlignCenter,
+                                     QStringLiteral("AIShot pin"));
+                }
+                auto* pin = new PinWidget(sample, QRect(300, 200, 640, 420));
+                pin->show();
+                pin->raise();
+                AiLog::info(QStringLiteral("PIN-DIAG: created onTop=%1")
+                              .arg(pin->isAlwaysOnTop() ? "true" : "false"));
+
+                const QString base =
+                  QStandardPaths::writableLocation(
+                    QStandardPaths::AppLocalDataLocation) +
+                  QStringLiteral("/logs");
+                QDir().mkpath(base);
+                auto* pinButton =
+                  pin->findChild<QToolButton*>(QStringLiteral("pinButton"));
+                auto* maxButton =
+                  pin->findChild<QToolButton*>(QStringLiteral("maxButton"));
+                auto* minButton =
+                  pin->findChild<QToolButton*>(QStringLiteral("minButton"));
+                const auto save = [pin, base](const QString& name) {
+                    const bool ok =
+                      pin->grab().save(base + QLatin1Char('/') + name);
+                    AiLog::info(QStringLiteral("PIN-DIAG: %1 %2")
+                                  .arg(name, ok ? "saved" : "FAILED"));
+                };
+
+                QTimer::singleShot(700, pin, [save]() { save("pin_normal.png"); });
+                QTimer::singleShot(1000, pin, [pinButton]() {
+                    if (pinButton != nullptr) {
+                        pinButton->click(); // always-on-top off
+                    }
+                });
+                QTimer::singleShot(1300, pin, [save]() { save("pin_unpinned.png"); });
+                QTimer::singleShot(1400, pin, [pin]() {
+                    // Un-pinning must only drop the pin behind other windows.
+                    // It must never hide or minimize the window.
+                    AiLog::info(
+                      QStringLiteral(
+                        "PIN-DIAG: unpinned onTop=%1 minimized=%2 visible=%3 "
+                        "geo=%4x%5+%6+%7")
+                        .arg(pin->isAlwaysOnTop() ? "true" : "false")
+                        .arg(pin->isMinimized() ? "true" : "false")
+                        .arg(pin->isVisible() ? "true" : "false")
+                        .arg(pin->width())
+                        .arg(pin->height())
+                        .arg(pin->x())
+                        .arg(pin->y()));
+                });
+                QTimer::singleShot(1600, pin, [pinButton]() {
+                    if (pinButton != nullptr) {
+                        pinButton->click(); // always-on-top on again
+                    }
+                });
+                QTimer::singleShot(1700, pin, [pin]() {
+                    AiLog::info(QStringLiteral("PIN-DIAG: repinned onTop=%1")
+                                  .arg(pin->isAlwaysOnTop() ? "true" : "false"));
+                });
+                QTimer::singleShot(1900, pin, [maxButton]() {
+                    if (maxButton != nullptr) {
+                        maxButton->click(); // maximize
+                    }
+                });
+                QTimer::singleShot(2600, pin, [save]() { save("pin_maximized.png"); });
+                QTimer::singleShot(2900, pin, [maxButton]() {
+                    if (maxButton != nullptr) {
+                        maxButton->click(); // restore
+                    }
+                });
+                QTimer::singleShot(3500, pin, [save]() { save("pin_restored.png"); });
+                QTimer::singleShot(3800, pin, [pin, minButton]() {
+                    if (minButton != nullptr) {
+                        minButton->click(); // minimize
+                    }
+                    AiLog::info(QStringLiteral("PIN-DIAG: minimized=%1")
+                                  .arg(pin->isMinimized() ? "true" : "false"));
+                });
+                QTimer::singleShot(4500, pin, [pin, save]() {
+                    pin->showNormal();
+                    pin->raise();
+                    AiLog::info(QStringLiteral("PIN-DIAG: restored=%1")
+                                  .arg(pin->isMinimized() ? "false" : "true"));
+                    save("pin_after_minimize.png");
+                });
+                QTimer::singleShot(5200, pin, [pin]() { pin->close(); });
+            });
+        }
+        // Unattended shutdown check: AISHOT_QUIT_AFTER=<seconds> asks the app to
+        // quit by itself, which is the only way to exercise the same path the
+        // tray "Quit" action takes without touching the desktop.
+        const int quitAfter = qEnvironmentVariableIntValue("AISHOT_QUIT_AFTER");
+        if (quitAfter > 0) {
+            QTimer::singleShot(quitAfter * 1000, qApp, []() {
+                AiLog::info(QStringLiteral("quit: requested by AISHOT_QUIT_AFTER"));
+                Flameshot::instance()->prepareForQuit();
+                QCoreApplication::quit();
+            });
         }
         return qApp->exec();
     }

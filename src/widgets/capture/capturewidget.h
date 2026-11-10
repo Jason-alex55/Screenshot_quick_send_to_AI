@@ -66,6 +66,12 @@ public:
     // The untouched full-screen grab the overlay was built from.
     QPixmap originalScreenshot() const;
 
+    // True when this overlay covers the whole virtual desktop (every monitor in
+    // one picture) instead of a single screen. An Alt+A replacement must reuse
+    // the same mode: passing a screen for a global grab would move the overlay
+    // onto that one monitor while the picture is desktop-sized.
+    bool isFullDesktopCapture() const { return m_fullDesktop; }
+
     // Alt+A replaces an overlay: hand the old one over here instead of closing
     // it right away. It is closed from paintEvent() of this widget, i.e. only
     // once the replacement has actually painted its first frame - closing on a
@@ -211,6 +217,8 @@ private:
     // Context information
     CaptureContext m_context;
     QScreen* m_selectedScreen = nullptr;
+    // The grab covers every monitor (one virtual-desktop picture).
+    bool m_fullDesktop = false;
 
     // Main ui color
     QColor m_uiColor;

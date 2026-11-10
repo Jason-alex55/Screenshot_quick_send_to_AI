@@ -3,12 +3,16 @@
 
 #pragma once
 
+#include <QPixmap>
+#include <QRect>
 #include <QWidget>
 
 class QLabel;
 class QVBoxLayout;
+class QToolButton;
 class QGestureEvent;
 class QPinchGesture;
+class QResizeEvent;
 class QGraphicsDropShadowEffect;
 
 class PinWidget : public QWidget
@@ -19,12 +23,17 @@ public:
                        const QRect& geometry,
                        QWidget* parent = nullptr);
 
+    // True when the native window really carries WS_EX_TOPMOST. Diagnostic
+    // aid: the pin button icon must never disagree with the actual z-order.
+    bool isAlwaysOnTop() const;
+
 protected:
     void mousePressEvent(QMouseEvent*) override;
     void mouseMoveEvent(QMouseEvent*) override;
     void keyPressEvent(QKeyEvent*) override;
     void enterEvent(QEnterEvent*) override;
     void leaveEvent(QEvent*) override;
+    void resizeEvent(QResizeEvent*) override;
 
     bool event(QEvent* event) override;
     void paintEvent(QPaintEvent* event) override;
@@ -34,6 +43,19 @@ private:
     bool scrollEvent(QWheelEvent* e);
     void pinchTriggered(QPinchGesture*);
     void closePin();
+
+    // Window controls drawn on top of the pinned image. The pin toggle sits in
+    // the top-left corner (green while the image is always-on-top), the three
+    // window buttons in the top-right corner like a normal title bar.
+    void createToolButtons();
+    void repositionToolButtons();
+    void updatePinButton();
+    void toggleOnTop();
+    // Applies the always-on-top state by changing the native z-order only.
+    // Must never go through setWindowFlag(): that recreates the window.
+    void applyOnTop(bool onTop);
+    void toggleMaximize();
+    void applyMaximizedPixmap();
 
     void rotateLeft();
     void rotateRight();
@@ -46,6 +68,16 @@ private:
     QLabel* m_label;
     QGraphicsDropShadowEffect* m_shadowEffect;
     QColor m_baseColor, m_hoverColor;
+
+    QToolButton* m_pinButton{ nullptr };
+    QToolButton* m_minButton{ nullptr };
+    QToolButton* m_maxButton{ nullptr };
+    QToolButton* m_closeButton{ nullptr };
+    bool m_onTop{ true };
+    bool m_maximized{ false };
+    bool m_applyingMaximizedPixmap{ false };
+    QRect m_restoreGeometry;
+    QPixmap m_preMaximizePixmap;
 
     bool m_expanding{ false };
     qreal m_scaleFactor{ 1 };

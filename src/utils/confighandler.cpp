@@ -94,6 +94,9 @@ static QMap<class QString, QSharedPointer<ValueHandler>>
     OPTION("takeoverAltA"                ,Bool               ( true          )),
     OPTION("showStartupLaunchMessage"    ,Bool               ( true          )),
     OPTION("showQuitPrompt"              ,Bool               ( false         )),
+    // First-run onboarding (written by the welcome wizard)
+    OPTION("welcomeShown"                ,Bool               ( false         )),
+    OPTION("defaultAiProvider"           ,String             ("deepseek"     )),
     OPTION("copyURLAfterUpload"          ,Bool               ( true          )),
     OPTION("copyPathAfterSave"           ,Bool               ( false         )),
     OPTION("antialiasingPinZoom"         ,Bool               ( true          )),

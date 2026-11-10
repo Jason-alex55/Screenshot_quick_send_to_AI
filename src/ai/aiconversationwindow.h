@@ -5,13 +5,21 @@
 
 #include "ai/provideradapter.h"
 
+#include <QList>
+#include <QPixmap>
 #include <QPoint>
 #include <QWidget>
 
 class QTextEdit;
 class QLineEdit;
 class QPushButton;
+class QToolButton;
+class QLabel;
+class QSizeGrip;
+class QIcon;
+class QTabBar;
 class QTabWidget;
+class QTimer;
 class QCloseEvent;
 class WebView2Host;
 
@@ -64,6 +72,12 @@ public:
     // parked for a capture still counts as open; a dismissed one does not.
     bool isOpen() const;
 
+    // The application is shutting down: the next closeEvent must really close
+    // the window. Without this the closeEvent only parks it offscreen and
+    // ignores the event, which makes the process refuse to exit when the tray
+    // "Quit" action asks Qt to close its windows.
+    void setQuitRequested(bool requested);
+
     // During a capture the window must not appear in the grabbed desktop, but
     // hiding it would kill all WebView2 renderers. Move it, still fully
     // visible, completely outside the virtual desktop instead. No WS_VISIBLE
@@ -76,6 +90,14 @@ public:
     bool restoreFromOffscreen(quint64 generation = 0);
     quint64 parkGeneration() const { return m_parkGeneration; }
     bool isParked() const { return m_parked; }
+
+    // A capture is in progress. Flameshot sets this when the overlay opens and
+    // clears it when the overlay is gone. While it is true the window joins the
+    // top-most band even with the pin off: the full-screen capture overlay is
+    // itself top-most, so a merely "raised" window would stay invisible behind
+    // it. Clearing it restores the z-order the pin asks for.
+    void setCaptureActive(bool active);
+    bool isCaptureActive() const { return m_captureActive; }
 
     // Clear the visible transcript for a brand-new conversation.
     void clearConversation();
@@ -105,6 +127,13 @@ public:
     // Empty if none registered.
     QString defaultWebProviderId() const;
 
+    // Override the default send target without touching the tab order. The
+    // welcome wizard uses it so the service the user just picked receives the
+    // next screenshot, even though the tab bar was built at startup. A tab is
+    // never moved: reordering at runtime would hide a WebView2 host and that
+    // permanently kills its renderer (see INVARIANTS.md).
+    void setDefaultWebProvider(const QString& providerId);
+
     // The id of the leftmost tab (the default send target). Returns "chat"
     // for the AI Chat tab, otherwise the web provider id.
     QString defaultTargetId() const;
@@ -129,6 +158,35 @@ public:
     // Diagnostic: save a renderer-side PNG of `providerId`'s page.
     void captureWebPageTo(const QString& providerId, const QString& filePath);
 
+    // Open `url` in a new, closable browsing tab. Used by the address bar and
+    // by the browse diagnostic; the tab is not a send target, so screenshots
+    // never go there.
+    void openBrowserTab(const QString& url);
+
+    // URL of the page the user is looking at (empty for the AI Chat tab).
+    QString currentUrl() const;
+
+    // Close the most recently opened browsing tab. Fixed provider tabs are
+    // never touched (they have no close button either).
+    void closeLastBrowserTab();
+
+    // Diagnostic: render the Qt chrome (tab bar, address bar, buttons) to a
+    // PNG. The embedded WebView2 is a native child, so it is NOT part of the
+    // grab - pair this with captureWebPageTo() to check both halves.
+    bool captureChromeTo(const QString& filePath);
+
+    // Diagnostic: run `script` in the page the user is looking at. Used to
+    // prove that a page-initiated window.open() becomes an in-app tab instead
+    // of a system window.
+    void runScriptForDiagnostic(const QString& script);
+
+    // True when the native window really carries WS_EX_TOPMOST. Diagnostic
+    // aid: the pin icon must never disagree with the actual z-order.
+    bool isAlwaysOnTop() const;
+
+    // True while the pin toggle is on (window floats above other apps).
+    bool isPinned() const { return m_pinned; }
+
 public slots:
     void onProviderEvent(const ChatEvent& event);
 
@@ -142,12 +200,16 @@ signals:
     // Emitted when the user switches to a different web provider tab while a
     // screenshot is pending; the app should re-send it to `providerId`.
     void webProviderSwitched(const QString& providerId);
+    // Emitted when the pin toggle changes. Turning it ON also means "I am done
+    // selecting": the capture overlay must go away while this window stays.
+    void pinToggled(bool pinned);
 
 private slots:
-    void toggleAlwaysOnTop();
+    void togglePin(bool pinned);
     void sendMessage();
-    void reloadWebClicked();
     void onTabChanged(int index);
+    void closeTabAt(int index);
+    void refreshSpinner();
 
 protected:
     void closeEvent(QCloseEvent* event) override;
@@ -160,16 +222,54 @@ private:
         QWidget* widget = nullptr;
         WebView2Host* webView = nullptr;
         WebProvider provider;
-        bool loaded = false; // page has been navigated at least once
+        QLineEdit* address = nullptr; // rounded address bar of this page
+        QPixmap favicon;              // supplied by the page, may stay empty
+        bool loaded = false;          // page has been navigated at least once
+        bool isExtra = false;         // user-opened browsing tab (closable)
+        bool loading = false;         // navigation in flight -> tab spinner
     };
 
     void appendAssistantText(const QString& text);
     void saveGeometry();
     void restoreGeometry();
+    // Custom title bar (the window is frameless): [title] ... [pin][min][close].
+    // The pin button sits immediately left of the minimize button and uses the
+    // same pin artwork as the capture toolbar.
+    QWidget* buildTitleBar();
+    void updatePinButton();
+    void updateMaxButton();
+    // Frameless windows have no system maximize box, and ShowWindow(SW_MAXIMIZE)
+    // on one that lacks WS_THICKFRAME covers the taskbar. Maximize is therefore
+    // "grow to the current screen's available geometry" plus a saved rect to
+    // come back to.
+    void toggleMaximize();
+    // Changes the z-order in place. MUST NOT go through setWindowFlag(): Qt
+    // destroys and re-creates the native window, which is what made the window
+    // vanish and never come back on the next screenshot.
+    void applyOnTop(bool onTop);
+    // Frameless windows lose WS_MINIMIZEBOX, and Explorer only minimizes a
+    // window whose taskbar button is clicked when that style bit is set.
+    // Add it back (there is still no caption, so nothing of a title bar shows):
+    // click the taskbar button once to minimize, again to restore.
+    void enableTaskbarClickToggle();
     WebTab* webTabForProvider(const QString& providerId);
+    WebTab* webTabForWidget(const QWidget* widget) const;
     WebTab* currentWebTab();
     QString webProviderIdForWidget(const QWidget* widget) const;
+    void rebuildWebView(WebTab* tab);
     void rebuildWebView(const QString& providerId);
+    void attachWebViewSignals(WebTab* tab);
+    WebTab* createBrowserTab(const QString& url, const QString& label);
+    QWidget* buildWebToolbar(WebTab* tab);
+    void navigateFromAddressBar(WebTab* tab);
+    void reloadWebTab(WebTab* tab);
+    void setAddressText(WebTab* tab, const QString& url, bool force = false);
+    void updateTabIcon(WebTab* tab);
+    void updateSpinnerTimer();
+    QPixmap spinnerFrame(int frame) const;
+    QIcon fallbackTabIcon(const WebTab* tab) const;
+    void removeCloseButton(int index);
+    QString browserProfileFolder(const QString& id) const;
     void switchToProvider(const QString& providerId);
     void notifyWebViewsHostMoved();
     void restoreWebViewSurfaces();
@@ -182,21 +282,38 @@ private:
     int tabIndexForProvider(const QString& providerId) const;
 
     QTabWidget* m_tabs;
+    QTabBar* m_tabBar = nullptr;
     QWidget* m_chatTab;
     QTextEdit* m_transcript;
     QLineEdit* m_input;
     QPushButton* m_sendButton;
-    QPushButton* m_pinButton;
-    QMap<QString, WebTab*> m_webTabs; // providerId -> tab
+    QWidget* m_titleBar = nullptr;
+    QLabel* m_titleLabel = nullptr;
+    QToolButton* m_pinButton;
+    QToolButton* m_minButton = nullptr;
+    QToolButton* m_maxButton = nullptr;
+    QToolButton* m_closeButton = nullptr;
+    QSizeGrip* m_sizeGrip = nullptr;
+    bool m_pinned = false;
+    bool m_maximized = false;
+    QRect m_restoreGeometry;
+    QMap<QString, WebTab*> m_webTabs; // providerId -> tab (send targets only)
+    QList<WebTab*> m_browserTabs;     // user-opened tabs, closable, never sent to
+    QTimer* m_spinnerTimer = nullptr;
+    int m_spinnerFrame = 0;
+    int m_browserSeq = 0;              // names browser profiles per session
+    QString m_defaultProviderOverride; // see setDefaultWebProvider()
     QString m_currentAssistantText;
     int m_assistantBlockStart = -1;
     bool m_programmaticSwitch = false; // suppress webProviderSwitched during
                                        // programmatic setCurrentWidget
     bool m_chatTabVisible = false;     // AI Chat tab is registered in m_tabs
     bool m_parked = false;             // window is offscreen for a capture
+    bool m_captureActive = false;      // a capture overlay is open somewhere
     quint64 m_parkGeneration = 0;      // increments on every park
     bool m_taskbarHidden = false;      // taskbar entry removed ("closed" state)
     bool m_dismissed = false;          // user closed it; stay offscreen
+    bool m_quitRequested = false;      // app is exiting; allow a real close
     bool m_everShown = false;          // has been presented at least once
     QPoint m_savedPos;                 // position to restore after the capture
 };

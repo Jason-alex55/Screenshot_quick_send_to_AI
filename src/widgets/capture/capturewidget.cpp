@@ -193,9 +193,9 @@ CaptureWidget::CaptureWidget(const CaptureRequest& req,
             // pixel), and skipping it also closes the visible gap between the
             // two overlays.
             m_context.screenshot = reuseSnapshot;
-            selectedScreen = reuseScreen != nullptr
-                               ? reuseScreen
-                               : QGuiAppCurrentScreen().currentScreen();
+            // A null reuseScreen means the replaced overlay covered the whole
+            // virtual desktop; it must not be narrowed to one monitor here.
+            selectedScreen = reuseScreen;
             AiLog::info(
               QStringLiteral("capture: reusing the previous grab (%1x%2), no "
                              "re-grab")
@@ -203,6 +203,8 @@ CaptureWidget::CaptureWidget(const CaptureRequest& req,
                 .arg(reuseSnapshot.height()));
         }
         m_context.origScreenshot = m_context.screenshot;
+        // No screen selected == the grab spans every monitor.
+        m_fullDesktop = (selectedScreen == nullptr);
 
 
 #if defined(Q_OS_WIN)
@@ -280,17 +282,23 @@ CaptureWidget::CaptureWidget(const CaptureRequest& req,
 
     QVector<QRect> areas;
     if (m_context.fullscreen) {
-        // Always display on a single screen, normalized to (0, 0)
-        QScreen* screenForAreas = selectedScreen;
-        if (!screenForAreas) {
-            screenForAreas = QGuiAppCurrentScreen().currentScreen();
+        if (m_fullDesktop) {
+            // One overlay for every monitor: buttons may be placed anywhere in
+            // the overlay, not just inside a single screen's rectangle.
+            areas.append(rect());
+        } else {
+            // Always display on a single screen, normalized to (0, 0)
+            QScreen* screenForAreas = selectedScreen;
+            if (!screenForAreas) {
+                screenForAreas = QGuiAppCurrentScreen().currentScreen();
+            }
+            if (!screenForAreas) {
+                screenForAreas = QGuiApplication::primaryScreen();
+            }
+            QRect r = screenForAreas ? screenForAreas->geometry() : QRect();
+            r.moveTo(0, 0);
+            areas.append(r);
         }
-        if (!screenForAreas) {
-            screenForAreas = QGuiApplication::primaryScreen();
-        }
-        QRect r = screenForAreas ? screenForAreas->geometry() : QRect();
-        r.moveTo(0, 0);
-        areas.append(r);
     } else {
         areas.append(rect());
     }
@@ -759,9 +767,8 @@ void CaptureWidget::showEvent(QShowEvent* event)
 void CaptureWidget::deleteToolWidgetOrClose()
 {
     // AIShot: Escape leaves the screenshot, whatever state the capture is in.
-    // It also dismisses the AI chat window (see captureCancelled below): one
-    // key press puts the user back on the desktop, with neither the capture
-    // overlay nor the chat window left behind.
+    // Flameshot decides what happens to the AI chat window: it goes away too
+    // unless the pin is on (see Flameshot::dismissOrKeepAiWindow()).
     //
     // READ FIRST: src/ai/docs/INVARIANTS.md (Escape contract).
     AiLog::info(QStringLiteral("Escape: leaving the capture and the AI window"));

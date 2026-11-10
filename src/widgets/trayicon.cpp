@@ -1,4 +1,5 @@
 #include "trayicon.h"
+#include "ai/ailogging.h"
 #include "core/capturerequest.h"
 #include "core/flameshot.h"
 #include "core/flameshotdaemon.h"
@@ -20,10 +21,8 @@
 
 TrayIcon::TrayIcon(QObject* parent)
   : QSystemTrayIcon(parent)
-  , m_screenMenu(nullptr)
 {
     initMenu();
-    initScreenMenu();
 
     setToolTip(QStringLiteral("AIShot"));
 #if defined(Q_OS_MACOS)
@@ -145,6 +144,11 @@ void TrayIcon::initMenu()
             &QAction::triggered,
             Flameshot::instance(),
             &Flameshot::config);
+    auto* welcomeAction = new QAction(tr("&Getting started"), this);
+    connect(welcomeAction,
+            &QAction::triggered,
+            Flameshot::instance(),
+            &Flameshot::showWelcomeWizard);
     m_infoAction = new QAction(tr("&About"), this);
     connect(m_infoAction,
             &QAction::triggered,
@@ -179,7 +183,13 @@ void TrayIcon::initMenu()
 #endif
 
     QAction* quitAction = new QAction(tr("&Quit"), this);
-    connect(quitAction, &QAction::triggered, qApp, &QCoreApplication::quit);
+    connect(quitAction, &QAction::triggered, qApp, []() {
+        AiLog::info(QStringLiteral("tray: quit requested"));
+        // The AI window refuses to close (it parks offscreen so WebView2
+        // survives); that refusal also swallowed the shutdown request.
+        Flameshot::instance()->prepareForQuit();
+        QCoreApplication::quit();
+    });
 
 #ifdef ENABLE_IMGUR
     // recent screenshots
@@ -206,6 +216,7 @@ void TrayIcon::initMenu()
     m_menu->addAction(openSavePathAction);
     m_menu->addSeparator();
     m_menu->addAction(configAction);
+    m_menu->addAction(welcomeAction);
     m_menu->addSeparator();
 #if !defined(DISABLE_UPDATE_CHECKER)
     m_menu->addAction(m_appUpdates);
@@ -246,46 +257,6 @@ void TrayIcon::updateCheckUpdatesMenuVisibility()
 }
 #endif
 
-void TrayIcon::initScreenMenu()
-{
-#ifndef Q_OS_MACOS
-    const QList<QScreen*> screens = QGuiApplication::screens();
-    if (screens.size() <= 1) {
-        return;
-    }
-
-    m_screenMenu = new QMenu(tr("Select Screen"));
-
-    QList<QAction*> actions = m_menu->actions();
-    int index = actions.indexOf(m_launcherAction);
-    if (index >= 0 && index + 1 < actions.size()) {
-        m_menu->insertMenu(actions[index + 1], m_screenMenu);
-    } else {
-        m_menu->addMenu(m_screenMenu);
-    }
-
-    QScreen* currentScreen = QGuiAppCurrentScreen().currentScreen();
-    int currentIndex = screens.indexOf(currentScreen);
-
-    for (int i = 0; i < screens.size(); ++i) {
-        QScreen* screen = screens[i];
-        QRect geom = screen->geometry();
-        QString screenDescription = tr("Monitor %1: %2 (%3x%4)")
-                                      .arg(i + 1)
-                                      .arg(screen->name())
-                                      .arg(geom.width())
-                                      .arg(geom.height());
-
-        QAction* screenAction = m_screenMenu->addAction(screenDescription);
-        connect(screenAction, &QAction::triggered, this, [this, i]() {
-            // Wait and hide the menu
-            QTimer::singleShot(
-              100, this, [this, i]() { startGuiCaptureOnScreen(i); });
-        });
-    }
-#endif
-}
-
 void TrayIcon::startGuiCapture()
 {
     auto* widget = Flameshot::instance()->gui();
@@ -294,9 +265,3 @@ void TrayIcon::startGuiCapture()
 #endif
 }
 
-void TrayIcon::startGuiCaptureOnScreen(int screenIndex)
-{
-    CaptureRequest req(CaptureRequest::GRAPHICAL_MODE, 400);
-    req.setSelectedMonitor(screenIndex);
-    Flameshot::instance()->requestCapture(req);
-}

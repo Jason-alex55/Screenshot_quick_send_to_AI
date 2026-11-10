@@ -5,14 +5,14 @@
 
 #include <QWidget>
 
-class QLineEdit;
-class QPushButton;
 class QLabel;
-class QCheckBox;
+class QPushButton;
+class QRadioButton;
 
-// AI settings tab: configure the "AI Chat" (API) transport, which uses a
-// generic OpenAI-compatible endpoint + API key. It also provides quick links
-// to sign in to the DeepSeek / Doubao web providers.
+// AI settings tab. The API transport was rolled back (every capture now goes
+// through the providers' own web pages), so this tab only carries what is left
+// to configure: which service receives the screenshots by default, a shortcut
+// to open that page for signing in, and a way to replay the onboarding guide.
 class AiConfigWidget : public QWidget
 {
     Q_OBJECT
@@ -23,16 +23,11 @@ public slots:
     void updateComponents();
 
 private:
-    void saveApiKey();
-    void saveBaseUrl();
-    void saveModel();
-    void openDeepSeekWeb();
-    void openDoubaoWeb();
-    void onChatEnabledToggled(bool enabled);
+    QString selectedProviderId() const;
+    void applyProviderChoice();
 
-    QCheckBox* m_chatEnabledCheck;
-    QLineEdit* m_apiKeyEdit;
-    QLineEdit* m_baseUrlEdit;
-    QLineEdit* m_modelEdit;
-    QLabel* m_statusLabel;
+    QRadioButton* m_deepSeekRadio = nullptr;
+    QRadioButton* m_doubaoRadio = nullptr;
+    QPushButton* m_signInButton = nullptr;
+    QLabel* m_statusLabel = nullptr;
 };

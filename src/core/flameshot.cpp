@@ -49,6 +49,7 @@ constexpr const char* visibleInDockProperty = "_visibleInDock";
 #include "config/cacheutils.h"
 #include "config/configresolver.h"
 #include "config/configwindow.h"
+#include "config/welcomewizard.h"
 #include "core/qguiappcurrentscreen.h"
 #include "utils/abstractlogger.h"
 #include "utils/confighandler.h"
@@ -82,6 +83,7 @@ constexpr const char* visibleInDockProperty = "_visibleInDock";
 #include <QTextStream>
 #include <QThread>
 #include <QTimer>
+#include <QToolButton>
 #include <QUrl>
 #include <QUuid>
 #include <QVersionNumber>
@@ -145,10 +147,14 @@ Flameshot::Flameshot()
     initAi();
     // A function-local static is destroyed AFTER QApplication. Release the
     // QWidget/WebView2/SQLite objects while the application is still alive.
-    connect(qApp,
-            &QCoreApplication::aboutToQuit,
-            this,
-            &Flameshot::releaseAi);
+    // The log lines bracket the shutdown: controller->Close() waits for the
+    // renderer process, and if that ever hangs the pair of lines tells us
+    // whether "Quit" died inside the cleanup or never reached it at all.
+    connect(qApp, &QCoreApplication::aboutToQuit, this, [this]() {
+        AiLog::info(QStringLiteral("quit: aboutToQuit - releasing AI objects"));
+        releaseAi();
+        AiLog::info(QStringLiteral("quit: AI objects released"));
+    });
 }
 
 Flameshot::~Flameshot()
@@ -156,11 +162,23 @@ Flameshot::~Flameshot()
     releaseAi(); // idempotent: normally already done by aboutToQuit
 }
 
+void Flameshot::prepareForQuit()
+{
+    if (m_aiConversationWindow != nullptr) {
+        m_aiConversationWindow->setQuitRequested(true);
+    }
+}
+
 void Flameshot::releaseAi()
 {
+    if (m_aiConversationWindow == nullptr && m_historyRepository == nullptr &&
+        m_webProvider == nullptr) {
+        return; // already released (destructor runs after aboutToQuit)
+    }
     // WebView2Host's destructor calls controller->Close(); without an explicit
     // delete the per-provider user data folder stays locked and the next launch
     // can fail with "ENV CREATE FAILED".
+    AiLog::info(QStringLiteral("releaseAi: closing the conversation window"));
     delete m_aiConversationWindow;
     m_aiConversationWindow = nullptr;
     delete m_historyRepository;
@@ -175,6 +193,7 @@ void Flameshot::releaseAi()
         QFile::remove(path);
     }
     m_tempFiles.clear();
+    AiLog::info(QStringLiteral("releaseAi: done"));
 }
 
 void Flameshot::cleanupStaleTempFiles()
@@ -211,19 +230,34 @@ void Flameshot::initAi()
     m_aiConversationWindow = new AiConversationWindow();
 
     // Register web providers. Each has its own tab and isolated WebView2
-    // user data folder (login cookies are not shared).
+    // user data folder (login cookies are not shared). The provider picked in
+    // the welcome wizard is registered first so it also owns the leftmost tab
+    // on the next start; reordering tabs at runtime is not an option because
+    // it hides a WebView2 host.
     const QString base = QStandardPaths::writableLocation(
       QStandardPaths::AppLocalDataLocation);
-    m_aiConversationWindow->registerWebProvider(
-      { QStringLiteral("deepseek"),
-        QStringLiteral("DeepSeek"),
-        QStringLiteral("https://chat.deepseek.com"),
-        base + QStringLiteral("/webview/deepseek") });
-    m_aiConversationWindow->registerWebProvider(
-      { QStringLiteral("doubao"),
-        QStringLiteral("豆包"),
-        QStringLiteral("https://www.doubao.com/chat/"),
-        base + QStringLiteral("/webview/doubao") });
+    // Each user-opened browsing tab gets its own throw-away WebView2 profile
+    // (one environment per folder is a WebView2 rule). None of them survive a
+    // restart, so wipe the directory while no environment exists yet.
+    QDir(base + QStringLiteral("/webview/tabs")).removeRecursively();
+    const WebProvider deepSeekProvider = { QStringLiteral("deepseek"),
+                                           QStringLiteral("DeepSeek"),
+                                           QStringLiteral("https://chat.deepseek.com"),
+                                           base + QStringLiteral("/webview/deepseek") };
+    const WebProvider doubaoProvider = { QStringLiteral("doubao"),
+                                         QStringLiteral("豆包"),
+                                         QStringLiteral("https://www.doubao.com/chat/"),
+                                         base + QStringLiteral("/webview/doubao") };
+    const QString preferred = ConfigHandler().defaultAiProvider();
+    const bool doubaoFirst = preferred == QStringLiteral("doubao");
+    m_aiConversationWindow->registerWebProvider(doubaoFirst ? doubaoProvider
+                                                           : deepSeekProvider);
+    m_aiConversationWindow->registerWebProvider(doubaoFirst ? deepSeekProvider
+                                                           : doubaoProvider);
+    // Applies to this session as well: the tab order was just built, so the
+    // default target is overridden instead of re-moving tabs around.
+    m_aiConversationWindow->setDefaultWebProvider(
+      doubaoFirst ? QStringLiteral("doubao") : QStringLiteral("deepseek"));
 
     connect(m_aiConversationWindow,
             &AiConversationWindow::webNavigationCompleted,
@@ -233,6 +267,23 @@ void Flameshot::initAi()
             &AiConversationWindow::webProviderSwitched,
             this,
             &Flameshot::handleTargetSwitched);
+    connect(m_aiConversationWindow,
+            &AiConversationWindow::pinToggled,
+            this,
+            [this](bool pinned) {
+                Q_UNUSED(pinned);
+                if (!m_captureWindow) {
+                    return;
+                }
+                // Pressing the pin is "I am done selecting", whichever way the
+                // toggle ends up: leave the capture, keep the conversation
+                // window on screen. This is a plain close on purpose - emit
+                // captureCancelled() would dismiss the AI window, which is the
+                // opposite of what the pin promises.
+                AiLog::info(QStringLiteral(
+                  "pin: leaving the capture, keeping the AI window"));
+                m_captureWindow->close();
+            });
     connect(m_aiConversationWindow,
             &AiConversationWindow::webFileInjected,
             this,
@@ -382,17 +433,37 @@ void Flameshot::runEscDiagnostic()
 
     // Exercise the real chain gui() uses: one Escape, one close.
     auto* capture = new CaptureWidget(CaptureRequest::GRAPHICAL_MODE);
+    {
+        // A capture must cover every monitor in one overlay, without any
+        // monitor picker. Log the numbers so a run proves the geometry.
+        const QPixmap shot = capture->originalScreenshot();
+        AiLog::info(
+          QStringLiteral(
+            "ESC-DIAG: overlay fullDesktop=%1 geo=%2,%3 %4x%5 grab=%6x%7 "
+            "dpr=%8")
+            .arg(capture->isFullDesktopCapture() ? QStringLiteral("true")
+                                                 : QStringLiteral("false"),
+                 QString::number(capture->x()),
+                 QString::number(capture->y()))
+            .arg(capture->width())
+            .arg(capture->height())
+            .arg(shot.width())
+            .arg(shot.height())
+            .arg(shot.devicePixelRatio()));
+    }
     QPointer<CaptureWidget> guard(capture);
     QObject::connect(capture, &QObject::destroyed, capture, []() {
         AiLog::info(QStringLiteral("ESC-DIAG: capture destroyed"));
     });
-    // Same wiring gui() installs: a cancelled capture dismisses the chat window.
+    // Same wiring gui() installs: a cancelled capture dismisses the chat window
+    // unless the pin is on, in which case only the capture goes away.
     QObject::connect(capture,
                      &CaptureWidget::captureCancelled,
                      this,
                      [this]() {
                          if (m_aiConversationWindow) {
-                             m_aiConversationWindow->dismiss();
+                             dismissOrKeepAiWindow(
+                               m_aiConversationWindow->parkGeneration());
                          }
                      });
 
@@ -439,6 +510,346 @@ void Flameshot::runEscDiagnostic()
     AiLog::info(QStringLiteral(
       "ESC-DIAG: done (expect captureAlive=false after a single esc)"));
 #endif
+}
+
+void Flameshot::runBrowseDiagnostic()
+{
+    AiLog::info(QStringLiteral("BROWSE-DIAG: begin"));
+    if (!m_aiConversationWindow) {
+        AiLog::warn(QStringLiteral("BROWSE-DIAG: no conversation window"));
+        return;
+    }
+    m_aiConversationWindow->openBrowserTab(
+      QStringLiteral("https://www.bing.com/search?q=AIShot+screenshot"));
+    AiLog::info(QStringLiteral("BROWSE-DIAG: tab opened, url=%1")
+                  .arg(AiLog::safeUrl(m_aiConversationWindow->currentUrl())));
+
+    const QString base = QStandardPaths::writableLocation(
+      QStandardPaths::AppLocalDataLocation);
+    QDir().mkpath(base + QStringLiteral("/logs"));
+
+    // Catch the tab while it is still loading: the spinner is transient, so a
+    // single late screenshot would only ever prove the favicon path.
+    QTimer::singleShot(500, this, [this, base]() {
+        if (!m_aiConversationWindow) {
+            return;
+        }
+        m_aiConversationWindow->captureChromeTo(
+          base + QStringLiteral("/logs/browse_diag_loading.png"));
+    });
+
+    // Prove that a page-initiated new window becomes an in-app tab. Chromium
+    // treats window.open() without a user gesture as a popup; if the runtime
+    // blocks it the log simply shows no newWindowRequested line.
+    QTimer::singleShot(5000, this, [this]() {
+        if (!m_aiConversationWindow) {
+            return;
+        }
+        AiLog::info(QStringLiteral("BROWSE-DIAG: window.open test"));
+        m_aiConversationWindow->runScriptForDiagnostic(
+          QStringLiteral("window.open('https://www.bing.com/search?q=popup-test')"));
+    });
+
+    // Give the page time to load (spinner -> favicon) and then save the Qt
+    // chrome. The WebView2 area is a native child, so it stays empty in this
+    // PNG; that is fine, it is a layout check for the tab bar + address bar.
+    QTimer::singleShot(9000, this, [this, base]() {
+        if (!m_aiConversationWindow) {
+            return;
+        }
+        const QString path = base + QStringLiteral("/logs/browse_diag.png");
+        m_aiConversationWindow->captureChromeTo(path);
+        AiLog::info(QStringLiteral("BROWSE-DIAG: url now=%1")
+                      .arg(AiLog::safeUrl(
+                        m_aiConversationWindow->currentUrl())));
+    });
+
+    // Exercise the close path too: it tears down a WebView2 host and deletes
+    // its profile folder while the rest of the window keeps rendering.
+    QTimer::singleShot(13000, this, [this]() {
+        if (!m_aiConversationWindow) {
+            return;
+        }
+        m_aiConversationWindow->closeLastBrowserTab();
+        AiLog::info(QStringLiteral("BROWSE-DIAG: browsing tab closed, url=%1")
+                      .arg(AiLog::safeUrl(
+                        m_aiConversationWindow->currentUrl())));
+    });
+}
+
+void Flameshot::attachDiagnosticCapture()
+{
+    auto* capture = new CaptureWidget(CaptureRequest::GRAPHICAL_MODE);
+    m_captureWindow = capture;
+    if (m_aiConversationWindow) {
+        m_aiConversationWindow->setCaptureActive(true);
+    }
+    QObject::connect(capture, &QObject::destroyed, this, [this]() {
+        AiLog::info(QStringLiteral("AIPIN-DIAG: capture destroyed"));
+        if (m_aiConversationWindow) {
+            m_aiConversationWindow->setCaptureActive(false);
+        }
+    });
+    AiLog::info(QStringLiteral("AIPIN-DIAG: fake capture attached (alive=%1)")
+                  .arg(m_captureWindow ? QStringLiteral("true")
+                                       : QStringLiteral("false")));
+}
+
+void Flameshot::runAiPinDiagnostic()
+{
+    AiLog::info(QStringLiteral("AIPIN-DIAG: begin"));
+    if (!m_aiConversationWindow) {
+        AiLog::warn(QStringLiteral("AIPIN-DIAG: no conversation window"));
+        return;
+    }
+    auto* window = m_aiConversationWindow;
+    window->showForRequest();
+
+    const QString base = QStandardPaths::writableLocation(
+      QStandardPaths::AppLocalDataLocation);
+    QDir().mkpath(base + QStringLiteral("/logs"));
+
+    const auto logState = [this](const QString& tag) {
+        if (!m_aiConversationWindow) {
+            return;
+        }
+        const auto* win = m_aiConversationWindow;
+        AiLog::info(
+          QStringLiteral(
+            "AIPIN-DIAG: %1 visible=%2 minimized=%3 onTop=%4 pinned=%5 "
+            "open=%6 geo=%7x%8+%9+%10")
+            .arg(tag,
+                 win->isVisible() ? QStringLiteral("true")
+                                  : QStringLiteral("false"),
+                 win->isMinimized() ? QStringLiteral("true")
+                                    : QStringLiteral("false"),
+                 win->isAlwaysOnTop() ? QStringLiteral("true")
+                                      : QStringLiteral("false"),
+                 win->isPinned() ? QStringLiteral("true")
+                                 : QStringLiteral("false"),
+                 win->isOpen() ? QStringLiteral("true")
+                               : QStringLiteral("false"))
+            .arg(win->width())
+            .arg(win->height())
+            .arg(win->x())
+            .arg(win->y()));
+    };
+
+    // Steps are scheduled absolutely (ms from now) so the sequence stays flat
+    // and readable; every step only touches public API of the window.
+    QTimer::singleShot(400, this, [window, base, logState]() {
+        logState(QStringLiteral("initial"));
+        window->captureChromeTo(base + QStringLiteral("/logs/aipin_on.png"));
+    });
+
+    // 1. Pin ON: the icon turns green and the window joins the top-most band.
+    QTimer::singleShot(900, this, [window]() {
+        if (auto* button =
+              window->findChild<QToolButton*>(QStringLiteral("pinButton"))) {
+            button->click();
+        } else {
+            AiLog::warn(QStringLiteral("AIPIN-DIAG: pin button not found"));
+        }
+    });
+    QTimer::singleShot(1400, this, [window, base, logState]() {
+        logState(QStringLiteral("pinned"));
+        window->captureChromeTo(base + QStringLiteral("/logs/aipin_on.png"));
+    });
+
+    // 2. Pin OFF: the window must stay exactly where it is.
+    QTimer::singleShot(1900, this, [window]() {
+        if (auto* button =
+              window->findChild<QToolButton*>(QStringLiteral("pinButton"))) {
+            button->click();
+        }
+    });
+    QTimer::singleShot(2400, this, [window, base, logState]() {
+        logState(QStringLiteral("unpinned"));
+        window->captureChromeTo(base + QStringLiteral("/logs/aipin_off.png"));
+    });
+
+    // 3. Un-pinned + a capture in progress: the overlay is top-most too, so
+    //    the window has to borrow the top-most band while it is shown.
+    QTimer::singleShot(2900, this, [window]() {
+        window->setCaptureActive(true);
+        window->parkOffscreen();
+    });
+    QTimer::singleShot(3400, this, [window]() { window->showForRequest(); });
+    QTimer::singleShot(3900, this, [logState]() {
+        logState(QStringLiteral("shown-while-unpinned"));
+    });
+    QTimer::singleShot(4400, this, [window]() {
+        window->setCaptureActive(false); // capture ended
+    });
+    QTimer::singleShot(4900, this, [logState]() {
+        logState(QStringLiteral("capture-ended"));
+    });
+
+    // 4. A capture is in progress; pressing pin must close it and keep the
+    //    conversation window.
+    QTimer::singleShot(5400, this, [this, window]() {
+        attachDiagnosticCapture();
+        if (auto* button =
+              window->findChild<QToolButton*>(QStringLiteral("pinButton"))) {
+            button->click();
+        }
+    });
+    QTimer::singleShot(6100, this, [this, logState]() {
+        logState(QStringLiteral("pinned-with-capture"));
+        AiLog::info(QStringLiteral("AIPIN-DIAG: capture alive=%1")
+                      .arg(m_captureWindow ? QStringLiteral("true")
+                                           : QStringLiteral("false")));
+    });
+
+    // 5. Next screenshot: park, then AI 搜 brings it back to the same spot.
+    QTimer::singleShot(6600, this, [this, window, logState]() {
+        const QPoint before = window->pos();
+        window->parkOffscreen();
+        QTimer::singleShot(500, this, [this, window, before, logState]() {
+            AiLog::info(
+              QStringLiteral("AIPIN-DIAG: parked=%1")
+                .arg(window->isParked() ? QStringLiteral("true")
+                                        : QStringLiteral("false")));
+            window->showForRequest();
+            QTimer::singleShot(400, this, [window, before, logState]() {
+                logState(QStringLiteral("after-request"));
+                AiLog::info(
+                  QStringLiteral("AIPIN-DIAG: position restored=%1")
+                    .arg(window->pos() == before ? QStringLiteral("true")
+                                                 : QStringLiteral("false")));
+            });
+        });
+    });
+
+    // 6. Maximize must fill the work area (not the taskbar) and restore.
+    QTimer::singleShot(8000, this, [this, window, logState]() {
+        const QRect before = window->geometry();
+        if (auto* button =
+              window->findChild<QToolButton*>(QStringLiteral("maxButton"))) {
+            button->click();
+        }
+        QTimer::singleShot(500, this, [this, window, before, logState]() {
+            logState(QStringLiteral("maximized"));
+            if (auto* button =
+                  window->findChild<QToolButton*>(QStringLiteral("maxButton"))) {
+                button->click();
+            }
+            QTimer::singleShot(500, this, [window, before, logState]() {
+                logState(QStringLiteral("unmaximized"));
+                AiLog::info(
+                  QStringLiteral("AIPIN-DIAG: unmaximize restored=%1")
+                    .arg(window->geometry() == before
+                           ? QStringLiteral("true")
+                           : QStringLiteral("false")));
+            });
+        });
+    });
+
+    // 7. Minimize, then reproduce the "minimize -> screenshot -> AI 搜" path:
+    //    the window must come back on screen, not stay minimized.
+    QTimer::singleShot(9800, this, [window]() {
+        if (auto* button =
+              window->findChild<QToolButton*>(QStringLiteral("minButton"))) {
+            button->click();
+        }
+    });
+    QTimer::singleShot(10400, this, [this, window, logState]() {
+        logState(QStringLiteral("minimized"));
+        AiLog::info(QStringLiteral("AIPIN-DIAG: minimized pos=%1,%2 normal=%3x%4+%5+%6")
+                      .arg(window->pos().x())
+                      .arg(window->pos().y())
+                      .arg(window->normalGeometry().width())
+                      .arg(window->normalGeometry().height())
+                      .arg(window->normalGeometry().x())
+                      .arg(window->normalGeometry().y()));
+        window->setCaptureActive(true);
+        window->parkOffscreen();
+        QTimer::singleShot(500, this, [this, window, logState]() {
+            AiLog::info(QStringLiteral("AIPIN-DIAG: minimized+parked pos=%1,%2")
+                          .arg(window->pos().x())
+                          .arg(window->pos().y()));
+            window->showForRequest(); // what AI 搜 does
+            QTimer::singleShot(600, this, [this, window, logState]() {
+                logState(QStringLiteral("minimized-then-request"));
+                window->setCaptureActive(false);
+                window->showNormal();
+                window->raise();
+                QTimer::singleShot(400, this, [logState]() {
+                    logState(QStringLiteral("restored"));
+                });
+            });
+        });
+    });
+
+    // 8. Escape with the pin ON: only the capture goes away, the window stays.
+    QTimer::singleShot(12200, this, [this, window, logState]() {
+        window->setCaptureActive(true);
+        window->parkOffscreen();
+        const quint64 generation = window->parkGeneration();
+        window->setCaptureActive(false);
+        dismissOrKeepAiWindow(generation); // exactly what a cancelled capture does
+        QTimer::singleShot(400, this, [logState]() {
+            logState(QStringLiteral("escape-pinned"));
+        });
+    });
+
+    // 9. Escape with the pin OFF: the window is dismissed with the capture.
+    QTimer::singleShot(13100, this, [this, window]() {
+        if (auto* button =
+              window->findChild<QToolButton*>(QStringLiteral("pinButton"))) {
+            button->click();
+        }
+        window->setCaptureActive(true);
+        window->parkOffscreen();
+        const quint64 generation = window->parkGeneration();
+        window->setCaptureActive(false);
+        dismissOrKeepAiWindow(generation);
+    });
+    QTimer::singleShot(13700, this, [this, window, logState]() {
+        logState(QStringLiteral("escape-unpinned"));
+        window->showForRequest(); // leave the window in a sane state
+    });
+
+#ifdef Q_OS_WIN
+    // 10. Taskbar click: Explorer turns a click on the button of the active
+    //     window into WM_SYSCOMMAND/SC_MINIMIZE, but only when WS_MINIMIZEBOX
+    //     is set. Send the very same message and check the result.
+    QTimer::singleShot(14400, this, [this, window, logState]() {
+        const HWND handle = reinterpret_cast<HWND>(window->winId());
+        const LONG_PTR style = GetWindowLongPtr(handle, GWL_STYLE);
+        AiLog::info(
+          QStringLiteral("AIPIN-DIAG: taskbar style minbox=%1 sysmenu=%2")
+            .arg((style & WS_MINIMIZEBOX) ? QStringLiteral("true")
+                                          : QStringLiteral("false"),
+                 (style & WS_SYSMENU) ? QStringLiteral("true")
+                                      : QStringLiteral("false")));
+        SendMessage(handle, WM_SYSCOMMAND, SC_MINIMIZE, 0);
+        QTimer::singleShot(600, this, [this, window, logState, handle]() {
+            logState(QStringLiteral("taskbar-click-minimize"));
+            SendMessage(handle, WM_SYSCOMMAND, SC_RESTORE, 0);
+            QTimer::singleShot(600, this, [logState]() {
+                logState(QStringLiteral("taskbar-click-restore"));
+            });
+        });
+    });
+#endif
+}
+
+void Flameshot::dismissOrKeepAiWindow(quint64 parkGeneration)
+{
+    if (!m_aiConversationWindow) {
+        return;
+    }
+    if (m_aiConversationWindow->isPinned()) {
+        // The pin means "keep this window on screen". Escape then only leaves
+        // the capture, and the conversation window comes back where it was.
+        AiLog::info(QStringLiteral("Escape: pin is on, keeping the AI window"));
+        m_aiConversationWindow->restoreFromOffscreen(parkGeneration);
+        return;
+    }
+    AiLog::info(
+      QStringLiteral("Escape: dismissing the AI window with the capture"));
+    m_aiConversationWindow->dismiss();
 }
 
 void Flameshot::handleAiSearch(const QImage& image)
@@ -717,7 +1128,12 @@ CaptureWidget* Flameshot::gui(const CaptureRequest& req)
         ++m_captureToken;
         previousCapture = m_captureWindow;
         reuseSnapshot = previousCapture->originalScreenshot();
-        reuseScreen = previousCapture->screen();
+        // A full-desktop overlay must stay full-desktop: handing over a screen
+        // would move the replacement onto that monitor while its picture is
+        // desktop-sized.
+        reuseScreen = previousCapture->isFullDesktopCapture()
+                        ? nullptr
+                        : previousCapture->screen();
         AiLog::warn(
           QStringLiteral("gui: replacing a leftover capture window (visible=%1)")
             .arg(previousCapture->isVisible() ? "true" : "false"));
@@ -758,6 +1174,9 @@ CaptureWidget* Flameshot::gui(const CaptureRequest& req)
         // harmless (restore() simply puts it back where it was).
         if (m_aiConversationWindow) {
             m_aiConversationWindow->parkOffscreen();
+            // A capture overlay is top-most; the window may only be visible
+            // above it while this flag is set (see showForRequest()).
+            m_aiConversationWindow->setCaptureActive(true);
         }
         const quint64 parkGen = m_aiConversationWindow
                                   ? m_aiConversationWindow->parkGeneration()
@@ -809,11 +1228,12 @@ CaptureWidget* Flameshot::gui(const CaptureRequest& req)
                     if (!m_aiConversationWindow) {
                         return;
                     }
+                    // The overlay is gone: give the window back the z-order the
+                    // pin button asks for.
+                    m_aiConversationWindow->setCaptureActive(false);
                     if (m_captureCancelled) {
                         m_captureCancelled = false;
-                        AiLog::info(QStringLiteral(
-                          "Escape: dismissing the AI window with the capture"));
-                        m_aiConversationWindow->dismiss();
+                        dismissOrKeepAiWindow(parkGen);
                         return;
                     }
                     m_aiConversationWindow->restoreFromOffscreen(parkGen);
@@ -1015,6 +1435,68 @@ void Flameshot::config()
         showDockIcon(m_configWindow);
 #endif
     }
+}
+
+bool Flameshot::shouldShowWelcome() const
+{
+    return !ConfigHandler().welcomeShown();
+}
+
+void Flameshot::showWelcomeWizard()
+{
+    if (m_welcomeWizard != nullptr) {
+        m_welcomeWizard->raise();
+        m_welcomeWizard->activateWindow();
+        return;
+    }
+
+    auto* wizard = new WelcomeWizard();
+    wizard->setAttribute(Qt::WA_DeleteOnClose);
+    m_welcomeWizard = wizard;
+
+    // Signing in is a click away from the wizard, but the page itself lives in
+    // the AI window: that window owns the WebView2 profile which later captures
+    // reuse, and it must not be hidden (INVARIANTS.md).
+    connect(wizard,
+            &WelcomeWizard::signInRequested,
+            this,
+            [this](const QString& providerId) {
+                useWebProvider(providerId);
+            });
+
+    connect(wizard, &QDialog::finished, this, [this, wizard](int) {
+        const QString providerId = wizard->selectedProviderId();
+        ConfigHandler().setDefaultAiProvider(providerId);
+        // One visit is enough: the tray menu can reopen the wizard at any time.
+        ConfigHandler().setWelcomeShown(true);
+        if (m_aiConversationWindow != nullptr) {
+            m_aiConversationWindow->setDefaultWebProvider(providerId);
+        }
+        m_welcomeWizard = nullptr;
+    });
+
+    wizard->adjustSize();
+    QRect position = wizard->frameGeometry();
+    QScreen* currentScreen = QGuiAppCurrentScreen().currentScreen();
+    position.moveCenter(currentScreen->availableGeometry().center());
+    wizard->move(position.topLeft());
+    wizard->show();
+    wizard->raise();
+    wizard->activateWindow();
+}
+
+void Flameshot::useWebProvider(const QString& providerId)
+{
+    if (providerId.isEmpty()) {
+        return;
+    }
+    ConfigHandler().setDefaultAiProvider(providerId);
+    if (m_aiConversationWindow == nullptr) {
+        return;
+    }
+    m_aiConversationWindow->setDefaultWebProvider(providerId);
+    m_aiConversationWindow->openWebProvider(providerId);
+    m_aiConversationWindow->showForRequest();
 }
 
 void Flameshot::info()

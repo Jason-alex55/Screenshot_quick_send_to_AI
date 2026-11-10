@@ -21,6 +21,7 @@
 class ConfigWindow;
 class InfoWindow;
 class CaptureLauncher;
+class WelcomeWizard;
 class QWidget;
 #ifdef ENABLE_IMGUR
 class UploadHistory;
@@ -70,6 +71,22 @@ public slots:
 
     void openSavePath();
 
+    // First-run onboarding. shouldShowWelcome() is true until the wizard has
+    // been completed or skipped once; showWelcomeWizard() is also reachable
+    // from the tray menu at any time.
+    bool shouldShowWelcome() const;
+    void showWelcomeWizard();
+
+    // Remember `providerId` as the default send target and present its page in
+    // the AI window (used by the wizard and by the AI settings tab).
+    void useWebProvider(const QString& providerId);
+
+    // Call right before QCoreApplication::quit(). The AI window normally
+    // refuses to close (it parks offscreen so WebView2 survives), and that
+    // refusal also cancels the shutdown - the process then stays alive after
+    // "Quit". This flips it into "really close" mode.
+    void prepareForQuit();
+
     QVersionNumber getVersion();
     void refreshScreenshotHotkey();
     void openWebMode();
@@ -85,6 +102,26 @@ public slots:
     // desktop is not disturbed, and drives deleteToolWidgetOrClose() once: a
     // single Escape must leave the capture regardless of any other state.
     void runEscDiagnostic();
+
+    // Unattended check of the browser chrome (`--ai-web` +
+    // AISHOT_BROWSE_DIAG=1): opens a Bing result tab the way the address bar
+    // does, then saves a PNG of the Qt chrome (tab bar + address bar) next to
+    // the renderer-side screenshots.
+    void runBrowseDiagnostic();
+
+    // Unattended check of the pin button in the AI window (`--ai-web` +
+    // AISHOT_AIPIN_DIAG=1): toggles it off/on, proves the window never
+    // disappears, that pinning closes an open capture, and that a later
+    // park/showForRequest (the next screenshot) still brings it back.
+    void runAiPinDiagnostic();
+
+    // Escape (cancelled capture) decision: with the pin on, only the capture
+    // goes away and the conversation window returns; otherwise both go.
+    void dismissOrKeepAiWindow(quint64 parkGeneration);
+
+    // Diagnostic: put a real CaptureWidget behind m_captureWindow so the pin
+    // path can be exercised without showing a full-screen overlay.
+    void attachDiagnosticCapture();
 
 public:
     static void setOrigin(Origin origin);
@@ -147,6 +184,7 @@ private:
     QPointer<InfoWindow> m_infoWindow;
     QPointer<CaptureLauncher> m_launcherWindow;
     QPointer<ConfigWindow> m_configWindow;
+    QPointer<WelcomeWizard> m_welcomeWizard;
 
 #if defined(Q_OS_MACOS)
 public:

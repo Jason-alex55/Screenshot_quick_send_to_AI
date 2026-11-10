@@ -18,4 +18,5 @@ target_sources(
           styleoverride.cpp
           uicoloreditor.cpp
           visualseditor.cpp
+          welcomewizard.cpp
 )

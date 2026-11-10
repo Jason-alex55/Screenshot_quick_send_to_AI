@@ -69,7 +69,8 @@ WebView2 不会替你补 `WasShown` 这一步，必须自己发 CDP `Page.bringT
 
 | 位置 | 现状 | 不能改成 | 破坏后症状 |
 |---|---|---|---|
-| `closeEvent()` | `saveGeometry()` → `setTaskbarEntryVisible(false)` → `parkOffscreen()` → **`event->ignore()`** | `QWidget::closeEvent(event)` 放行 / 调 `hide()` | 宿主 HWND 被隐藏 → 关窗后再截图必白屏 |
+| `closeEvent()` | ① `m_quitRequested` 为真 → **`event->accept()`**；② 否则 `saveGeometry()` → `setTaskbarEntryVisible(false)` → `parkOffscreen()` → **`event->ignore()`** | 去掉 ① 或让 ① 也 ignore；② 改成放行 / 调 `hide()` | 去掉 ① → **托盘「退出」关不掉进程**（见下方退出契约）；② 被隐藏 → 关窗后再截图必白屏 |
+| `setQuitRequested(bool)` | 由 `Flameshot::prepareForQuit()` 在 `quit()` 之前置真 | 改成依赖 `aboutToQuit` 自动置真 | `aboutToQuit` 根本发不出来（循环被窗口的 ignore 卡住），永远等不到 |
 | `setTaskbarEntryVisible()` | `ITaskbarList::DeleteTab` / `AddTab`，`m_taskbarHidden` 缓存 | 删掉（窗口"关闭"后仍占任务栏和 Alt+Tab） | 用户看到关不掉的窗口 |
 | `showForRequest()` | `setTaskbarEntryVisible(true)` → `restoreFromOffscreen()` → `show/raise/activate` → 若来自 park 则 `restoreWebViewSurfaces()` | 去掉 AddTab / 去掉 restoreSurfaces | 任务栏图标回不来 / 长时间离屏后注入失败 |
 | `parkOffscreen()` / `restoreFromOffscreen()` | 末尾都调 `notifyWebViewsHostMoved()` | 删掉 | WebView2 按旧屏幕位置合成 |
@@ -78,20 +79,34 @@ WebView2 不会替你补 `WasShown` 这一步，必须自己发 CDP `Page.bringT
 | `reopenWebProvider()` | 只有用户点 Refresh 才能调 | 在自动路径调用 | 清空对话记录 |
 | `switchToProvider()` / `addTab` | 用 `m_programmaticSwitch` 抑制伪信号 | 去掉 | 程序切标签触发伪 `webProviderSwitched` → 重复发图 |
 
-### 2.3 Esc 契约（**一次按键 = 同时退出截图 + AI 对话窗口**）
+> **退出契约（2026-11-08 实测）**：`closeEvent` 的 `event->ignore()` 不只让用户"关不掉窗口"，
+> 它还**吞掉了整个退出请求**。点托盘「退出」→ `quit()` → Qt 让窗口关闭 → `ignore()` →
+> 事件循环不收敛 → 进程常驻、`aboutToQuit` 永远不触发。
+> 因此所有退出入口都必须**先** `Flameshot::prepareForQuit()`（把 `m_quitRequested` 置真）
+> **再** `QCoreApplication::quit()`。当前入口：托盘 Quit、`AISHOT_QUIT_AFTER` 定时退出。
+> 验收日志应出现：`quit requested` → `closing for shutdown` → `quit: aboutToQuit` →
+> `releaseAi: done`，进程在 1 秒内消失（`AISHOT_AI_WEB_DIAG=1 AISHOT_QUIT_AFTER=16 flameshot.exe --ai-web`
+> 是最贴近真实场景的复现：页面已加载、WebView2 渲染进程在跑）。
 
+### 2.3 Esc 契约（**一次按键 = 同时退出截图 + AI 对话窗口**；置顶时只退截图）
 > 实现细节、代码片段、验收日志、失败方案清单见 **[ESC-HANDLING.md](ESC-HANDLING.md)**（存档）。
 
 截图窗口里的 Escape **只有一个含义：退出，回到桌面**——截图窗口关掉，AI 对话窗口也关掉，
 与当前处于什么状态无关（有无活动工具、面板是否可见、toolWidget / 取色器是否打开、
 AI 窗口是否开过）。
 
+**唯一例外（2026-11-10 用户要求）**：AI 窗口处于**置顶**状态时，Esc 只关掉截图浮层，
+AI 窗口回到原来的位置继续留着；取消置顶后恢复"一起关"。
+
 ```
 Escape → (WH_KEYBOARD_LL 钩子 / QShortcut / keyPressEvent 三者任一)
        → emit CaptureWidget::captureCancelled   （置 m_captureCancelled = true）
        → CaptureWidget::close() → destroyed()
-       → m_captureCancelled ? AiConversationWindow::dismiss()      ← 关 AI 窗口
+       → m_captureCancelled ? Flameshot::dismissOrKeepAiWindow(parkGen)
                             : AiConversationWindow::restoreFromOffscreen(parkGen)
+
+dismissOrKeepAiWindow:  isPinned() ? restoreFromOffscreen(parkGen)  ← 置顶：只退截图
+                                  : dismiss()                       ← 否则：两个一起关
 ```
 
 关键点：
@@ -103,7 +118,7 @@ Escape → (WH_KEYBOARD_LL 钩子 / QShortcut / keyPressEvent 三者任一)
 | `escapeHookProc()` 的对话框例外 | `escapeBelongsToDialog()` 为真时不拦截、放行 | 一并拦截 | "真的要退出吗"弹窗里的 Esc 失效 |
 | `CaptureWidget::deleteToolWidgetOrClose()` | `emit captureCancelled()` 后 **直接** `close()`（仅保留 `showQuitPrompt()` 确认弹窗） | 加回"活动工具 / 图层 / 面板 / toolWidget / 取色器"的分层退栈 | 第一次按下只是关了用户看不见的东西（面板默认可见），要按好几次 |
 | `CaptureWidget::captureCancelled()` 信号 | 在 `close()` **之前**发出 | 改到 `close()` 之后 / 删掉 | `destroyed()` 回调先把 AI 窗口 restore 回来，AI 窗口反而弹到桌面上 |
-| `Flameshot` 的 `destroyed()` 回调 | 看 `m_captureCancelled`：真 → `dismiss()`，假 → `restoreFromOffscreen(parkGen)` | 一律 restore | Esc 之后 AI 窗口又弹回来，用户以为"没退出" |
+| `Flameshot` 的 `destroyed()` 回调 | 看 `m_captureCancelled`：真 → `dismissOrKeepAiWindow(parkGen)`（置顶 → restore，否则 dismiss），假 → `restoreFromOffscreen(parkGen)` | 一律 restore / 一律 dismiss | 前者 Esc 之后窗口又弹回来；后者置顶时把用户特意留下的窗口也关掉 |
 | `CaptureWidget::keyPressEvent()` | Escape 走 QShortcut 未触发时**兜底**调 `deleteToolWidgetOrClose()` | 删掉兜底、或改成只打日志 | 钩子安装失败时 Esc 变成空操作 |
 | `Flameshot::gui()` | 每次截图前 `m_captureCancelled = false` | 忘记复位 | 上一次 Esc 的状态泄漏到下一次，发送截图后 AI 窗口不显示 |
 | `Flameshot::gui()` 遇到残留的截图窗口 | `++m_captureToken` → `close()` 旧窗口 → 继续新建一个（Alt+A 语义永远是"开一张新的"） | 改成 `emit captureFailed()` 或直接 `return` | 截图浮层还在屏幕上时再按 Alt+A **完全没反应**（`captureFailed` 在托盘/热键路径没有监听者；CLI 路径反而会 `qApp->exit()` 退出程序） |
@@ -216,8 +231,82 @@ capture destroyed: superseded by a newer capture             ← 必须出现，
 
 ---
 
-## 3. 改动前检查清单（逐条打勾）
+### 2.6 浏览器地址栏 / 标签页契约（2026-11-09）
 
+窗口顶部仍是标准 `QTabWidget`，但标签分两类：**固定标签**（AI Chat / DeepSeek / 豆包，不可关闭）与
+**浏览标签**（地址栏回车新开，带 ×，可关闭）。每个网页标签顶部是一条圆角地址栏，刷新按钮内嵌在其右端。
+
+| 位置 | 现状 | 不能改成 | 破坏后症状 |
+|---|---|---|---|
+| `registerWebProvider()` / `moveChatTabToEnd()` | `addTab` / `insertTab` 之后立刻 `removeCloseButton(index)`（`QTabBar::setTabButton(..., nullptr)`） | 只依赖 `setTabsClosable(true)`、或删掉这两处调用 | 豆包 / DeepSeek 上出现 ×，用户能把对话页关掉（产品禁止） |
+| `createBrowserTab()` | 先 `addTab` + `setCurrentIndex`，**再** `rebuildWebView()` 建 host | 先建 host 再加标签（宿主在隐藏页里出生） | 新标签页首帧空白，需 `Page.bringToFront` 才可能恢复 |
+| 浏览标签的 User Data Folder | 每标签一个独立目录 `webview/tabs/<pid>-<id>`，关闭时删除，`initAi()` 启动时整目录清理 | 复用 provider 目录 / 多个 host 共用同一目录 | `ENV CREATE FAILED`（一个目录只允许一个 environment）或 Cookie 串号；不清理则无限占盘 |
+| `defaultTargetId()` | `defaultWebProviderId()` 只遍历 `m_webTabs`，浏览标签返回空 id 被跳过 | 直接返回 `widget(0)` 的 id | 截图发到浏览页 / 目标为空导致完全不发送 |
+| `onTabChanged()` | 只有 provider 才 `emit webProviderSwitched` | 给浏览标签也发 | 点一下 Bing 标签就把截图重发一遍 |
+| 地址栏回车 `navigateFromAddressBar()` | **一律新开浏览标签**；provider 页只读取 URL 显示 | 在当前 provider 里 `Navigate()` | 清空该页对话记录（违反最高优先级的产品约束） |
+| 地址栏刷新 `reloadWebTab()` | provider → `reopenWebProvider()`（重建，用户选定）；浏览标签 → 重建并回到同一 URL | 在 provider 上改成原地 Reload；或在自动路径重建 | 与用户约定不符 / 自动路径清空历史 |
+| `WebView2Host::navigationStarted/sourceChanged/faviconChanged` | 只更新标签图标和地址栏文本 | 在这些回调里 Navigate / Reload / 改可见性 | 打开页面就触发导航风暴 / 白屏 |
+| `updateTabIcon()` | 加载中画 16px 旋转弧，完成用页面 favicon，取不到用内置徽标 | 依赖 `QMovie` 或额外顶层窗口 | 图标不刷新 / 拖影；本项目已实测顶层 QLabel 在 Windows 上可能完全不合成 |
+| `WebView2Host::newWindowRequested` | 先 `put_Handled(TRUE)` 取消系统窗口，再把 URL 延后一个事件循环交给 `openBrowserTab()` 开应用内标签页 | 不处理该事件 / 忘记 `put_Handled(TRUE)` / 在 COM 回调里同步建 WebView2Host | **系统浏览器弹出独立 Edge/Bing 窗口**（2026-11-09 用户反馈：搜索、豆包/DeepSeek 里的链接都会弹）；同步重建则可能重入死锁 |
+
+> 加载指示器与 favicon 走 `ICoreWebView2NavigationStarting` / `SourceChanged` /
+> `ICoreWebView2_15::GetFavicon`。`_15` 在旧 runtime 上可能不存在，必须保留内置兜底
+> （DeepSeek 蓝底 D、豆包深底「豆」、浏览页用标准图标），不能让标签空着。
+>
+> **新窗口一律进应用内标签页**（用户 2026-11-09 明确要求）：`target="_blank"`、`window.open()`、
+> Ctrl+点击、页面自带搜索框提交都会触发 `NewWindowRequested`。不接管时 WebView2 把 URL 交给
+> 系统默认浏览器，桌面上会冒出独立的 Edge/Bing 窗口。地址为 `about:blank` 的脚本弹窗（常见于
+> 第三方登录）直接丢弃并记日志——这种弹窗需要 `window.opener`，应用内标签页给不了。
+
+### 2.7 AI 窗口置顶 / 自绘标题栏契约（2026-11-09）
+
+窗口是 `Qt::Window | Qt::FramelessWindowHint`，标题栏自绘：`[标题] …… [置顶][最小化][最大化][关闭]`。
+置顶按钮紧挨最小化左边，图标就是截图工具栏那张 `pin.svg`（`PathInfo::whiteIconPath()`），
+**默认不置顶**（图标是标题文字色），点开才整枚染绿 `#35C759`。标题栏与标签栏之间没有分隔线。
+
+| 位置 | 现状 | 不能改成 | 破坏后症状 |
+|---|---|---|---|
+| `applyOnTop()` | `SetWindowPos(hwnd, HWND_TOPMOST / HWND_NOTOPMOST, SWP_NOMOVE\|SWP_NOSIZE\|SWP_NOACTIVATE)` | `setWindowFlag(Qt::WindowStaysOnTopHint, ...)` | Qt **销毁并重建 HWND**：窗口当场消失，下次截图点 AI 搜也不回来（2026-11-09 用户反馈的原始 bug） |
+| 窗口创建 | 构造函数末尾 `applyOnTop(m_pinned)`，提前建好原生窗口 | 把 `WindowStaysOnTopHint` 写回 `setWindowFlags` | 取消置顶后 `show()` 会重新套上置顶，按钮图标与实际 z-order 不符 |
+| `togglePin()` | 只改 z-order、换图标、`emit pinToggled` | 在这里 `hide()` / `close()` / 重建窗口 | 宿主 HWND 一旦不可见，WebView2 renderer 永久白屏 |
+| `initAi()` 里的 `pinToggled` | 只做 `m_captureWindow->close()`（普通关闭） | `deleteToolWidgetOrClose()` / `emit captureCancelled()` | cancel 会让 `dismiss()` 关掉 AI 窗口，与"点置顶后窗口留着"完全相反 |
+| 最小化 / 关闭按钮 | `showMinimized()` / `QWidget::close()`（close 仍走 `closeEvent` → `dismiss()` + park） | 直接 `hide()` | 白屏；或进程无法退出（closeEvent 的 ignore 被绕开） |
+| 标题栏拖动 | `TitleBar` 里 `windowHandle()->startSystemMove()` | 自己 `move()` 跟随鼠标 | 没有系统贴边/多屏手感，拖动中 WebView2 合成错位 |
+| 缩放手柄 | `QSizeGrip` 放在底部一行（布局内） | 浮在 WebView2 上方的子控件 | 原生子窗口会盖住它，看不见也点不到 |
+| 最大化 | `toggleMaximize()` 手动 `setGeometry(screen->availableGeometry())` + 记住 `m_restoreGeometry` | `showMaximized()` / `setWindowState(Qt::WindowMaximized)` | 无边框且没有 `WS_THICKFRAME` 的窗口会被 Windows 最大化到**整块屏幕（压住任务栏）** |
+| `showForRequest()` 的显示调用 | 先判 `isMinimized()`：是就 `showNormal()`，否则 `show()` | 一律 `show()` | 最小化过的窗口点 AI 搜**毫无反应**（`ShowWindow(SW_SHOW)` 不会清 `WS_MINIMIZE`，窗口留在任务栏里），2026-11-10 用户反馈的 bug |
+| 任务栏按钮点击切换 | `enableTaskbarClickToggle()` 用 `SetWindowLongPtr(GWL_STYLE)` 补回 `WS_MINIMIZEBOX \| WS_SYSMENU`（构造函数末尾 + 每次 `showEvent` 幂等重设） | 依赖 Qt 的 `Qt::WindowMinimizeButtonHint`、或以为"窗口在任务栏里"就自动能切换 | `Qt::FramelessWindowHint` 会清掉 `WS_MINIMIZEBOX`，Explorer 只对带这个位的窗口把点击翻译成 `SC_MINIMIZE`——结果点任务栏按钮毫无反应（2026-11-10 用户反馈）。注意只能改 style 位，**不要**为它 `setWindowFlags` |
+| `setCaptureActive()` | `gui()` 开截图时置 true，`CaptureWidget::destroyed`（token 匹配后）置 false | 用 `m_parked` 推断 / 忘记在结束处置 false | 截图浮层是 top-most，取消置顶后 AI 窗口会被它整个盖住（点 AI 搜像没反应）；反过来忘记回退，则"取消置顶"后窗口永远压在最前，按钮图标在撒谎 |
+
+> 语义（用户 2026-11-09 决定）：**置顶 = 常驻最前**。点置顶时如果正有一个截图浮层，浮层立刻关闭、
+> AI 窗口留在原地；之后的截图仍会把它 park 到屏幕外（不拍进截图），点 AI 搜再回到原位。
+> **Esc 与置顶**（2026-11-10 用户要求，见 §2.3）：置顶状态下 Esc **只关截图**，AI 窗口回到原位继续留着；
+> 非置顶状态下 Esc 仍然是"两个一起关"。
+>
+> 截图期间（`m_captureActive`）窗口**临时**加入 top-most 带，与 pin 状态无关；截图结束
+> `setCaptureActive(false)` 后按 `m_pinned` 复原。这是为了不被 top-most 的全屏截图浮层盖住。
+
+---
+
+### 2.8 多显示器截图契约（2026-11-10）
+
+**没有任何"选哪块屏"的 UI**：托盘「选择屏幕」子菜单、启动器里的显示器下拉、
+设置里的「捕获活动显示器」复选框全部删除。`General/captureActiveMonitor` 这个 ini 键**保留在
+`recognizedGeneralOptions` 里**只为兼容旧配置（`checkUnrecognizedSettings` 会把未知键报成配置错误），
+代码不再读它的值。
+
+| 位置 | 现状 | 不能改成 | 破坏后症状 |
+|---|---|---|---|
+| `ScreenGrabber::grabEntireDesktop()` | Windows 分支：`windowsScreenshot()` 本身就是整块虚拟桌面的物理像素合成图，统一 DPR 时直接 `setDevicePixelRatio(dpr)` 返回，`m_selectedMonitor = -1` | 调 `selectMonitorAndCrop()`；或返回 DPR=1.0 的图 | 重新冒出「Monitor 1/2 … 点击选择」预览窗；缩放屏上浮层被放大、截图错位 |
+| 混合缩放（各屏 DPR 不同） | 退回 `cropToMonitor(光标所在屏)`，仍然**不弹窗** | 把混合 DPR 的合成图塞进一个 DPR | 只能按某一档缩放绘制，跨屏区域错位、出现黑边 |
+| `CaptureWidget` 全屏分支 | `selectedScreen == nullptr` → `move(虚拟桌面左上角)` + `resize(抓图尺寸 / DPR)`，这就是整桌面浮层 | 传一个具体 `QScreen` | 浮层只铺一块屏，另一块屏点不到 |
+| `CaptureWidget::m_fullDesktop` | `selectedScreen == nullptr` 时置 true；`ButtonHandler` 的可用区域用 `rect()` | 仍用单屏矩形 | 按钮只能摆在左上角那块屏内，跨屏框选时工具栏跑到别处 |
+| Alt+A 复用快照的 `reuseScreen` | `previousCapture->isFullDesktopCapture() ? nullptr : previousCapture->screen()` | 一律传 `previousCapture->screen()` | 替换浮层被挪到那块屏，而图是整桌面的 → 位置和内容全错 |
+| CLI `--screen N` | `preSelectedMonitor >= 0` 仍走 `cropToMonitor` | 删掉这条分支 | `flameshot gui --screen 1` 失效 |
+
+---
+
+## 3. 改动前检查清单（逐条打勾）
 - [ ] 我这次改动，有没有让宿主 HWND 在任何时刻变成"不可见"？→ 有就停手
 - [ ] 我有没有新增 `put_IsVisible(...)` 调用？→ 有就停手（创建时那次除外）
 - [ ] 我有没有在 `hideEvent` 里碰 controller？→ 有就停手

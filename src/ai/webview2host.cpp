@@ -119,6 +119,128 @@ void WebView2Host::createController()
                   m_controller->put_IsVisible(TRUE);
                   resizeController();
 
+                  // Loading indicator (tab spinner). NavigationStarting is the
+                  // only reliable "a page load began" signal: it also fires for
+                  // SPA route changes that never complete a full navigation.
+                  m_webView->add_NavigationStarting(
+                    Callback<ICoreWebView2NavigationStartingEventHandler>(
+                      [this](ICoreWebView2*,
+                             ICoreWebView2NavigationStartingEventArgs*
+                               args) -> HRESULT {
+                          LPWSTR uri = nullptr;
+                          args->get_Uri(&uri);
+                          const QString url =
+                            uri ? QString::fromWCharArray(uri) : QString();
+                          if (uri) {
+                              CoTaskMemFree(uri);
+                          }
+                          emit navigationStarted(url);
+                          return S_OK;
+                      }).Get(),
+                    nullptr);
+
+                  // SourceChanged tracks the address bar. The provider pages
+                  // are SPAs: their URL changes without a NavigationCompleted,
+                  // and users expect the bar to follow.
+                  m_webView->add_SourceChanged(
+                    Callback<ICoreWebView2SourceChangedEventHandler>(
+                      [this](ICoreWebView2*,
+                             ICoreWebView2SourceChangedEventArgs*) -> HRESULT {
+                          const QString url = currentUrl();
+                          if (!url.isEmpty()) {
+                              emit sourceChanged(url);
+                          }
+                          return S_OK;
+                      }).Get(),
+                    nullptr);
+
+                  // Everything the page opens in a "new window" must stay in
+                  // the app: target="_blank" links, window.open(), Ctrl+click
+                  // and the search boxes of the provider pages all end up here.
+                  // Unhandled, WebView2 gives the URL to the system browser and
+                  // a separate Edge window pops up over the desktop (reported
+                  // 2026-11-09). Cancelling the request and re-opening the URL
+                  // as an app tab is the whole fix.
+                  m_webView->add_NewWindowRequested(
+                    Callback<ICoreWebView2NewWindowRequestedEventHandler>(
+                      [this](ICoreWebView2*,
+                             ICoreWebView2NewWindowRequestedEventArgs*
+                               args) -> HRESULT {
+                          // Must be set even when the URL is unusable, or the
+                          // system window shows up anyway.
+                          args->put_Handled(TRUE);
+                          LPWSTR uri = nullptr;
+                          args->get_Uri(&uri);
+                          const QString url =
+                            uri ? QString::fromWCharArray(uri) : QString();
+                          if (uri) {
+                              CoTaskMemFree(uri);
+                          }
+                          if (url.isEmpty() ||
+                              url == QStringLiteral("about:blank")) {
+                              // Scripted popup with no address of its own; it
+                              // only works as a real window with window.opener,
+                              // which the app deliberately does not provide.
+                              AiLog::info(QStringLiteral(
+                                "new window request dropped (about:blank)"));
+                              return S_OK;
+                          }
+                          emit newWindowRequested(url);
+                          return S_OK;
+                      }).Get(),
+                    nullptr);
+
+                  // Site favicon for the tab. ICoreWebView2_15 is a newer
+                  // interface than the one this project was built against, so
+                  // it is optional: if the installed runtime does not expose it
+                  // the tab keeps its built-in fallback icon.
+                  Microsoft::WRL::ComPtr<ICoreWebView2_15> webView15;
+                  if (SUCCEEDED(m_webView.As(&webView15)) && webView15) {
+                      webView15->add_FaviconChanged(
+                        Callback<ICoreWebView2FaviconChangedEventHandler>(
+                          [this](ICoreWebView2* sender,
+                                 IUnknown*) -> HRESULT {
+                              Microsoft::WRL::ComPtr<ICoreWebView2_15> wv;
+                              if (FAILED(sender->QueryInterface(
+                                    IID_PPV_ARGS(&wv))) ||
+                                  !wv) {
+                                  return S_OK;
+                              }
+                              wv->GetFavicon(
+                                COREWEBVIEW2_FAVICON_IMAGE_FORMAT_PNG,
+                                Callback<
+                                  ICoreWebView2GetFaviconCompletedHandler>(
+                                  [this](HRESULT hr,
+                                         IStream* stream) -> HRESULT {
+                                      if (FAILED(hr) || !stream) {
+                                          return S_OK;
+                                      }
+                                      QByteArray data;
+                                      char buffer[4096];
+                                      ULONG read = 0;
+                                      while (stream->Read(buffer,
+                                                          sizeof(buffer),
+                                                          &read) == S_OK &&
+                                             read > 0) {
+                                          data.append(buffer,
+                                                      static_cast<int>(read));
+                                      }
+                                      QPixmap pixmap;
+                                      if (!data.isEmpty() &&
+                                          pixmap.loadFromData(data)) {
+                                          emit faviconChanged(pixmap);
+                                      }
+                                      return S_OK;
+                                  }).Get());
+                              return S_OK;
+                          }).Get(),
+                        nullptr);
+                  } else {
+                      AiLog::debug(QStringLiteral(
+                        "favicon: ICoreWebView2_15 unavailable, using the "
+                        "built-in tab icon"));
+                  }
+
                   // Listen for navigation completion so callers can inject
                   // content once the page is loaded.
                   m_webView->add_NavigationCompleted(
@@ -215,6 +337,23 @@ void WebView2Host::reload()
     if (m_webView) {
         m_webView->Reload();
     }
+}
+
+QString WebView2Host::currentUrl() const
+{
+    if (!m_webView) {
+        return QString();
+    }
+    LPWSTR uri = nullptr;
+    if (FAILED(m_webView->get_Source(&uri)) || !uri) {
+        if (uri) {
+            CoTaskMemFree(uri);
+        }
+        return QString();
+    }
+    const QString url = QString::fromWCharArray(uri);
+    CoTaskMemFree(uri);
+    return url;
 }
 
 void WebView2Host::executeScript(const QString& script)

@@ -6,6 +6,7 @@
 #include "ai/ailogging.h"
 #include "ai/aisettings.h"
 #include "ai/webview2host.h"
+#include "utils/pathinfo.h"
 
 #ifdef Q_OS_WIN
 #define NOMINMAX
@@ -13,6 +14,7 @@
 #include <windows.h>
 #endif
 
+#include <QAction>
 #include <QCloseEvent>
 #include <QDateTime>
 #include <QDir>
@@ -20,34 +22,150 @@
 #include <QFile>
 #include <QGuiApplication>
 #include <QHBoxLayout>
+#include <QIcon>
+#include <QLabel>
 #include <QLineEdit>
 #include <QMap>
+#include <QMouseEvent>
+#include <QPainter>
 #include <QPushButton>
 #include <QRect>
 #include <QScreen>
 #include <QSettings>
+#include <QSizeGrip>
 #include <QStandardPaths>
+#include <QStyle>
 #include <QTabBar>
 #include <QTabWidget>
 #include <QTextEdit>
 #include <QTextStream>
 #include <QTimer>
+#include <QToolButton>
+#include <QUrl>
 #include <QVBoxLayout>
+#include <QWindow>
 
 namespace {
 constexpr auto kGeometryKey = "conversationWindow/geometry";
 constexpr auto kChatTabId = "chat";
+
+// Rounded pill that fills the toolbar row. The refresh button is added as a
+// trailing QLineEdit action, so it sits inside the same rounded outline.
+QString addressBarStyleSheet(const QPalette& pal)
+{
+    return QStringLiteral("QLineEdit {"
+                          " border: 1px solid %1;"
+                          " border-radius: 9px;"
+                          " padding-left: 10px;"
+                          " padding-right: 4px;"
+                          " background: %2;"
+                          "}"
+                          "QLineEdit:focus { border: 1px solid %3; }")
+      .arg(pal.color(QPalette::Mid).name(),
+           pal.color(QPalette::Base).name(),
+           pal.color(QPalette::Highlight).name());
+}
+
+// The window is frameless, so the title bar has to move it by hand. Children
+// (the buttons) get their own clicks; everything else starts a system move,
+// which keeps the snap/aero behaviour Windows gives a real title bar.
+class TitleBar : public QWidget
+{
+public:
+    using QWidget::QWidget;
+
+protected:
+    void mousePressEvent(QMouseEvent* event) override
+    {
+        if (event->button() == Qt::LeftButton) {
+            if (QWindow* handle = window()->windowHandle()) {
+                handle->startSystemMove();
+            }
+            event->accept();
+            return;
+        }
+        QWidget::mousePressEvent(event);
+    }
+};
+
+// The icons are white SVG artwork from the capture toolbar; tint them so they
+// read on the title bar and turn green while pinned.
+QPixmap tintedPixmap(const QString& path, const QColor& color, int extent)
+{
+    QPixmap pixmap = QIcon(path).pixmap(extent, extent);
+    if (pixmap.isNull()) {
+        return pixmap;
+    }
+    QPainter painter(&pixmap);
+    painter.setCompositionMode(QPainter::CompositionMode_SourceIn);
+    painter.fillRect(pixmap.rect(), color);
+    return pixmap;
+}
+
+// Hand-drawn minimize / maximize / restore / close glyphs: QStyle's standard
+// pixmaps follow the system theme and turn invisible on some palettes.
+QPixmap windowGlyph(int kind, const QColor& color)
+{
+    QPixmap pixmap(16, 16);
+    pixmap.fill(Qt::transparent);
+    QPainter painter(&pixmap);
+    painter.setRenderHint(QPainter::Antialiasing);
+    QPen pen(color, 1.4);
+    pen.setCapStyle(Qt::RoundCap);
+    painter.setPen(pen);
+    switch (kind) {
+        case 0: // minimize
+            painter.drawLine(QPointF(3.5, 8.5), QPointF(12.5, 8.5));
+            break;
+        case 1: // maximize
+            painter.drawRect(QRectF(4, 4, 8, 8));
+            break;
+        case 2: // restore
+            painter.drawRect(QRectF(3.5, 5.5, 6.5, 6.5));
+            painter.drawRect(QRectF(6, 3.5, 6.5, 6.5));
+            break;
+        default: // close
+            painter.drawLine(QPointF(4.5, 4.5), QPointF(11.5, 11.5));
+            painter.drawLine(QPointF(11.5, 4.5), QPointF(4.5, 11.5));
+            break;
+    }
+    return pixmap;
+}
 } // namespace
 
 AiConversationWindow::AiConversationWindow(QWidget* parent)
   : QWidget(parent)
 {
     setWindowTitle(tr("AIShot AI Chat"));
-    setWindowFlags(windowFlags() | Qt::WindowStaysOnTopHint);
+    // Frameless: the pin/minimize/close buttons have to live in one row, and a
+    // widget cannot be placed inside the native title bar. The always-on-top
+    // state is a z-order bit (see applyOnTop()), never a Qt window flag - a
+    // flag toggle re-creates the HWND and that is exactly the bug that made
+    // this window disappear for good.
+#ifdef Q_OS_WIN
+    setWindowFlags(Qt::Window | Qt::FramelessWindowHint);
+#else
+    setWindowFlags(Qt::Window | Qt::FramelessWindowHint |
+                   Qt::WindowStaysOnTopHint);
+#endif
     resize(420, 520);
 
     m_tabs = new QTabWidget(this);
     m_tabs->setMovable(true);
+    // Close buttons are enabled globally and then removed from every fixed tab
+    // (AI Chat / DeepSeek / Doubao). Only user-opened browsing tabs keep theirs:
+    // the two AI pages must never be closable, their conversations are the
+    // product.
+    m_tabs->setTabsClosable(true);
+    m_tabBar = m_tabs->findChild<QTabBar*>();
+    if (m_tabBar) {
+        // Re-ordering tabs is an explicit "this order is what I want" action;
+        // from then on the leftmost provider is the send target (the wizard's
+        // override must not win over a manual drag).
+        connect(m_tabBar, &QTabBar::tabMoved, this, [this](int, int) {
+            m_defaultProviderOverride.clear();
+        });
+    }
 
     // --- Chat tab ---
     m_chatTab = new QWidget();
@@ -72,30 +190,183 @@ AiConversationWindow::AiConversationWindow(QWidget* parent)
     m_chatTabVisible = AiSettings::instance().aiChatEnabled();
     if (m_chatTabVisible) {
         m_tabs->addTab(m_chatTab, tr("AI Chat"));
+        removeCloseButton(m_tabs->indexOf(m_chatTab));
     }
 
-    m_pinButton = new QPushButton(tr("Pin"), this);
-    m_pinButton->setCheckable(true);
-    m_pinButton->setChecked(true);
-
-    auto* header = new QHBoxLayout();
-    header->addStretch(1);
-    header->addWidget(m_pinButton);
-
     auto* layout = new QVBoxLayout(this);
-    layout->addLayout(header);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(0);
+    layout->addWidget(buildTitleBar());
     layout->addWidget(m_tabs, 1);
+
+    // A frameless window has no system resize border; the grip gives the
+    // bottom-right corner back without covering the WebView2 (a native child
+    // would paint over any Qt widget floating on top of it).
+    auto* gripRow = new QHBoxLayout();
+    gripRow->setContentsMargins(0, 0, 0, 0);
+    gripRow->addStretch(1);
+    m_sizeGrip = new QSizeGrip(this);
+    gripRow->addWidget(m_sizeGrip, 0, Qt::AlignBottom | Qt::AlignRight);
+    layout->addLayout(gripRow);
 
     connect(m_sendButton, &QPushButton::clicked, this,
             &AiConversationWindow::sendMessage);
     connect(m_input, &QLineEdit::returnPressed, this,
             &AiConversationWindow::sendMessage);
-    connect(m_pinButton, &QPushButton::toggled, this,
-            &AiConversationWindow::toggleAlwaysOnTop);
     connect(m_tabs, &QTabWidget::currentChanged, this,
             &AiConversationWindow::onTabChanged);
+    connect(m_tabs, &QTabWidget::tabCloseRequested, this,
+            &AiConversationWindow::closeTabAt);
+
+    // One timer drives every loading spinner; it stops as soon as no tab is
+    // loading so an idle window costs nothing.
+    m_spinnerTimer = new QTimer(this);
+    m_spinnerTimer->setInterval(80);
+    connect(m_spinnerTimer, &QTimer::timeout, this,
+            &AiConversationWindow::refreshSpinner);
 
     restoreGeometry();
+
+#ifdef Q_OS_WIN
+    // Create the native window now and mark it top-most as a z-order bit, so
+    // the very first show is already correct and no Qt flag is involved.
+    applyOnTop(m_pinned);
+    enableTaskbarClickToggle();
+#endif
+}
+
+QWidget* AiConversationWindow::buildTitleBar()
+{
+    const QPalette pal = palette();
+    auto* bar = new TitleBar(this);
+    bar->setObjectName(QStringLiteral("aiTitleBar"));
+    bar->setAttribute(Qt::WA_StyledBackground, true);
+    bar->setFixedHeight(32);
+    bar->setStyleSheet(
+      QStringLiteral("QWidget#aiTitleBar { background: %1; }")
+        .arg(pal.color(QPalette::Window).name()));
+
+    auto* row = new QHBoxLayout(bar);
+    row->setContentsMargins(10, 0, 4, 0);
+    row->setSpacing(2);
+
+    m_titleLabel = new QLabel(tr("AIShot AI Chat"), bar);
+    m_titleLabel->setStyleSheet(
+      QStringLiteral("color: %1; background: transparent;")
+        .arg(pal.color(QPalette::WindowText).name()));
+    row->addWidget(m_titleLabel);
+    row->addStretch(1);
+
+    const QString buttonStyle =
+      QStringLiteral("QToolButton { border: 0; border-radius: 5px;"
+                     " background: transparent; }"
+                     "QToolButton:hover { background: %1; }"
+                     "QToolButton:pressed { background: %2; }")
+        .arg(pal.color(QPalette::Midlight).name(),
+             pal.color(QPalette::Mid).name());
+
+    auto makeButton = [&](const QPixmap& icon, const QString& tip) {
+        auto* button = new QToolButton(bar);
+        button->setIcon(QIcon(icon));
+        button->setIconSize(QSize(16, 16));
+        button->setFixedSize(30, 24);
+        button->setToolTip(tip);
+        button->setCursor(Qt::ArrowCursor);
+        button->setFocusPolicy(Qt::NoFocus);
+        button->setStyleSheet(buttonStyle);
+        return button;
+    };
+
+    // Pin first, then minimize, then close: the pin sits immediately left of
+    // the minimize button, exactly like the rest of the title-bar controls.
+    m_pinButton = makeButton(QPixmap(), QString());
+    m_pinButton->setObjectName(QStringLiteral("pinButton"));
+    m_pinButton->setCheckable(true);
+    m_pinButton->setChecked(m_pinned);
+    m_minButton = makeButton(windowGlyph(0, pal.color(QPalette::WindowText)),
+                             tr("Minimize"));
+    m_minButton->setObjectName(QStringLiteral("minButton"));
+    m_maxButton = makeButton(windowGlyph(1, pal.color(QPalette::WindowText)),
+                             tr("Maximize"));
+    m_maxButton->setObjectName(QStringLiteral("maxButton"));
+    m_closeButton =
+      makeButton(windowGlyph(3, pal.color(QPalette::WindowText)), tr("Close"));
+    m_closeButton->setObjectName(QStringLiteral("closeButton"));
+
+    row->addWidget(m_pinButton);
+    row->addWidget(m_minButton);
+    row->addWidget(m_maxButton);
+    row->addWidget(m_closeButton);
+
+    connect(m_pinButton, &QToolButton::toggled, this,
+            &AiConversationWindow::togglePin);
+    connect(m_minButton, &QToolButton::clicked, this, &QWidget::showMinimized);
+    connect(m_maxButton, &QToolButton::clicked, this,
+            &AiConversationWindow::toggleMaximize);
+    connect(m_closeButton, &QToolButton::clicked, this, &QWidget::close);
+
+    updatePinButton();
+    updateMaxButton();
+    return bar;
+}
+
+void AiConversationWindow::updateMaxButton()
+{
+    if (m_maxButton == nullptr) {
+        return;
+    }
+    const QColor color = palette().color(QPalette::WindowText);
+    m_maxButton->setIcon(QIcon(windowGlyph(m_maximized ? 2 : 1, color)));
+    m_maxButton->setToolTip(m_maximized ? tr("Restore") : tr("Maximize"));
+}
+
+void AiConversationWindow::toggleMaximize()
+{
+    if (!m_maximized) {
+        m_restoreGeometry = geometry();
+        m_maximized = true;
+        QScreen* screen = QGuiApplication::screenAt(frameGeometry().center());
+        if (screen == nullptr) {
+            screen = QGuiApplication::primaryScreen();
+        }
+        if (screen != nullptr) {
+            // Not showMaximized(): a frameless window without WS_THICKFRAME is
+            // maximized to the whole monitor by Windows, taskbar included.
+            setGeometry(screen->availableGeometry());
+        }
+    } else {
+        m_maximized = false;
+        if (m_restoreGeometry.isValid()) {
+            setGeometry(m_restoreGeometry);
+        }
+    }
+    updateMaxButton();
+}
+
+void AiConversationWindow::updatePinButton()
+{
+    if (m_pinButton == nullptr) {
+        return;
+    }
+    const QColor color = m_pinned ? QColor(0x35, 0xc7, 0x59)
+                                  : palette().color(QPalette::WindowText);
+    QPixmap icon =
+      tintedPixmap(PathInfo::whiteIconPath() + QStringLiteral("pin.svg"),
+                   color,
+                   16);
+    if (icon.isNull()) {
+        // Never leave the button blank if the SVG is missing.
+        icon = QPixmap(16, 16);
+        icon.fill(Qt::transparent);
+        QPainter painter(&icon);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(color);
+        painter.drawEllipse(QRectF(3, 3, 10, 10));
+    }
+    m_pinButton->setIcon(QIcon(icon));
+    m_pinButton->setToolTip(m_pinned ? tr("Always on top: on")
+                                     : tr("Always on top: off"));
 }
 
 void AiConversationWindow::releaseForegroundActivation()
@@ -153,10 +424,15 @@ void AiConversationWindow::notifyWebViewsHostMoved()
 {
     // The top-level window moved but the embedded controls kept their bounds,
     // so every WebView2 has to be told or it keeps compositing for the old
-    // screen position and comes back blank.
+    // screen position and comes back blank. Browsing tabs host a WebView2 too.
     for (auto it = m_webTabs.constBegin(); it != m_webTabs.constEnd(); ++it) {
         WebTab* tab = it.value();
         if (tab && tab->webView) {
+            tab->webView->notifyHostMoved();
+        }
+    }
+    for (WebTab* tab : m_browserTabs) {
+        if (tab->webView) {
             tab->webView->notifyHostMoved();
         }
     }
@@ -214,6 +490,22 @@ bool AiConversationWindow::restoreFromOffscreen(quint64 generation)
     return true;
 }
 
+void AiConversationWindow::setCaptureActive(bool active)
+{
+    if (m_captureActive == active) {
+        return;
+    }
+    m_captureActive = active;
+    AiLog::info(QStringLiteral("capture session: active=%1")
+                  .arg(active ? QStringLiteral("true")
+                              : QStringLiteral("false")));
+    // On start the window is about to be parked, so the z-order does not matter
+    // yet. On end, drop back to exactly what the pin button asks for.
+    if (!active) {
+        applyOnTop(m_pinned);
+    }
+}
+
 void AiConversationWindow::registerWebProvider(const WebProvider& provider)
 {
     if (m_webTabs.contains(provider.id)) {
@@ -225,51 +517,468 @@ void AiConversationWindow::registerWebProvider(const WebProvider& provider)
 
     auto* webLayout = new QVBoxLayout(tab->widget);
     webLayout->setContentsMargins(4, 4, 4, 4);
-
-    // Local pointer: it is owned by the page and must not be stored in a
-    // single member that every provider would overwrite.
-    auto* reloadButton = new QPushButton(tr("Refresh"), tab->widget);
-    auto* webToolbar = new QHBoxLayout();
-    webToolbar->addStretch(1);
-    webToolbar->addWidget(reloadButton);
-    webLayout->addLayout(webToolbar);
-
-    connect(reloadButton, &QPushButton::clicked, this,
-            &AiConversationWindow::reloadWebClicked);
+    webLayout->addWidget(buildWebToolbar(tab));
+    setAddressText(tab, provider.url);
 
     // addTab() may emit currentChanged; suppress it so registration does not
     // look like a user tab switch (which would re-send a screenshot).
     m_programmaticSwitch = true;
-    m_tabs->addTab(tab->widget, provider.name);
+    const int index = m_tabs->addTab(tab->widget, provider.name);
     m_programmaticSwitch = false;
+    // Providers are permanent: strip the close button the tab bar just added.
+    removeCloseButton(index);
 
     m_webTabs.insert(provider.id, tab);
+    updateTabIcon(tab); // built-in badge until the page reports its favicon
 }
 
 void AiConversationWindow::rebuildWebView(const QString& providerId)
 {
-    WebTab* tab = webTabForProvider(providerId);
+    rebuildWebView(webTabForProvider(providerId));
+}
+
+void AiConversationWindow::rebuildWebView(WebTab* tab)
+{
     if (!tab) {
         return;
     }
-    AiLog::info(QStringLiteral("rebuildWebView: %1").arg(providerId));
+    AiLog::info(QStringLiteral("rebuildWebView: %1").arg(tab->provider.id));
     if (tab->webView) {
         tab->widget->layout()->removeWidget(tab->webView);
         delete tab->webView; // synchronous: release the user data folder
         tab->webView = nullptr;
     }
+    tab->favicon = QPixmap(); // the new page reports its own icon
 
     tab->webView = new WebView2Host(tab->provider.userDataFolder, tab->widget);
     static_cast<QVBoxLayout*>(tab->widget->layout())->addWidget(tab->webView, 1);
 
+    attachWebViewSignals(tab);
+}
+
+void AiConversationWindow::attachWebViewSignals(WebTab* tab)
+{
+    if (!tab || !tab->webView) {
+        return;
+    }
+    const QString providerId = tab->provider.id;
+
+    connect(tab->webView, &WebView2Host::navigationStarted, this,
+            [this, tab](const QString& url) {
+                tab->loading = true;
+                AiLog::info(QStringLiteral("tab loading: %1")
+                              .arg(AiLog::safeUrl(url)));
+                setAddressText(tab, url);
+                updateTabIcon(tab);
+                updateSpinnerTimer();
+            });
     connect(tab->webView, &WebView2Host::navigationCompleted, this,
-            [this, providerId](const QString& url) {
-                emit webNavigationCompleted(providerId, url);
+            [this, tab, providerId](const QString& url) {
+                tab->loading = false;
+                setAddressText(tab, url);
+                updateTabIcon(tab);
+                updateSpinnerTimer();
+                // Browsing tabs are not send targets: nothing listens to their
+                // navigation. Emitting would make Flameshot try to inject into
+                // a provider that does not exist.
+                if (!tab->isExtra) {
+                    emit webNavigationCompleted(providerId, url);
+                }
+            });
+    connect(tab->webView, &WebView2Host::sourceChanged, this,
+            [this, tab](const QString& url) {
+                // SPA route change (DeepSeek/Doubao change the URL without a
+                // full navigation). Never overwrite what the user is typing.
+                setAddressText(tab, url);
+            });
+    connect(tab->webView, &WebView2Host::faviconChanged, this,
+            [this, tab](const QPixmap& icon) {
+                tab->favicon = icon;
+                if (!tab->loading) {
+                    updateTabIcon(tab);
+                }
+            });
+    connect(tab->webView, &WebView2Host::newWindowRequested, this,
+            [this](const QString& url) {
+                // The page wanted a separate window (target="_blank",
+                // window.open(), provider links). Keep it inside the app: a new
+                // browsing tab, focused immediately.
+                //
+                // Deferred by one turn: this runs inside a WebView2 COM event
+                // callback, and creating another environment/controller from
+                // there is asking for re-entrancy trouble.
+                AiLog::info(QStringLiteral("new window request -> in-app tab: %1")
+                              .arg(AiLog::safeUrl(url)));
+                QTimer::singleShot(0, this, [this, url]() {
+                    openBrowserTab(url);
+                });
             });
     connect(tab->webView, &WebView2Host::fileInjected, this,
             [this, providerId](const QString& resultJson) {
                 emit webFileInjected(providerId, resultJson);
             });
+}
+
+void AiConversationWindow::runScriptForDiagnostic(const QString& script)
+{
+    WebTab* tab = webTabForWidget(m_tabs->currentWidget());
+    if (tab && tab->webView) {
+        tab->webView->executeScript(script);
+    }
+}
+
+QWidget* AiConversationWindow::buildWebToolbar(WebTab* tab)
+{
+    auto* bar = new QWidget(tab->widget);
+    auto* row = new QHBoxLayout(bar);
+    row->setContentsMargins(0, 0, 0, 0);
+    row->setSpacing(0);
+
+    tab->address = new QLineEdit(bar);
+    tab->address->setPlaceholderText(
+      tr("Enter an address, or search with Bing"));
+    tab->address->setClearButtonEnabled(false);
+    tab->address->setMinimumHeight(26);
+    tab->address->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    tab->address->setStyleSheet(addressBarStyleSheet(palette()));
+
+    // The refresh button lives inside the rounded bar as a trailing action, so
+    // the whole row reads as one control (Edge style). Its meaning is unchanged:
+    // for a provider it rebuilds the page (the only path allowed to discard a
+    // conversation), for a browsing tab it reloads the same URL.
+    QAction* reload = tab->address->addAction(
+      style()->standardIcon(QStyle::SP_BrowserReload),
+      QLineEdit::TrailingPosition);
+    reload->setToolTip(tr("Refresh"));
+    connect(reload, &QAction::triggered, this, [this, tab]() {
+        reloadWebTab(tab);
+    });
+    connect(tab->address, &QLineEdit::returnPressed, this, [this, tab]() {
+        navigateFromAddressBar(tab);
+    });
+
+    row->addWidget(tab->address, 1);
+    return bar;
+}
+
+AiConversationWindow::WebTab* AiConversationWindow::createBrowserTab(
+  const QString& url,
+  const QString& label)
+{
+    auto* tab = new WebTab;
+    tab->isExtra = true;
+    tab->loading = true;
+    tab->provider.id = QStringLiteral("browse-%1").arg(++m_browserSeq);
+    tab->provider.name = label;
+    tab->provider.url = url;
+    tab->provider.userDataFolder =
+      browserProfileFolder(tab->provider.id);
+    tab->widget = new QWidget();
+
+    auto* layout = new QVBoxLayout(tab->widget);
+    layout->setContentsMargins(4, 4, 4, 4);
+    layout->addWidget(buildWebToolbar(tab));
+    setAddressText(tab, url);
+
+    // Put the page on screen BEFORE creating the controller. A WebView2 host
+    // must be born inside a visible page; creating it in a background tab is
+    // the kind of "it was never on screen" state INVARIANTS.md warns about.
+    m_programmaticSwitch = true;
+    const int index = m_tabs->addTab(tab->widget, label);
+    m_tabs->setCurrentIndex(index);
+    m_programmaticSwitch = false;
+
+    m_browserTabs.append(tab);
+    updateTabIcon(tab);
+
+    rebuildWebView(tab);
+    tab->loaded = true;
+    tab->webView->navigate(url);
+    updateSpinnerTimer();
+    AiLog::info(QStringLiteral("browser tab opened: %1")
+                  .arg(AiLog::safeUrl(url)));
+    return tab;
+}
+
+void AiConversationWindow::openBrowserTab(const QString& url)
+{
+    if (url.isEmpty()) {
+        return;
+    }
+    const QUrl parsed(url);
+    const QString label =
+      parsed.host().isEmpty() ? tr("New tab") : parsed.host();
+    createBrowserTab(url, label);
+}
+
+void AiConversationWindow::setAddressText(WebTab* tab,
+                                          const QString& url,
+                                          bool force)
+{
+    if (!tab || !tab->address || url.isEmpty()) {
+        return;
+    }
+    if (!force && tab->address->hasFocus()) {
+        // Never fight the user for the text they are editing.
+        return;
+    }
+    tab->address->setText(url);
+    // setText() parks the cursor at the end, which makes QLineEdit scroll to
+    // the tail of a long URL. Browsers show the beginning of the address.
+    tab->address->setCursorPosition(0);
+}
+
+void AiConversationWindow::navigateFromAddressBar(WebTab* tab)
+{
+    if (!tab || !tab->address) {
+        return;
+    }
+    const QString text = tab->address->text().trimmed();
+    if (text.isEmpty()) {
+        return;
+    }
+
+    QString target;
+    if (text.startsWith(QStringLiteral("http://"), Qt::CaseInsensitive) ||
+        text.startsWith(QStringLiteral("https://"), Qt::CaseInsensitive)) {
+        target = text;
+    } else {
+        // Anything else is a search: Bing, the default engine in Edge.
+        target = QStringLiteral("https://www.bing.com/search?q=") +
+                 QString::fromLatin1(QUrl::toPercentEncoding(text));
+    }
+    AiLog::info(QStringLiteral("address bar: %1 -> %2")
+                  .arg(text.left(60), AiLog::safeUrl(target)));
+    // Always a new tab: the page the user was on (possibly a provider
+    // conversation) must stay exactly as it was.
+    openBrowserTab(target);
+
+    // The page that was being typed in keeps its own URL in the bar. Force it:
+    // the user pressed Enter, so the bar may still hold focus and the typed
+    // text even though the page is now in the background.
+    setAddressText(tab,
+                   tab->webView ? tab->webView->currentUrl() : QString(),
+                   true);
+}
+
+void AiConversationWindow::reloadWebTab(WebTab* tab)
+{
+    if (!tab) {
+        return;
+    }
+    if (!tab->isExtra) {
+        // Providers keep the historical behaviour of the Refresh button: a full
+        // rebuild (the only path allowed to discard that page's conversation).
+        reopenWebProvider(tab->provider.id);
+        return;
+    }
+    const QString url =
+      tab->webView ? tab->webView->currentUrl() : tab->provider.url;
+    AiLog::info(QStringLiteral("browser tab reload: %1")
+                  .arg(AiLog::safeUrl(url)));
+    tab->loading = true;
+    updateTabIcon(tab);
+    updateSpinnerTimer();
+    rebuildWebView(tab);
+    tab->loaded = true;
+    tab->webView->navigate(url.isEmpty() ? tab->provider.url : url);
+}
+
+void AiConversationWindow::updateTabIcon(WebTab* tab)
+{
+    if (!tab || !m_tabBar) {
+        return;
+    }
+    const int index = m_tabs->indexOf(tab->widget);
+    if (index < 0) {
+        return;
+    }
+    if (tab->loading) {
+        m_tabs->setTabIcon(index, QIcon(spinnerFrame(m_spinnerFrame)));
+        return;
+    }
+    if (!tab->favicon.isNull()) {
+        m_tabs->setTabIcon(index, QIcon(tab->favicon));
+        return;
+    }
+    m_tabs->setTabIcon(index, fallbackTabIcon(tab));
+}
+
+void AiConversationWindow::updateSpinnerTimer()
+{
+    if (!m_spinnerTimer) {
+        return;
+    }
+    bool anyLoading = false;
+    for (auto it = m_webTabs.constBegin(); it != m_webTabs.constEnd(); ++it) {
+        if (it.value()->loading) {
+            anyLoading = true;
+            break;
+        }
+    }
+    for (WebTab* tab : m_browserTabs) {
+        if (tab->loading) {
+            anyLoading = true;
+            break;
+        }
+    }
+    if (anyLoading && !m_spinnerTimer->isActive()) {
+        m_spinnerTimer->start();
+    } else if (!anyLoading && m_spinnerTimer->isActive()) {
+        m_spinnerTimer->stop();
+    }
+}
+
+void AiConversationWindow::refreshSpinner()
+{
+    ++m_spinnerFrame;
+    for (auto it = m_webTabs.constBegin(); it != m_webTabs.constEnd(); ++it) {
+        if (it.value()->loading) {
+            updateTabIcon(it.value());
+        }
+    }
+    for (WebTab* tab : m_browserTabs) {
+        if (tab->loading) {
+            updateTabIcon(tab);
+        }
+    }
+}
+
+QPixmap AiConversationWindow::spinnerFrame(int frame) const
+{
+    // 12-frame arc, 30 degrees per tick: the tab tells the user "this page is
+    // still loading" without a second window or a movie file.
+    QPixmap pixmap(16, 16);
+    pixmap.fill(Qt::transparent);
+    QPainter painter(&pixmap);
+    painter.setRenderHint(QPainter::Antialiasing);
+    QPen pen(palette().color(QPalette::Text), 2.0);
+    pen.setCapStyle(Qt::RoundCap);
+    painter.setPen(pen);
+    painter.drawArc(QRectF(2, 2, 12, 12), -(frame % 12) * 30 * 16, 250 * 16);
+    return pixmap;
+}
+
+QIcon AiConversationWindow::fallbackTabIcon(const WebTab* tab) const
+{
+    if (tab->isExtra) {
+        // A browsing tab whose page never reported a favicon.
+        return style()->standardIcon(QStyle::SP_DirIcon);
+    }
+    const bool doubao = tab->provider.id == QStringLiteral("doubao");
+    const QColor color = doubao ? QColor(0x1f, 0x23, 0x29)   // Doubao dark
+                                : QColor(0x4d, 0x6b, 0xfe);  // DeepSeek blue
+    QPixmap pixmap(16, 16);
+    pixmap.fill(Qt::transparent);
+    QPainter painter(&pixmap);
+    painter.setRenderHint(QPainter::Antialiasing);
+    painter.setPen(Qt::NoPen);
+    painter.setBrush(color);
+    painter.drawEllipse(0, 0, 16, 16);
+    painter.setPen(Qt::white);
+    QFont font = painter.font();
+    font.setPixelSize(doubao ? 9 : 10);
+    font.setBold(true);
+    painter.setFont(font);
+    painter.drawText(pixmap.rect(),
+                     Qt::AlignCenter,
+                     doubao ? QStringLiteral("豆") : QStringLiteral("D"));
+    return QIcon(pixmap);
+}
+
+void AiConversationWindow::removeCloseButton(int index)
+{
+    if (m_tabBar && index >= 0) {
+        // The tab bar takes ownership of the button and deletes it here.
+        m_tabBar->setTabButton(index, QTabBar::RightSide, nullptr);
+    }
+}
+
+QString AiConversationWindow::browserProfileFolder(const QString& id) const
+{
+    const QString base = QStandardPaths::writableLocation(
+      QStandardPaths::AppLocalDataLocation);
+    // One isolated profile per browsing tab (WebView2 allows a single
+    // environment per folder). The pid keeps two app instances from colliding;
+    // Flameshot::initAi() wipes the whole directory on the next start, so these
+    // never accumulate.
+    return base + QStringLiteral("/webview/tabs/%1-%2")
+                    .arg(QCoreApplication::applicationPid())
+                    .arg(id);
+}
+
+void AiConversationWindow::closeTabAt(int index)
+{
+    QWidget* page = m_tabs->widget(index);
+    WebTab* tab = webTabForWidget(page);
+    if (!tab || !tab->isExtra) {
+        // Fixed tabs have no close button; ignore defensive calls.
+        return;
+    }
+    AiLog::info(QStringLiteral("browser tab closed: %1").arg(tab->provider.id));
+    const QString folder = tab->provider.userDataFolder;
+
+    m_programmaticSwitch = true;
+    m_tabs->removeTab(index);
+    m_programmaticSwitch = false;
+
+    if (tab->webView) {
+        tab->widget->layout()->removeWidget(tab->webView);
+        delete tab->webView; // synchronous: releases the profile folder
+        tab->webView = nullptr;
+    }
+    m_browserTabs.removeAll(tab);
+    page->deleteLater();
+    delete tab;
+
+    // Best effort: a folder still locked by a dying browser process only wastes
+    // disk, and the next start removes the whole tabs directory anyway.
+    QDir(folder).removeRecursively();
+    updateSpinnerTimer();
+}
+
+void AiConversationWindow::closeLastBrowserTab()
+{
+    if (m_browserTabs.isEmpty()) {
+        return;
+    }
+    WebTab* tab = m_browserTabs.last();
+    const int index = m_tabs->indexOf(tab->widget);
+    if (index >= 0) {
+        closeTabAt(index);
+    }
+}
+
+QString AiConversationWindow::currentUrl() const
+{
+    const QWidget* page = m_tabs->currentWidget();
+    for (auto it = m_webTabs.constBegin(); it != m_webTabs.constEnd(); ++it) {
+        if (it.value()->widget == page) {
+            return it.value()->webView ? it.value()->webView->currentUrl()
+                                       : it.value()->provider.url;
+        }
+    }
+    for (WebTab* tab : m_browserTabs) {
+        if (tab->widget == page) {
+            return tab->webView ? tab->webView->currentUrl()
+                                : tab->provider.url;
+        }
+    }
+    return QString();
+}
+
+bool AiConversationWindow::captureChromeTo(const QString& filePath)
+{
+    const QPixmap pixmap = grab();
+    if (pixmap.isNull()) {
+        return false;
+    }
+    const bool ok = pixmap.save(filePath, "PNG");
+    AiLog::info(QStringLiteral("captureChromeTo: %1 (%2x%3)")
+                  .arg(ok ? "saved" : "FAILED")
+                  .arg(pixmap.width())
+                  .arg(pixmap.height()));
+    return ok;
 }
 
 void AiConversationWindow::openWebProvider(const QString& providerId)
@@ -382,11 +1091,6 @@ void AiConversationWindow::reloadWeb()
     reopenWebProvider(id);
 }
 
-void AiConversationWindow::reloadWebClicked()
-{
-    reloadWeb();
-}
-
 QString AiConversationWindow::webProviderIdForWidget(
   const QWidget* widget) const
 {
@@ -403,8 +1107,16 @@ QString AiConversationWindow::webProviderIdForWidget(
 
 QString AiConversationWindow::defaultWebProviderId() const
 {
-    // The leftmost web-provider tab is the default send target. The user can
-    // reorder tabs, so look at the current order rather than a fixed index.
+    // A provider picked in the welcome wizard wins over the tab order: the tab
+    // bar is built once at startup and must not be reordered while WebView2
+    // hosts are alive.
+    if (!m_defaultProviderOverride.isEmpty() &&
+        m_webTabs.contains(m_defaultProviderOverride)) {
+        return m_defaultProviderOverride;
+    }
+    // Otherwise the leftmost web-provider tab is the default send target. The
+    // user can reorder tabs, so look at the current order rather than a fixed
+    // index.
     for (int i = 0; i < m_tabs->count(); ++i) {
         const QString id = webProviderIdForWidget(m_tabs->widget(i));
         if (!id.isEmpty() && id != QString::fromLatin1(kChatTabId)) {
@@ -414,18 +1126,27 @@ QString AiConversationWindow::defaultWebProviderId() const
     return QString();
 }
 
+void AiConversationWindow::setDefaultWebProvider(const QString& providerId)
+{
+    m_defaultProviderOverride = providerId;
+}
+
 QString AiConversationWindow::defaultTargetId() const
 {
-    if (m_tabs->count() == 0) {
-        return QString();
+    // The AI Chat (API) tab is the default only while it is the leftmost tab.
+    if (m_chatTabVisible && m_tabs->count() > 0 &&
+        m_tabs->widget(0) == m_chatTab) {
+        return QString::fromLatin1(kChatTabId);
     }
-    return webProviderIdForWidget(m_tabs->widget(0));
+    // Otherwise the leftmost provider. defaultWebProviderId() already skips
+    // user-opened browsing tabs (they are not providers), so a screenshot can
+    // never be sent to whatever page the user happens to be reading.
+    return defaultWebProviderId();
 }
 
 bool AiConversationWindow::isDefaultTargetChat() const
 {
-    return m_chatTabVisible && m_tabs->count() > 0 &&
-           m_tabs->widget(0) == m_chatTab;
+    return defaultTargetId() == QString::fromLatin1(kChatTabId);
 }
 
 void AiConversationWindow::activateWebProvider(const QString& providerId)
@@ -445,14 +1166,37 @@ void AiConversationWindow::moveChatTabToEnd()
     QWidget* page = m_tabs->widget(idx);
     m_programmaticSwitch = true;
     m_tabs->removeTab(idx);
-    m_tabs->insertTab(m_tabs->count(), page, label);
+    const int newIndex = m_tabs->count();
+    m_tabs->insertTab(newIndex, page, label);
     m_programmaticSwitch = false;
+    // insertTab() re-creates a close button because tabsClosable is on; the
+    // chat tab must stay permanent like the providers.
+    removeCloseButton(newIndex);
 }
 
 AiConversationWindow::WebTab*
 AiConversationWindow::webTabForProvider(const QString& providerId)
 {
     return m_webTabs.value(providerId, nullptr);
+}
+
+AiConversationWindow::WebTab* AiConversationWindow::webTabForWidget(
+  const QWidget* widget) const
+{
+    if (!widget) {
+        return nullptr;
+    }
+    for (auto it = m_webTabs.constBegin(); it != m_webTabs.constEnd(); ++it) {
+        if (it.value()->widget == widget) {
+            return it.value();
+        }
+    }
+    for (WebTab* tab : m_browserTabs) {
+        if (tab->widget == widget) {
+            return tab;
+        }
+    }
+    return nullptr;
 }
 
 AiConversationWindow::WebTab* AiConversationWindow::currentWebTab()
@@ -496,9 +1240,25 @@ void AiConversationWindow::showForRequest()
     m_dismissed = false;
     setTaskbarEntryVisible(true);
     const bool cameBackFromPark = restoreFromOffscreen();
-    show();
+    // show() only maps the window, it does NOT clear Qt::WindowMinimized
+    // (ShowWindow(SW_SHOW) leaves a minimized window in the taskbar). A
+    // minimized window therefore stayed minimized through AI 搜 and looked like
+    // "the window no longer opens". showNormal() clears the state and restores
+    // to the geometry restoreFromOffscreen() just put back.
+    if (isMinimized()) {
+        AiLog::info(QStringLiteral(
+          "showForRequest: window was minimized, restoring it"));
+        showNormal();
+    } else {
+        show();
+    }
     raise();
     activateWindow();
+    // While a capture overlay is open this window has to join the top-most
+    // band even with the pin off - the overlay is top-most itself, so a merely
+    // "raised" window stays hidden behind it. setCaptureActive(false) restores
+    // the pin state when the capture ends.
+    applyOnTop(m_pinned || m_captureActive);
     if (cameBackFromPark) {
         // The window was off the desktop for a while; re-arm position, bounds
         // and foreground-tab state before the caller sends a screenshot.
@@ -546,11 +1306,83 @@ void AiConversationWindow::onProviderEvent(const ChatEvent& event)
     }
 }
 
-void AiConversationWindow::toggleAlwaysOnTop()
+void AiConversationWindow::togglePin(bool pinned)
 {
-    const bool onTop = m_pinButton->isChecked();
+    m_pinned = pinned;
+    updatePinButton();
+    AiLog::info(
+      QStringLiteral("pin: always-on-top=%1 visible=%2")
+        .arg(pinned ? QStringLiteral("true") : QStringLiteral("false"),
+             isVisible() ? QStringLiteral("true") : QStringLiteral("false")));
+    // Any click on the pin button means "I am done selecting": the capture
+    // overlay must leave while this window stays. Emitted BEFORE the z-order
+    // change so the overlay is already gone when the window drops below the
+    // top-most band (otherwise the window would flicker away for a moment).
+    emit pinToggled(pinned);
+    applyOnTop(pinned);
+}
+
+void AiConversationWindow::applyOnTop(bool onTop)
+{
+#ifdef Q_OS_WIN
+    auto* self = const_cast<AiConversationWindow*>(this);
+    const HWND handle = reinterpret_cast<HWND>(self->winId());
+    if (handle == nullptr) {
+        return;
+    }
+    // HWND_NOTOPMOST keeps the window on screen and in place: it simply sinks
+    // behind the next window the user activates.
+    SetWindowPos(handle,
+                 onTop ? HWND_TOPMOST : HWND_NOTOPMOST,
+                 0,
+                 0,
+                 0,
+                 0,
+                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+#else
     setWindowFlag(Qt::WindowStaysOnTopHint, onTop);
-    show();
+#endif
+}
+
+bool AiConversationWindow::isAlwaysOnTop() const
+{
+#ifdef Q_OS_WIN
+    auto* self = const_cast<AiConversationWindow*>(this);
+    const HWND handle = reinterpret_cast<HWND>(self->winId());
+    if (handle == nullptr) {
+        return false;
+    }
+    return (GetWindowLongPtr(handle, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0;
+#else
+    return m_pinned;
+#endif
+}
+
+void AiConversationWindow::enableTaskbarClickToggle()
+{
+#ifdef Q_OS_WIN
+    auto* self = const_cast<AiConversationWindow*>(this);
+    const HWND handle = reinterpret_cast<HWND>(self->winId());
+    if (handle == nullptr) {
+        return;
+    }
+    const LONG_PTR style = GetWindowLongPtr(handle, GWL_STYLE);
+    if ((style & WS_MINIMIZEBOX) != 0) {
+        return;
+    }
+    // Explorer turns a click on the taskbar button of the *foreground* window
+    // into WM_SYSCOMMAND/SC_MINIMIZE, but only when the window carries
+    // WS_MINIMIZEBOX. Qt::FramelessWindowHint strips that bit, so a click on
+    // our taskbar button did nothing. The bit draws no frame of its own, so
+    // the window stays frameless; WS_SYSMENU goes with it because Windows
+    // treats the two as a pair.
+    SetWindowLongPtr(handle, GWL_STYLE, style | WS_MINIMIZEBOX | WS_SYSMENU);
+    AiLog::info(QStringLiteral("taskbar: click-to-minimize enabled (style=0x%1)")
+                  .arg(static_cast<qulonglong>(
+                         GetWindowLongPtr(handle, GWL_STYLE)),
+                       0,
+                       16));
+#endif
 }
 
 void AiConversationWindow::sendMessage()
@@ -581,6 +1413,11 @@ void AiConversationWindow::restoreWebViewSurfaces()
     for (auto it = m_webTabs.constBegin(); it != m_webTabs.constEnd(); ++it) {
         WebTab* tab = it.value();
         if (tab && tab->webView) {
+            tab->webView->restoreSurface();
+        }
+    }
+    for (WebTab* tab : m_browserTabs) {
+        if (tab->webView) {
             tab->webView->restoreSurface();
         }
     }
@@ -625,6 +1462,11 @@ void AiConversationWindow::setTaskbarEntryVisible(bool visible)
 void AiConversationWindow::showEvent(QShowEvent* event)
 {
     QWidget::showEvent(event);
+#ifdef Q_OS_WIN
+    // Qt re-applies its own window style while showing a native window, which
+    // can drop the bit again. Re-assert it here (idempotent, one Get/Set pair).
+    enableTaskbarClickToggle();
+#endif
     m_everShown = true;
     if (event->spontaneous()) {
         return; // e.g. re-shown by the window manager
@@ -658,6 +1500,14 @@ void AiConversationWindow::changeEvent(QEvent* event)
 
 void AiConversationWindow::closeEvent(QCloseEvent* event)
 {
+    // Application is quitting: accept the close. Keeping the window alive here
+    // (the normal "park" behaviour) cancels the shutdown, because Qt asks every
+    // window to close while the event loop unwinds.
+    if (m_quitRequested) {
+        AiLog::info(QStringLiteral("AiConversationWindow: closing for shutdown"));
+        event->accept();
+        return;
+    }
     // NEVER actually hide this window. Hiding the native host HWND freezes the
     // embedded WebView2 renderers for good: their CDP callbacks stop firing and
     // no amount of put_IsVisible(TRUE) / bringToFront / repaint brings a DOM
@@ -670,11 +1520,27 @@ void AiConversationWindow::closeEvent(QCloseEvent* event)
     event->ignore();
 }
 
+void AiConversationWindow::setQuitRequested(bool requested)
+{
+    m_quitRequested = requested;
+}
+
 void AiConversationWindow::saveGeometry()
 {
     // A parked window must not persist its offscreen position.
     if (m_parked) {
         return;
+    }
+    // A maximized window must not persist the screen-sized rect either, or the
+    // next start opens full-screen. The only caller is closeEvent(), which
+    // parks the window right afterwards, so dropping the maximize state here is
+    // never painted.
+    if (m_maximized) {
+        m_maximized = false;
+        if (m_restoreGeometry.isValid()) {
+            setGeometry(m_restoreGeometry);
+        }
+        updateMaxButton();
     }
     QSettings settings(QSettings::IniFormat,
                        QSettings::UserScope,

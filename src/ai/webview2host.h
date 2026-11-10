@@ -4,6 +4,7 @@
 #pragma once
 
 #include <QElapsedTimer>
+#include <QPixmap>
 #include <QWidget>
 
 #ifdef Q_OS_WIN
@@ -82,11 +83,32 @@ public:
     // page is alive and painted (and not just "the window is on screen").
     void capturePageTo(const QString& filePath);
 
+    // Current document URL as the browser sees it (empty until the first
+    // navigation). Used to fill the address bar.
+    QString currentUrl() const;
+
 signals:
     // Emitted once the control is ready to accept navigation.
     void ready();
+    // Emitted when a navigation starts; the tab shows its loading spinner
+    // until the matching navigationCompleted/sourceChanged settles it.
+    void navigationStarted(const QString& url);
     // Emitted when a page navigation completes.
     void navigationCompleted(const QString& url);
+    // Emitted whenever the document URL changes, including in-page (SPA)
+    // route changes that never trigger a full navigation. This is what keeps
+    // the address bar in sync with DeepSeek/Doubao's client-side routing.
+    void sourceChanged(const QString& url);
+    // Emitted when the page's own favicon becomes available. Only fires when
+    // the installed runtime exposes ICoreWebView2_15; callers must keep a
+    // fallback icon for the case where it never arrives.
+    void faviconChanged(const QPixmap& icon);
+    // Emitted when the page asks for a new window (target="_blank" links,
+    // window.open(), Ctrl+click). The request is always cancelled
+    // (put_Handled(TRUE)) so WebView2 never hands it to the system browser;
+    // the URL is delivered here so the app can show it in its own tab instead.
+    // `url` is empty for about:blank popups that only exist to be scripted.
+    void newWindowRequested(const QString& url);
     // Emitted after injectFile() completes, with the CDP result JSON.
     void fileInjected(const QString& resultJson);
 
@@ -136,9 +158,14 @@ public:
     void notifyHostMoved() {}
     void restoreSurface() {}
     void capturePageTo(const QString&) {}
+    QString currentUrl() const { return {}; }
 signals:
     void ready();
+    void navigationStarted(const QString& url);
     void navigationCompleted(const QString& url);
+    void sourceChanged(const QString& url);
+    void faviconChanged(const QPixmap& icon);
+    void newWindowRequested(const QString& url);
     void fileInjected(const QString& resultJson);
 };
 #endif
