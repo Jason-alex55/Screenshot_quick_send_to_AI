@@ -15,6 +15,8 @@
 #include "config/generalconf.h"
 #include "core/flameshot.h"
 #include "core/qguiappcurrentscreen.h"
+#include "rope/ropestore.h"
+#include "rope/ropewindow.h"
 #include "tools/copy/copytool.h"
 #include "utils/abstractlogger.h"
 #include "utils/screengrabber.h"
@@ -36,6 +38,7 @@
 #include <QHash>
 #include <QMessageBox>
 #include <QPaintEvent>
+#include <QCursor>
 #include <QPainter>
 #include <QScreen>
 #include <QShortcut>
@@ -86,9 +89,7 @@ LRESULT CALLBACK escapeHookProc(int code, WPARAM wParam, LPARAM lParam)
                            "Escape hook: observed VK_ESCAPE (visible=%1)")
                            .arg(target && target->isVisible() ? "true"
                                                              : "false"));
-            // A visible "really quit?" dialog owns Escape itself.
-            if (target && target->isVisible() &&
-                !target->escapeBelongsToDialog()) {
+            if (target && target->isVisible()) {
                 AiLog::info(QStringLiteral(
                   "Escape hook: VK_ESCAPE -> leaving the capture"));
                 QMetaObject::invokeMethod(
@@ -163,6 +164,22 @@ CaptureWidget::CaptureWidget(const CaptureRequest& req,
     m_contrastUiColor = m_config.contrastUiColor();
     setMouseTracking(true);
     initContext(fullScreen, req);
+
+#if defined(Q_OS_WIN)
+    // Windows: the overlay covers a single monitor and follows the cursor
+    // until a selection starts (see followCursorScreen()). An explicit
+    // --screen request is a user decision, so following stays off there - and
+    // with one monitor there is nothing to follow.
+    if (fullScreen && !req.hasSelectedMonitor() &&
+        QGuiApplication::screens().size() > 1) {
+        m_screenFollowTimer = new QTimer(this);
+        m_screenFollowTimer->setInterval(120);
+        connect(m_screenFollowTimer,
+                &QTimer::timeout,
+                this,
+                &CaptureWidget::followCursorScreen);
+    }
+#endif
 
     ScreenGrabber grabber;
     QScreen* selectedScreen = nullptr;
@@ -241,6 +258,11 @@ CaptureWidget::CaptureWidget(const CaptureRequest& req,
         if (selectedScreen != nullptr && windowHandle()) {
             windowHandle()->setScreen(selectedScreen);
         }
+        // The follow loop compares the cursor's monitor against this one. It
+        // must be set here too: leaving it null made every tick look like a
+        // monitor change, so the overlay re-grabbed itself every 120 ms and the
+        // dimming layer was baked into the picture over and over.
+        m_selectedScreen = selectedScreen;
 #elif defined(Q_OS_MACOS)
         if (!ConfigHandler().useNativeFullscreen()) {
             setWindowFlags(Qt::WindowStaysOnTopHint | Qt::FramelessWindowHint |
@@ -377,8 +399,6 @@ CaptureWidget::CaptureWidget(const CaptureRequest& req,
         initHelpMessage();
         OverlayMessage::push(m_helpMessage);
     }
-
-    initQuitPrompt();
 
     updateCursor();
 }
@@ -610,6 +630,10 @@ QPixmap CaptureWidget::originalScreenshot() const
 void CaptureWidget::markReplaced()
 {
     m_beingReplaced = true;
+    // A replaced overlay must not follow the cursor any more: it is about to be
+    // closed, and jumping onto the new overlay's monitor would both look like a
+    // glitch and get its dimmed frame into the new capture.
+    stopCursorScreenFollow();
 }
 
 bool CaptureWidget::waitingForFirstFrame() const
@@ -640,6 +664,45 @@ void CaptureWidget::closeReplacedOverlayAfterFirstPaint(CaptureWidget* previous)
     });
 }
 
+void CaptureWidget::hangSelectionOnRope()
+{
+    const QImage image = editedSelectionImage();
+    if (image.isNull()) {
+        OverlayMessage::push(tr("请先框选一个区域"));
+        return;
+    }
+    const QString id = RopeStore::instance().addImage(image);
+    if (id.isEmpty()) {
+        AiLog::warn(QStringLiteral("rope: could not save the capture"));
+        OverlayMessage::push(tr("截图保存失败"));
+        return;
+    }
+    // The up-arrow is an explicit "hang this one": if the rope was never
+    // switched on, the shot would be stored and the overlay closed with
+    // nothing appearing anywhere. Turn the rope on instead of swallowing it.
+    if (!RopeWindow::instance()->isEnabled()) {
+        ConfigHandler().setValue(QStringLiteral("ropeEnabled"), true);
+        RopeWindow::instance()->applySettings();
+    }
+    // Global rect of the selection: the flight lifts off exactly there, which
+    // is what makes it read as "this picture shrink-wraps onto the rope".
+    const QRect globalSelection(m_selection->geometry().topLeft() +
+                                  mapToGlobal(QPoint(0, 0)),
+                                m_selection->geometry().size());
+    AiLog::info(QStringLiteral("rope: hang button, image %1x%2")
+                  .arg(image.width())
+                  .arg(image.height()));
+
+    // captureCancelled() before close() is a hard rule (§2.3): the AI window
+    // learns the capture ended before the overlay goes away. It stays parked,
+    // because the picture was taken even though the overlay is closing.
+    emit captureCancelled();
+    close();
+    // After close(): the overlay would otherwise sit on top of the flight for
+    // the first frame or two.
+    RopeWindow::instance()->landNewShot(id, globalSelection);
+}
+
 QImage CaptureWidget::editedSelectionImage() const
 {
     return m_context.selectedScreenshotArea().toImage();
@@ -664,50 +727,8 @@ bool CaptureWidget::commitCurrentTool()
     return false;
 }
 
-void CaptureWidget::initQuitPrompt()
-{
-    m_quitPrompt = new QMessageBox;
-    makeChild(m_quitPrompt);
 
-    QString baseSheet = "QDialog { background-color: %1; }"
-                        "QLabel, QCheckBox { color: %2 }"
-                        "QPushButton { background-color: %1; color: %2 }";
-    QColor text = ColorUtils::colorIsDark(m_uiColor) ? Qt::white : Qt::black;
-    QString styleSheet = baseSheet.arg(m_uiColor.name(), text.name());
 
-    m_quitPrompt->setStyleSheet(styleSheet);
-    m_quitPrompt->setWindowTitle(tr("Quit Capture"));
-    m_quitPrompt->setText(tr("Are you sure you want to quit capture?"));
-    m_quitPrompt->setIcon(QMessageBox::Icon::Question);
-    m_quitPrompt->setStandardButtons(QMessageBox::Yes | QMessageBox::No);
-    m_quitPrompt->setDefaultButton(QMessageBox::No);
-
-    auto* check = new QCheckBox(tr("Do not show this again"));
-    m_quitPrompt->setCheckBox(check);
-
-    // Call show() first, otherwise the correct geometry cannot be fetched
-    // for centering the window on the screen
-    m_quitPrompt->show();
-    QRect position = m_quitPrompt->frameGeometry();
-    QScreen* currentScreen = QGuiAppCurrentScreen().currentScreen();
-    position.moveCenter(currentScreen->availableGeometry().center());
-    m_quitPrompt->move(position.topLeft());
-    m_quitPrompt->hide();
-
-    QObject::connect(check, &QCheckBox::clicked, [](bool checked) {
-        ConfigHandler().setShowQuitPrompt(!checked);
-    });
-}
-
-bool CaptureWidget::promptQuit()
-{
-    return m_quitPrompt->exec() == QMessageBox::Yes;
-}
-
-bool CaptureWidget::escapeBelongsToDialog() const
-{
-    return m_quitPrompt && m_quitPrompt->isVisible();
-}
 
 void CaptureWidget::installEscapeHook()
 {
@@ -749,10 +770,64 @@ void CaptureWidget::removeEscapeHook()
 #endif
 }
 
+void CaptureWidget::startCursorScreenFollow()
+{
+    if (m_screenFollowTimer != nullptr && !m_screenFollowTimer->isActive()) {
+        m_screenFollowTimer->start();
+    }
+}
+
+void CaptureWidget::stopCursorScreenFollow()
+{
+    if (m_screenFollowTimer != nullptr && m_screenFollowTimer->isActive()) {
+        m_screenFollowTimer->stop();
+    }
+}
+
+void CaptureWidget::followCursorScreen()
+{
+#if !defined(Q_OS_WIN)
+    return;
+#else
+    if (!isVisible() || m_captureDone || m_mouseIsClicked || m_beingReplaced) {
+        return;
+    }
+    // Following stops for good once there is something to keep: a selection or
+    // a tool in progress.
+    if (!m_context.selection.isEmpty() || m_activeTool != nullptr) {
+        stopCursorScreenFollow();
+        return;
+    }
+    QScreen* target = QGuiAppCurrentScreen().currentScreen();
+    if (target == nullptr || target == m_selectedScreen) {
+        m_pendingFollowScreen = nullptr;
+        return;
+    }
+    // Confirm on the next tick before rebuilding: a single sample taken while
+    // the pointer crosses the seam between two monitors must not close this
+    // overlay and build a whole new one.
+    if (target != m_pendingFollowScreen) {
+        m_pendingFollowScreen = target;
+        return;
+    }
+    // This overlay is never moved onto the other monitor, and it is never
+    // re-grabbed in place: it keeps covering the old monitor, so every pixel it
+    // paints from a fresh grab would contain its own dimming layer (the picture
+    // went black, one layer per tick). The owner simply closes it and starts a
+    // brand new capture where the cursor is.
+    stopCursorScreenFollow();
+    AiLog::info(
+      QStringLiteral("capture: cursor moved to %1, restarting the capture there")
+        .arg(target->name()));
+    emit restartCaptureOnScreen(target);
+#endif
+}
+
 void CaptureWidget::showEvent(QShowEvent* event)
 {
     QWidget::showEvent(event);
     installEscapeHook();
+    startCursorScreenFollow();
     if (isVisible()) {
         // Qt-level focus is still worth having (typing, tab order, tooltips).
         activateWindow();
@@ -768,17 +843,12 @@ void CaptureWidget::deleteToolWidgetOrClose()
 {
     // AIShot: Escape leaves the screenshot, whatever state the capture is in.
     // Flameshot decides what happens to the AI chat window: it goes away too
-    // unless the pin is on (see Flameshot::dismissOrKeepAiWindow()).
+    // unless the pin is on or the AI window was never hidden for the shot
+    // (see Flameshot::dismissOrKeepAiWindow()).
     //
     // READ FIRST: src/ai/docs/INVARIANTS.md (Escape contract).
-    AiLog::info(QStringLiteral("Escape: leaving the capture and the AI window"));
+    AiLog::info(QStringLiteral("Escape: leaving the capture"));
 
-    // Keep honouring the user's "ask before quitting" preference; everything
-    // else is gone.
-    if (m_config.showQuitPrompt() && m_quitPrompt->isHidden() &&
-        !promptQuit()) {
-        return;
-    }
     // Emitted before close(): the destroyed() handler in Flameshot runs later
     // and would otherwise restore the parked chat window instead of closing it.
     emit captureCancelled();
@@ -824,6 +894,7 @@ void CaptureWidget::closeEvent(QCloseEvent* event)
     // AIShot: drop the global Escape hook as soon as the capture starts
     // closing, so it can never leak into normal use.
     removeEscapeHook();
+    stopCursorScreenFollow();
 #if !(defined(Q_OS_MACOS) || defined(Q_OS_WIN))
     /* GNOME copy problem workaround, copy
        operation seems to work only when there
@@ -1104,6 +1175,9 @@ int CaptureWidget::selectToolItemAtPos(const QPoint& pos)
 
 void CaptureWidget::mousePressEvent(QMouseEvent* e)
 {
+    // A selection is about to start: the overlay stays on this monitor from
+    // now on, moving the mouse to the other screen must not teleport it.
+    stopCursorScreenFollow();
     activateWindow();
     m_startMove = false;
     m_startMovePos = QPoint();
@@ -1687,6 +1761,8 @@ void CaptureWidget::handleToolSignal(CaptureTool::Request r)
 {
     switch (r) {
         case CaptureTool::REQ_CLOSE_GUI:
+            // Accepting is "copy and get out of the way". Hanging a shot on
+            // the rope is the pin gesture, handled in FlameshotDaemon::attachPin.
             close();
             break;
         case CaptureTool::REQ_HIDE_GUI:
@@ -1710,6 +1786,18 @@ void CaptureWidget::handleToolSignal(CaptureTool::Request r)
                 drawToolsData(false);
             }
             break;
+        case CaptureTool::REQ_HANG_ON_ROPE: {
+            ConfigHandler config;
+            if (!config.value(QStringLiteral("ropeEnabled")).toBool()) {
+                // Keep the overlay open: nothing was taken, the user just has
+                // to switch the feature on first.
+                OverlayMessage::push(
+                  tr("图绳未开启，请在 设置 → 常规 中打开图绳"));
+                break;
+            }
+            hangSelectionOnRope();
+            break;
+        }
         case CaptureTool::REQ_AI_SEARCH:
             // Stay on screen: the overlay has to remain behind the
             // (always-on-top) AI window so the user can keep looking at what

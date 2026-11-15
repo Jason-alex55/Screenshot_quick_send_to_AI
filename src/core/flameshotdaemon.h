@@ -26,7 +26,11 @@ class FlameshotDaemon : public QObject
 public:
     static void start();
     static FlameshotDaemon* instance();
-    static void createPin(const QPixmap& capture, QRect geometry);
+    // `fromRope` marks a window opened by clicking a card: that picture is
+    // already on the rope, so dragging it to the top must not hang it twice.
+    static void createPin(const QPixmap& capture,
+                          QRect geometry,
+                          bool fromRope = false);
     static void copyToClipboard(const QPixmap& capture);
     static void copyToClipboard(const QString& text,
                                 const QString& notification = "");
@@ -61,7 +65,7 @@ signals:
 private:
     FlameshotDaemon();
     void quitIfIdle();
-    void attachPin(const QPixmap& pixmap, QRect geometry);
+    void attachPin(const QPixmap& pixmap, QRect geometry, bool fromRope = false);
     void attachScreenshotToClipboard(const QPixmap& pixmap);
 
     void attachPin(const QByteArray& data);

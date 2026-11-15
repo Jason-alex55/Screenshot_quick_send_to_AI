@@ -88,6 +88,11 @@ public:
     // on top of the overlay it replaces.
     bool waitingForFirstFrame() const;
     QImage editedSelectionImage() const;
+    // Hand the current selection to the rope: save it, fly it up to the card it
+    // becomes, then leave the overlay. The button never runs this when the rope
+    // is switched off - it shows a hint instead.
+    void hangSelectionOnRope();
+
     void setCaptureToolObjects(const CaptureToolObjects& captureToolObjects);
 #if !defined(DISABLE_UPDATE_CHECKER)
     void showAppUpdateNotification(const QString& appLatestVersion,
@@ -108,6 +113,10 @@ signals:
     void captureCancelled();
     // Emitted once, right after the first frame has been painted.
     void firstFramePainted();
+    // The cursor left the monitor this overlay covers (no selection started
+    // yet): the owner must close this overlay and start a new capture on
+    // `screen`. Moving the window instead would photograph its own dimming.
+    void restartCaptureOnScreen(QScreen* screen);
 
 private slots:
     void undo();
@@ -142,7 +151,6 @@ public:
     // AIShot: Escape must leave the capture no matter which window currently
     // owns the keyboard. The Windows-level hook asks the widget first, so the
     // "really quit?" dialog keeps its own Escape handling.
-    bool escapeBelongsToDialog() const;
 
     // AIShot: global Escape interception. Public only so the unattended
     // diagnostic can prove the hook fires without showing a fullscreen
@@ -179,13 +187,11 @@ private:
     void initShortcuts();
     void initButtons();
     void initHelpMessage();
-    void initQuitPrompt();
     void updateSizeIndicator();
     void updateCursor();
     void updateSelectionState();
     void updateTool(CaptureTool* tool);
     void updateLayersPanel();
-    bool promptQuit();
     void pushToolToStack();
     void makeChild(QWidget* w);
     void restoreCircleCountState();
@@ -195,6 +201,15 @@ private:
                                   const char* slot);
 
     void setToolSize(int size);
+
+    // One overlay only ever covers one monitor. Until the user starts a
+    // selection, the overlay follows the monitor under the cursor by asking the
+    // owner for a completely new capture on that monitor (moving this window
+    // there would re-grab it with its own dimming layer inside the picture).
+    // Once a selection starts the capture is locked to that monitor.
+    void startCursorScreenFollow();
+    void stopCursorScreenFollow();
+    void followCursorScreen();
 
     QRect extendedSelection() const;
     QRect extendedRect(const QRect& r) const;
@@ -217,6 +232,11 @@ private:
     // Context information
     CaptureContext m_context;
     QScreen* m_selectedScreen = nullptr;
+    // Polls the monitor under the cursor while the overlay is idle.
+    QTimer* m_screenFollowTimer = nullptr;
+    // Monitor seen on the previous tick; the restart happens only when two
+    // ticks agree, so crossing the seam does not rebuild the overlay twice.
+    QScreen* m_pendingFollowScreen = nullptr;
     // The grab covers every monitor (one virtual-desktop picture).
     bool m_fullDesktop = false;
 
@@ -258,7 +278,6 @@ private:
     QPointer<CaptureTool> m_activeTool;
     bool m_activeToolIsMoved;
     QPointer<QWidget> m_toolWidget;
-    QPointer<QMessageBox> m_quitPrompt;
 
     ButtonHandler* m_buttonHandler;
     UtilityPanel* m_panel;

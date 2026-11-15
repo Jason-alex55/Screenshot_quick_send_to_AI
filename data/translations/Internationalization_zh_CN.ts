@@ -1660,6 +1660,16 @@ Please solve them manually in the configuration file.</source>
         <translation>仅在启用时注册 Alt+A。关闭后会把该快捷键让给其他程序。</translation>
     </message>
     <message>
+        <location filename="../../src/config/generalconf.cpp" line="470"/>
+        <source>Preload AI pages at startup</source>
+        <translation>启动时预加载 AI 网页</translation>
+    </message>
+    <message>
+        <location filename="../../src/config/generalconf.cpp" line="471"/>
+        <source>Load the Doubao and DeepSeek pages in the background so AI search opens instantly. Disable it to save one WebView2 process per provider; the first AI search then waits for the page to load.</source>
+        <translation>在后台先加载豆包与 DeepSeek 页面，AI 搜可以立刻打开。关闭此项可省下每个服务商一个 WebView2 进程，代价是本次启动后的第一次 AI 搜要等页面加载。</translation>
+    </message>
+    <message>
         <location filename="../../src/config/generalconf.cpp" line="902"/>
         <source>Draw outline around circle counter</source>
         <translation>为圆形计数描边</translation>
@@ -3674,6 +3684,10 @@ Custom key bindings will be lost.</source>
         <translation>使用引导</translation>
     </message>
     <message>
+        <source>Play the demo video</source>
+        <translation>播放演示视频</translation>
+    </message>
+    <message>
         <location filename="../../src/config/welcomewizard.cpp" line="44"/>
         <source>Skip</source>
         <translation>跳过</translation>
@@ -3703,6 +3717,26 @@ Custom key bindings will be lost.</source>
         <location filename="../../src/config/welcomewizard.cpp" line="88"/>
         <source>&lt;ol&gt;&lt;li&gt;Press &lt;b&gt;%1&lt;/b&gt; and drag to select an area.&lt;/li&gt;&lt;li&gt;Click &lt;b&gt;AI 搜&lt;/b&gt; in the toolbar.&lt;/li&gt;&lt;li&gt;The screenshot is sent to DeepSeek or Doubao - keep chatting in the AIShot window.&lt;/li&gt;&lt;/ol&gt;</source>
         <translation>&lt;ol&gt;&lt;li&gt;按 &lt;b&gt;%1&lt;/b&gt; 并拖动框选区域。&lt;/li&gt;&lt;li&gt;点击工具栏上的 &lt;b&gt;AI 搜&lt;/b&gt;。&lt;/li&gt;&lt;li&gt;截图会发送到 DeepSeek 或豆包，在弹出的窗口里继续对话。&lt;/li&gt;&lt;/ol&gt;</translation>
+    </message>
+    <message>
+        <location filename="../../src/config/welcomewizard.cpp" line="0"/>
+        <source>&lt;h2&gt;Keep a shot on the rope&lt;/h2&gt;</source>
+        <translation>&lt;h2&gt;把截图挂上图绳&lt;/h2&gt;</translation>
+    </message>
+    <message>
+        <location filename="../../src/config/welcomewizard.cpp" line="0"/>
+        <source>The rope holds your screenshots at the top of the screen, always within reach.</source>
+        <translation>图绳把截图挂在屏幕顶部，随取随用。</translation>
+    </message>
+    <message>
+        <location filename="../../src/config/welcomewizard.cpp" line="0"/>
+        <source>&lt;ol&gt;&lt;li&gt;Click &lt;b&gt;↑&lt;/b&gt; in the toolbar and the shot flies onto the rope.&lt;/li&gt;&lt;li&gt;Or pin the shot first, then drag the picture up to the rope.&lt;/li&gt;&lt;/ol&gt;</source>
+        <translation>&lt;ol&gt;&lt;li&gt;点击工具栏上的 &lt;b&gt;↑&lt;/b&gt;，图片自动缩小飞上图绳。&lt;/li&gt;&lt;li&gt;或者先把图片置顶，再把图片往上拖到绳子上。&lt;/li&gt;&lt;/ol&gt;</translation>
+    </message>
+    <message>
+        <location filename="../../src/config/welcomewizard.cpp" line="0"/>
+        <source>Enable the rope</source>
+        <translation>开启图绳</translation>
     </message>
     <message>
         <location filename="../../src/config/welcomewizard.cpp" line="112"/>

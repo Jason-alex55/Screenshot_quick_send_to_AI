@@ -665,6 +665,34 @@ void WebView2Host::restoreSurface()
     forceRepaint();
 }
 
+void WebView2Host::setMemoryUsageTargetLevel(bool low)
+{
+    if (!m_webView) {
+        return;
+    }
+    Microsoft::WRL::ComPtr<ICoreWebView2_19> webView19;
+    if (FAILED(m_webView.As(&webView19)) || !webView19) {
+        // Runtime older than 1.0.1774.30: nothing to do, everything keeps
+        // behaving exactly as before this method existed.
+        AiLog::debug(QStringLiteral("memory level: ICoreWebView2_19 unavailable"));
+        return;
+    }
+    const HRESULT hr = webView19->put_MemoryUsageTargetLevel(
+      low ? COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW
+          : COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL);
+    const QString label = m_userDataFolder.section(QLatin1Char('/'), -1);
+    if (FAILED(hr)) {
+        AiLog::warn(QStringLiteral("memory level %1 [%2] FAILED hr=%3")
+                      .arg(low ? QStringLiteral("LOW") : QStringLiteral("NORMAL"),
+                           label)
+                      .arg(static_cast<qulonglong>(hr), 0, 16));
+        return;
+    }
+    AiLog::info(QStringLiteral("memory level %1 [%2]")
+                  .arg(low ? QStringLiteral("LOW") : QStringLiteral("NORMAL"),
+                       label));
+}
+
 void WebView2Host::forceRepaint()
 {
     // Several call sites (showEvent, showForRequest, onTabChanged, injection)

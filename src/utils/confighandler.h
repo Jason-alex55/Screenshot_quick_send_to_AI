@@ -107,8 +107,19 @@ public:
     CONFIG_GETTER_SETTER(allowMultipleGuiInstances,
                          setAllowMultipleGuiInstances,
                          bool)
+    // Move the AI window off the desktop before a capture. On by default and
+    // on is what every build before 2026-11-15 did: a clean shot. Off keeps
+    // the window where it is, so it ends up inside the screenshot too.
+    CONFIG_GETTER_SETTER(hideAiOnCapture, setHideAiOnCapture, bool)
     CONFIG_GETTER_SETTER(autoCloseIdleDaemon, setAutoCloseIdleDaemon, bool)
     CONFIG_GETTER_SETTER(takeoverAltA, setTakeoverAltA, bool)
+    CONFIG_GETTER_SETTER(preloadAiWeb, setPreloadAiWeb, bool)
+    CONFIG_GETTER(trimInactiveWebMemory, bool)
+    // Rope (图绳). The save path is empty by default, which means
+    // <Pictures>/AIShot - resolved by RopeStore so the setting always points at
+    // a directory that exists.
+    CONFIG_GETTER_SETTER(ropeEnabled, setRopeEnabled, bool)
+    CONFIG_GETTER_SETTER(ropeSavePath, setRopeSavePath, QString)
     CONFIG_GETTER_SETTER(showStartupLaunchMessage,
                          setShowStartupLaunchMessage,
                          bool)

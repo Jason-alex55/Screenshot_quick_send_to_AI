@@ -93,12 +93,11 @@ int requestCaptureAndWait(const CaptureRequest& req)
 #endif
     });
     QObject::connect(flameshot, &Flameshot::captureFailed, []() {
-        AbstractLogger::Target logTarget = static_cast<AbstractLogger::Target>(
-          ConfigHandler().showAbortNotification()
-            ? AbstractLogger::Target::Default
-            : AbstractLogger::Target::Default &
-                ~AbstractLogger::Target::Notification);
-        AbstractLogger::info(logTarget) << "Screenshot aborted.";
+        // Stay quiet: a cancelled capture is the user's own doing, so it does
+        // not deserve a desktop notification. Errors still go to the log.
+        AbstractLogger::info(AbstractLogger::Target::Default &
+                             ~AbstractLogger::Target::Notification)
+          << "Screenshot aborted.";
         qApp->exit(E_ABORTED);
     });
     return qApp->exec();
@@ -278,8 +277,7 @@ int main(int argc, char* argv[])
         auto kdsa =
           KDSingleApplication(QStringLiteral("org.aishot.AIShot"));
 
-        if (!kdsa.isPrimaryInstance() &&
-            !ConfigHandler().allowMultipleGuiInstances()) {
+        if (!kdsa.isPrimaryInstance()) {
             return 0; // Quit
         }
 #endif
@@ -714,19 +712,17 @@ int main(int argc, char* argv[])
     } else if (parser.isSet(guiArgument)) { // GUI
         reinitializeAsQApplication(argc, argv, translator, qtTranslator);
 
-        // Prevent multiple instances of 'flameshot gui' from running if not
-        // configured to do so.
-        if (!ConfigHandler().allowMultipleGuiInstances()) {
-            auto* mutex = guiMutexLock();
-            if (!mutex) {
-                return 1;
-            }
-            QObject::connect(
-              qApp, &QCoreApplication::aboutToQuit, qApp, [mutex]() {
-                  mutex->detach();
-                  delete mutex;
-              });
+        // One capture overlay at a time: a second `flameshot gui` waits for the
+        // lock and leaves instead of stacking another full-screen window.
+        auto* mutex = guiMutexLock();
+        if (!mutex) {
+            return 1;
         }
+        QObject::connect(
+          qApp, &QCoreApplication::aboutToQuit, qApp, [mutex]() {
+              mutex->detach();
+              delete mutex;
+          });
 
         // Option values
         QString path = parser.value(pathOption);

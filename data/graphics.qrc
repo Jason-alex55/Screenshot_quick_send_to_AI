@@ -1,6 +1,7 @@
 <RCC>
     <qresource prefix="/">
         <file>img/app/org.flameshot.Flameshot.svg</file>
+        <file>img/app/ai-search-button.svg</file>
         <file>img/app/flameshot.svg</file>
         <file>img/app/org.flameshot.Flameshot.png</file>
         <file>img/app/flameshot.png</file>
@@ -103,5 +104,7 @@
         <file>img/material/white/apps.svg</file>
         <file>img/material/white/image.svg</file>
         <file>img/material/white/auto-awesome.svg</file>
+        <file>media/tutorial.gif</file>
+        <file>media/rope.gif</file>
     </qresource>
 </RCC>

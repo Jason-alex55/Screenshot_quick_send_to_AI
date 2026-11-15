@@ -87,11 +87,21 @@ static QMap<class QString, QSharedPointer<ValueHandler>>
     OPTION("checkForUpdates"             ,Bool               ( true          )),
 #endif
     OPTION("allowMultipleGuiInstances"   ,Bool               ( false         )),
+    // Off by default: the AI window stays on screen and can be photographed
+    // with everything else. Turning it on restores the clean shot (the window
+    // is parked off-desktop, exactly like every build before 2026-11-15).
+    OPTION("hideAiOnCapture"             ,Bool               ( false         )),
     OPTION("showMagnifier"               ,Bool               ( false         )),
     OPTION("squareMagnifier"             ,Bool               ( false         )),
     OPTION("autoCloseIdleDaemon"         ,Bool               ( false         )),
     OPTION("startupLaunch"               ,Bool               ( false         )),
     OPTION("takeoverAltA"                ,Bool               ( true          )),
+    // Keep the AI web pages loaded from startup so "AI search" opens instantly.
+    // Off means the first search per session pays for the WebView2 cold start.
+    OPTION("preloadAiWeb"                ,Bool               ( true          )),
+    // Kill switch for the ICoreWebView2_19 memory target. Set to false in the
+    // ini to make every page behave exactly as before that feature existed.
+    OPTION("trimInactiveWebMemory"       ,Bool               ( true          )),
     OPTION("showStartupLaunchMessage"    ,Bool               ( true          )),
     OPTION("showQuitPrompt"              ,Bool               ( false         )),
     // First-run onboarding (written by the welcome wizard)
@@ -108,6 +118,14 @@ static QMap<class QString, QSharedPointer<ValueHandler>>
     OPTION("saveAfterCopy"               ,Bool               ( false         )),
     OPTION("savePath"                    ,ExistingDir        (               )),
     OPTION("savePathFixed"               ,Bool               ( false         )),
+    // Rope (图绳): a clothesline of screenshots along the top screen edge.
+    // On by default (2026-11-15): the user asked for the feature to be part
+    // of the product out of the box; Settings > General can still switch it off.
+    OPTION("ropeEnabled"                 ,Bool               ( true          )),
+    // Plain String, not ExistingDir: an unset folder has to stay empty so
+    // RopeStore can fall back to <Pictures>/AIShot. ExistingDir would answer
+    // with <Pictures> and silently drop the pictures one level too high.
+    OPTION("ropeSavePath"                ,String             (QString()      )),
     OPTION("saveAsFileExtension"         ,SaveFileExtension  (               )),
     OPTION("saveLastRegion"              ,Bool               ( false         )),
     OPTION("uploadHistoryMax"            ,LowerBoundedInt    ( 0, 25         )),
@@ -205,7 +223,11 @@ static QMap<QString, QSharedPointer<KeySequence>> recognizedShortcuts = {
     SHORTCUT("TYPE_MOVE_DOWN"           ,   "Down"                  ),
     SHORTCUT("TYPE_COMMIT_CURRENT_TOOL" ,   "Ctrl+Return"           ),
 #if defined(Q_OS_WIN)
-    SHORTCUT("TAKE_SCREENSHOT"          ,   "Alt+A"                 ),
+    // AIShot: Alt+S, not Alt+A. Alt+A belongs to WeChat on almost every
+    // Windows box a new user has ever touched, and a capture tool that fights
+    // WeChat for it loses. Alt+A is still available - it just has to be picked
+    // on purpose, and then "take over Alt+A" decides whether we claim it.
+    SHORTCUT("TAKE_SCREENSHOT"          ,   "Alt+S"                 ),
 #endif
 #if defined(Q_OS_MACOS)
     SHORTCUT("TYPE_DELETE_CURRENT_TOOL" ,   "Backspace"             ),
@@ -225,6 +247,7 @@ static QMap<QString, QSharedPointer<KeySequence>> recognizedShortcuts = {
     // of every iterable tool button. Without this line, opening Configuration
     // disables every setting and reports a config file error.
     SHORTCUT("TYPE_AISEARCH"            ,                           ),
+    SHORTCUT("TYPE_HANGROPE"           ,                           ),
     SHORTCUT("TYPE_CLOSE_ACTIVE_PIN_WINDOW"      ,   "Ctrl+Q"                ),
 };
 // clang-format on

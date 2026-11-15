@@ -19,8 +19,12 @@ class PinWidget : public QWidget
 {
     Q_OBJECT
 public:
+    // `fromRope` marks a window opened by clicking a card: that picture already
+    // hangs on the rope, so dragging this window to the top must not hang it a
+    // second time.
     explicit PinWidget(const QPixmap& pixmap,
                        const QRect& geometry,
+                       bool fromRope = false,
                        QWidget* parent = nullptr);
 
     // True when the native window really carries WS_EX_TOPMOST. Diagnostic
@@ -30,6 +34,7 @@ public:
 protected:
     void mousePressEvent(QMouseEvent*) override;
     void mouseMoveEvent(QMouseEvent*) override;
+    void mouseReleaseEvent(QMouseEvent*) override;
     void keyPressEvent(QKeyEvent*) override;
     void enterEvent(QEnterEvent*) override;
     void leaveEvent(QEvent*) override;
@@ -57,6 +62,16 @@ private:
     void toggleMaximize();
     void applyMaximizedPixmap();
 
+    // Dragging: while the picture is over the top band the window fades out and
+    // RopeDragGhost draws the shrinking card, because a window cannot resize
+    // itself inside a native move loop. Letting go over the band hangs the
+    // picture on the rope.
+    void beginDrag(const QPoint& cursor);
+    void updateDrag(const QPoint& cursor);
+    void finishDrag(const QPoint& cursor);
+    void hangOnRopeAt(const QRect& from);
+    bool ropeDropAvailable() const;
+
     void rotateLeft();
     void rotateRight();
 
@@ -78,6 +93,14 @@ private:
     bool m_applyingMaximizedPixmap{ false };
     QRect m_restoreGeometry;
     QPixmap m_preMaximizePixmap;
+
+    const bool m_fromRope{ false };
+    bool m_dragging{ false };
+    QPoint m_dragStartCursor;
+    QPoint m_dragStartTopLeft;
+    QPoint m_dragGrab;
+    int m_dragDistance{ 0 };
+    bool m_ropeDropReady{ false };
 
     bool m_expanding{ false };
     qreal m_scaleFactor{ 1 };

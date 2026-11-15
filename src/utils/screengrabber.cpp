@@ -344,40 +344,24 @@ QPixmap ScreenGrabber::grabEntireDesktop(bool& ok, int preSelectedMonitor)
     }
 
 #if defined(Q_OS_WIN)
-    // AIShot: never ask which monitor. One overlay spans the whole virtual
-    // desktop, so a selection can start on one screen and end on another.
-    // windowsScreenshot() already composited every monitor into a
-    // physical-pixel canvas; with one DPR for all screens the canvas can be
-    // given that DPR and let Qt map it back to logical pixels.
+    // AIShot: one overlay for the monitor under the cursor, always. A single
+    // window can only carry one device pixel ratio, so a picture of the whole
+    // desktop has to resample one of the monitors whenever their scaling
+    // differs. CaptureWidget makes the overlay follow the cursor until a
+    // selection starts, so moving to another monitor and pressing Alt+A (or
+    // just moving the mouse while the overlay is idle) picks that monitor.
     const QList<QScreen*> screens = QGuiApplication::screens();
     if (!screens.isEmpty()) {
-        const qreal dpr = screens.first()->devicePixelRatio();
-        bool uniformDpr = true;
-        for (QScreen* screen : screens) {
-            if (qAbs(screen->devicePixelRatio() - dpr) > 0.01) {
-                uniformDpr = false;
-                break;
-            }
-        }
-        if (uniformDpr) {
-            m_selectedMonitor = -1; // "no single screen": the overlay is global
-            screenshot.setDevicePixelRatio(dpr);
-            AbstractLogger::info()
-              << tr("Capturing all monitors in one overlay (%1x%2 logical)")
-                   .arg(qRound(screenshot.width() / dpr))
-                   .arg(qRound(screenshot.height() / dpr));
-            return screenshot;
-        }
-        // Mixed DPI: one pixmap cannot be rendered at several scales at once.
-        // Fall back to the monitor under the cursor - still no picker.
         QScreen* cursorScreen = QGuiAppCurrentScreen().currentScreen();
         int index = screens.indexOf(cursorScreen);
         if (index < 0) {
             index = 0;
         }
-        AbstractLogger::info()
-          << tr("Mixed monitor scaling: capturing the active monitor only");
         m_selectedMonitor = index;
+        AbstractLogger::info()
+          << tr("Capturing the monitor under the cursor (%1, DPR %2)")
+               .arg(screens[index]->name())
+               .arg(screens[index]->devicePixelRatio());
         return cropToMonitor(screenshot, index);
     }
 #endif

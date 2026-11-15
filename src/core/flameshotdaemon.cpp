@@ -70,8 +70,9 @@ void readPin(QDataStream& stream, QPixmap& pixmap, QRect& geometry)
  * - Host the clipboard on X11, where the clipboard gets lost once flameshot
  *   quits.
  *
- * If the `autoCloseIdleDaemon` option is true, the daemon will close as soon as
- * it is not needed to host pinned screenshots and the clipboard.
+ * The daemon always stays resident: it owns the global hotkey and the
+ * preloaded AI pages, so unloading it when idle only made the next capture pay
+ * for the cold start again.
  *
  * Both the daemon and non-daemon flameshot processes use the same public API,
  * which is implemented as static methods. In the daemon process, this class is
@@ -84,7 +85,7 @@ void readPin(QDataStream& stream, QPixmap& pixmap, QRect& geometry)
  * This applies only to Linux.
  */
 FlameshotDaemon::FlameshotDaemon()
-  : m_persist(false)
+  : m_persist(true)
   , m_hostingClipboard(false)
   , m_clipboardSignalBlocked(false)
   , m_trayIcon(nullptr)
@@ -104,14 +105,12 @@ FlameshotDaemon::FlameshotDaemon()
           quitIfIdle();
       });
 
-    m_persist = !ConfigHandler().autoCloseIdleDaemon();
     connect(ConfigHandler::getInstance(),
             &ConfigHandler::fileChanged,
             this,
             [this]() {
                 ConfigHandler config;
                 enableTrayIcon(!config.disabledTrayIcon());
-                m_persist = !config.autoCloseIdleDaemon();
             });
 
 #if !defined(DISABLE_UPDATE_CHECKER)
@@ -131,10 +130,12 @@ void FlameshotDaemon::start()
     }
 }
 
-void FlameshotDaemon::createPin(const QPixmap& capture, QRect geometry)
+void FlameshotDaemon::createPin(const QPixmap& capture,
+                                QRect geometry,
+                                bool fromRope)
 {
     if (instance()) {
-        instance()->attachPin(capture, geometry);
+        instance()->attachPin(capture, geometry, fromRope);
         return;
     }
 
@@ -319,9 +320,14 @@ void FlameshotDaemon::quitIfIdle()
 
 // SERVICE METHODS
 
-void FlameshotDaemon::attachPin(const QPixmap& pixmap, QRect geometry)
+void FlameshotDaemon::attachPin(const QPixmap& pixmap,
+                                QRect geometry,
+                                bool fromRope)
 {
-    auto* pinWidget = new PinWidget(pixmap, geometry);
+    // Pinning is only "put this picture on the desktop". Hanging it on the rope
+    // is either the toolbar's arrow button or dragging this window up to the
+    // top edge - never the pin itself.
+    auto* pinWidget = new PinWidget(pixmap, geometry, fromRope);
     m_widgets.append(pinWidget);
     connect(pinWidget, &QObject::destroyed, this, [=, this]() {
         m_widgets.removeOne(pinWidget);

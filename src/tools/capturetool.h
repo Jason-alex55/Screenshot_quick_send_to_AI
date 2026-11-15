@@ -52,6 +52,7 @@ public:
         TYPE_ACCEPT = 23,
         TYPE_CANCEL = 24,
         TYPE_AISEARCH = 25,
+        TYPE_HANGROPE = 26,
     };
     Q_ENUM(Type);
 
@@ -83,7 +84,9 @@ public:
         // Commit the active tool.
         REQ_COMMIT_CURRENT_TOOL,
         // Trigger AI search with the current edited canvas.
-        REQ_AI_SEARCH
+        REQ_AI_SEARCH,
+        // Shrink the current selection onto the rope at the top of the screen.
+        REQ_HANG_ON_ROPE
     };
 
     explicit CaptureTool(QObject* parent = nullptr)

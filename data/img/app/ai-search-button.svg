@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+    <title>AI search button</title>
+    <circle cx="12" cy="12" r="10.4" fill="#ffffff" stroke="#b9b9b9" stroke-width="1.2"/>
+    <g transform="translate(4.6 4.6) scale(0.617)" fill="#2f2f2f">
+        <path d="M19 9l1.25-2.75L23 5l-2.75-1.25L19 1l-1.25 2.75L15 5l2.75 1.25zM19 15l-1.25 2.75L15 19l2.75 1.25L19 23l1.25-2.75L23 19l-2.75-1.25zM11.5 9.5L9 4L6.5 9.5L1 12l5.5 2.5L9 20l2.5-5.5L17 12z"/>
+    </g>
+</svg>

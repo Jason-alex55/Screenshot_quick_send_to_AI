@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2017-2019 Alejandro Sirgo Rica & Contributors
 
 #include "generalconf.h"
+#include "rope/ropewindow.h"
 #include "utils/confighandler.h"
 
 #include <QCheckBox>
@@ -16,6 +17,7 @@
 #include <QPushButton>
 #include <QSettings>
 #include <QSizePolicy>
+#include <QDir>
 #include <QSpinBox>
 #include <QStandardPaths>
 #include <QStringDecoder>
@@ -35,18 +37,19 @@ GeneralConf::GeneralConf(QWidget* parent)
 
     initAutostart();
 #if defined(Q_OS_WIN)
-    initTakeoverAltA();
+    initPreloadAiWeb();
+    // Sits with the AI options, not with the other GUI switches: it is about
+    // the AI window, and the scroll area is short enough that the tail of the
+    // list needs scrolling to reach.
+    initHideAiOnCapture();
+    initRope();
 #endif
-    initAutoCloseIdleDaemon();
     initShowTrayIcon();
     initShowDesktopNotification();
-    initShowAbortNotification();
 #if !defined(DISABLE_UPDATE_CHECKER)
     initCheckForUpdates();
 #endif
     initShowStartupLaunchMessage();
-    initShowQuitPrompt();
-    initAllowMultipleGuiInstances();
     initSaveLastRegion();
     initShowHelp();
     initShowSidePanelButton();
@@ -91,11 +94,12 @@ void GeneralConf::_updateComponents(bool allowEmptySavePath)
     m_helpMessage->setChecked(config.showHelp());
     m_sidePanelButton->setChecked(config.showSidePanelButton());
     m_sysNotifications->setChecked(config.showDesktopNotification());
-    m_abortNotifications->setChecked(config.showAbortNotification());
     m_autostart->setChecked(config.startupLaunch());
 #if defined(Q_OS_WIN)
-    m_takeoverAltA->setChecked(config.takeoverAltA());
+    m_preloadAiWeb->setChecked(config.preloadAiWeb());
 #endif
+    m_ropeEnabled->setChecked(config.ropeEnabled());
+    m_ropeSavePath->setText(ropeFolder());
     m_saveAfterCopy->setChecked(config.saveAfterCopy());
     m_copyPathAfterSave->setChecked(config.copyPathAfterSave());
     m_antialiasingPinZoom->setChecked(config.antialiasingPinZoom());
@@ -112,17 +116,15 @@ void GeneralConf::_updateComponents(bool allowEmptySavePath)
 #if !defined(DISABLE_UPDATE_CHECKER)
     m_checkForUpdates->setChecked(config.checkForUpdates());
 #endif
-    m_allowMultipleGuiInstances->setChecked(config.allowMultipleGuiInstances());
+    m_hideAiOnCapture->setChecked(config.hideAiOnCapture());
     m_showMagnifier->setChecked(config.showMagnifier());
     m_squareMagnifier->setChecked(config.squareMagnifier());
     m_saveLastRegion->setChecked(config.saveLastRegion());
     m_reverseArrow->setChecked(config.reverseArrow());
     m_drawCircleCounterOutline->setChecked(config.drawCircleCounterOutline());
-    m_autoCloseIdleDaemon->setChecked(config.autoCloseIdleDaemon());
     m_predefinedColorPaletteLarge->setChecked(
       config.predefinedColorPaletteLarge());
     m_showStartupLaunchMessage->setChecked(config.showStartupLaunchMessage());
-    m_showQuitPrompt->setChecked(config.showQuitPrompt());
     m_screenshotPathFixedCheck->setChecked(config.savePathFixed());
     m_undoLimit->setValue(config.undoLimit());
 
@@ -165,10 +167,6 @@ void GeneralConf::showDesktopNotificationChanged(bool checked)
     ConfigHandler().setShowDesktopNotification(checked);
 }
 
-void GeneralConf::showAbortNotificationChanged(bool checked)
-{
-    ConfigHandler().setShowAbortNotification(checked);
-}
 
 #if !defined(DISABLE_UPDATE_CHECKER)
 void GeneralConf::checkForUpdatesChanged(bool checked)
@@ -177,15 +175,12 @@ void GeneralConf::checkForUpdatesChanged(bool checked)
 }
 #endif
 
-void GeneralConf::allowMultipleGuiInstancesChanged(bool checked)
+
+void GeneralConf::hideAiOnCaptureChanged(bool checked)
 {
-    ConfigHandler().setAllowMultipleGuiInstances(checked);
+    ConfigHandler().setHideAiOnCapture(checked);
 }
 
-void GeneralConf::autoCloseIdleDaemonChanged(bool checked)
-{
-    ConfigHandler().setAutoCloseIdleDaemon(checked);
-}
 
 void GeneralConf::autostartChanged(bool checked)
 {
@@ -193,9 +188,13 @@ void GeneralConf::autostartChanged(bool checked)
 }
 
 #if defined(Q_OS_WIN)
-void GeneralConf::takeoverAltAChanged(bool checked)
+
+void GeneralConf::preloadAiWebChanged(bool checked)
 {
-    ConfigHandler().setTakeoverAltA(checked);
+    // Takes effect on the next start: the pages are created while the process
+    // boots, and tearing them down here would be exactly the kind of WebView2
+    // lifecycle churn that blanks the renderer.
+    ConfigHandler().setPreloadAiWeb(checked);
 }
 #endif
 
@@ -293,10 +292,10 @@ void GeneralConf::initShowHelp()
 
 void GeneralConf::initSaveLastRegion()
 {
-    m_saveLastRegion = new QCheckBox(tr("Use last region for GUI mode"), this);
+    m_saveLastRegion =
+      new QCheckBox(tr("把上一次选区设置为默认选区"), this);
     m_saveLastRegion->setToolTip(
-      tr("Use the last region as the default selection for the next screenshot "
-         "in GUI mode"));
+      tr("勾选后，每次按截图快捷键都会沿用上一次选好的区域，直接在上面调整"));
     m_scrollAreaLayout->addWidget(m_saveLastRegion);
 
     connect(m_saveLastRegion,
@@ -330,17 +329,6 @@ void GeneralConf::initShowDesktopNotification()
             &GeneralConf::showDesktopNotificationChanged);
 }
 
-void GeneralConf::initShowAbortNotification()
-{
-    m_abortNotifications = new QCheckBox(tr("Show abort notifications"), this);
-    m_abortNotifications->setToolTip(tr("Enable abort notifications"));
-    m_scrollAreaLayout->addWidget(m_abortNotifications);
-
-    connect(m_abortNotifications,
-            &QCheckBox::clicked,
-            this,
-            &GeneralConf::showAbortNotificationChanged);
-}
 
 void GeneralConf::initShowTrayIcon()
 {
@@ -412,31 +400,21 @@ void GeneralConf::initCheckForUpdates()
 }
 #endif
 
-void GeneralConf::initAllowMultipleGuiInstances()
+
+void GeneralConf::initHideAiOnCapture()
 {
-    m_allowMultipleGuiInstances = new QCheckBox(
-      tr("Allow multiple flameshot GUI instances simultaneously"), this);
-    m_allowMultipleGuiInstances->setToolTip(tr(
-      "This allows you to take screenshots of Flameshot itself for example"));
-    m_scrollAreaLayout->addWidget(m_allowMultipleGuiInstances);
-    connect(m_allowMultipleGuiInstances,
+    m_hideAiOnCapture =
+      new QCheckBox(tr("截图时隐藏 AI 搜界面"), this);
+    m_hideAiOnCapture->setToolTip(tr(
+      "勾选：按截图快捷键时，AI 搜索窗口先被移出屏幕，截出来的是干净桌面。\n"
+      "不勾选（默认）：窗口留在原处，可以直接把 AI 页面截进去，Esc 取消时也不会关掉它。"));
+    m_scrollAreaLayout->addWidget(m_hideAiOnCapture);
+    connect(m_hideAiOnCapture,
             &QCheckBox::clicked,
             this,
-            &GeneralConf::allowMultipleGuiInstancesChanged);
+            &GeneralConf::hideAiOnCaptureChanged);
 }
 
-void GeneralConf::initAutoCloseIdleDaemon()
-{
-    m_autoCloseIdleDaemon = new QCheckBox(
-      tr("Automatically unload from memory when it is not needed"), this);
-    m_autoCloseIdleDaemon->setToolTip(tr(
-      "Automatically close daemon (background process) when it is not needed"));
-    m_scrollAreaLayout->addWidget(m_autoCloseIdleDaemon);
-    connect(m_autoCloseIdleDaemon,
-            &QCheckBox::clicked,
-            this,
-            &GeneralConf::autoCloseIdleDaemonChanged);
-}
 
 void GeneralConf::initAutostart()
 {
@@ -450,20 +428,89 @@ void GeneralConf::initAutostart()
 }
 
 #if defined(Q_OS_WIN)
-void GeneralConf::initTakeoverAltA()
+
+void GeneralConf::initPreloadAiWeb()
 {
-    m_takeoverAltA =
-      new QCheckBox(tr("Take over Alt+A for AIShot"), this);
-    m_takeoverAltA->setToolTip(tr(
-      "Register Alt+A only when enabled. Disable it to release the shortcut "
-      "for other applications."));
-    m_scrollAreaLayout->addWidget(m_takeoverAltA);
-    connect(m_takeoverAltA,
+    m_preloadAiWeb = new QCheckBox(tr("Preload AI pages at startup"), this);
+    m_preloadAiWeb->setToolTip(tr(
+      "Load the Doubao and DeepSeek pages in the background so AI search opens "
+      "instantly. Disable it to save one WebView2 process per provider; the "
+      "first AI search then waits for the page to load."));
+    m_scrollAreaLayout->addWidget(m_preloadAiWeb);
+    connect(m_preloadAiWeb,
             &QCheckBox::clicked,
             this,
-            &GeneralConf::takeoverAltAChanged);
+            &GeneralConf::preloadAiWebChanged);
 }
 #endif
+
+QString GeneralConf::ropeFolder() const
+{
+    const QString configured = ConfigHandler().ropeSavePath().trimmed();
+    if (!configured.isEmpty()) {
+        return configured;
+    }
+    // Keep the displayed value and the value the rope actually uses in sync
+    // without creating the directory just because the settings page was opened.
+    return QDir(QStandardPaths::writableLocation(
+                  QStandardPaths::PicturesLocation))
+      .filePath(QStringLiteral("AIShot"));
+}
+
+void GeneralConf::initRope()
+{
+    auto* box = new QGroupBox(tr("图绳 (Rope)"), this);
+    box->setFlat(true);
+    auto* layout = new QVBoxLayout();
+    box->setLayout(layout);
+    m_layout->addWidget(box);
+
+    m_ropeEnabled = new QCheckBox(
+      tr("把截图挂到屏幕顶部的图绳上"),
+      this);
+    m_ropeEnabled->setToolTip(tr(
+      "鼠标碰到屏幕顶部会垂下一条绳子。用截图工具栏上的 ↑ 按钮，或者把置顶"
+      "的截图拖到屏幕顶部，就能挂上去。把卡片拖出可以复制到任意聊天窗口，"
+      "双击复制，单击打开。"));
+    layout->addWidget(m_ropeEnabled);
+    connect(m_ropeEnabled,
+            &QCheckBox::clicked,
+            this,
+            &GeneralConf::ropeEnabledChanged);
+
+    auto* pathLayout = new QHBoxLayout();
+    m_ropeSavePath = new QLineEdit(this);
+    m_ropeSavePath->setDisabled(true);
+    m_ropeSavePath->setStyleSheet(
+      QStringLiteral("color: %1").arg(palette().windowText().color().name()));
+    pathLayout->addWidget(m_ropeSavePath);
+
+    m_changeRopePath = new QPushButton(tr("Change..."), this);
+    pathLayout->addWidget(m_changeRopePath);
+    connect(m_changeRopePath,
+            &QPushButton::clicked,
+            this,
+            &GeneralConf::changeRopeSavePath);
+    layout->addLayout(pathLayout);
+}
+
+void GeneralConf::ropeEnabledChanged(bool checked)
+{
+    ConfigHandler().setRopeEnabled(checked);
+    // Applied immediately: unlike the AI preload, the rope is only a window and
+    // a manifest read, so there is nothing that has to wait for a restart.
+    RopeWindow::instance()->applySettings();
+}
+
+void GeneralConf::changeRopeSavePath()
+{
+    const QString folder = chooseFolder(ropeFolder());
+    if (folder.isEmpty()) {
+        return;
+    }
+    ConfigHandler().setRopeSavePath(folder);
+    m_ropeSavePath->setText(folder);
+}
 
 void GeneralConf::initShowStartupLaunchMessage()
 {
@@ -480,18 +527,6 @@ void GeneralConf::initShowStartupLaunchMessage()
     });
 }
 
-void GeneralConf::initShowQuitPrompt()
-{
-    m_showQuitPrompt = new QCheckBox(tr("Ask before quit capture"), this);
-    ConfigHandler config;
-    m_showQuitPrompt->setToolTip(
-      tr("Show the confirmation prompt before ESC quit"));
-    m_scrollAreaLayout->addWidget(m_showQuitPrompt);
-
-    connect(m_showQuitPrompt, &QCheckBox::clicked, [](bool checked) {
-        ConfigHandler().setShowQuitPrompt(checked);
-    });
-}
 
 void GeneralConf::initPredefinedColorPaletteLarge()
 {

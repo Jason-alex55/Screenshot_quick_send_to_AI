@@ -4,22 +4,43 @@
 #include "welcomewizard.h"
 
 #include "config/setshortcutwidget.h"
+#include "rope/ropewindow.h"
 #include "utils/confighandler.h"
 #include "utils/globalvalues.h"
 
+#include <QCheckBox>
 #include <QCoreApplication>
+#include <QDesktopServices>
+#include <QDir>
+#include <QFile>
 #include <QHBoxLayout>
 #include <QIcon>
+#include <QImageReader>
 #include <QLabel>
+#include <QMovie>
 #include <QPushButton>
 #include <QRadioButton>
 #include <QStackedWidget>
+#include <QStyle>
+#include <QUrl>
 #include <QVBoxLayout>
 
 namespace {
 const char* const kDeepSeekId = "deepseek";
 const char* const kDoubaoId = "doubao";
 const char* const kHotkeyName = "TAKE_SCREENSHOT";
+
+// The tutorial is a 16:9 clip that has to fit the wizard's 512 px content
+// column without making the dialog taller than a laptop screen.
+constexpr int kTutorialMaxWidth = 512;
+constexpr int kTutorialMaxHeight = 288;
+
+// The AI button as it looks in the capture toolbar: a round button with the
+// sparkle glyph. Inline in the steps text so a first-time user can match the
+// sentence to the button; the marker it is inserted before is identical in
+// every translation.
+const char* const kAiSearchGlyph =
+  R"(<img src=":/img/app/ai-search-button.svg" width="20" height="20" valign="middle">)";
 } // namespace
 
 WelcomeWizard::WelcomeWizard(QWidget* parent)
@@ -34,7 +55,10 @@ WelcomeWizard::WelcomeWizard(QWidget* parent)
     layout->setSpacing(12);
 
     m_pages = new QStackedWidget(this);
-    m_pages->addWidget(buildWelcomePage());
+    m_welcomePage = buildWelcomePage();
+    m_pages->addWidget(m_welcomePage);
+    m_ropePage = buildRopePage();
+    m_pages->addWidget(m_ropePage);
     m_pages->addWidget(buildProviderPage());
     m_pages->addWidget(buildSignInPage());
     layout->addWidget(m_pages, 1);
@@ -56,7 +80,18 @@ WelcomeWizard::WelcomeWizard(QWidget* parent)
     connect(m_backButton, &QPushButton::clicked, this, &WelcomeWizard::goBack);
     connect(m_nextButton, &QPushButton::clicked, this, &WelcomeWizard::goNext);
     connect(m_pages, &QStackedWidget::currentChanged, this,
-            [this](int) { refreshFooter(); });
+            [this](int) {
+                refreshFooter();
+                // Do not keep decoding frames for a page nobody can see.
+                if (m_tutorialMovie != nullptr) {
+                    m_tutorialMovie->setPaused(m_pages->currentWidget() !=
+                                               m_welcomePage);
+                }
+                if (m_ropeMovie != nullptr) {
+                    m_ropeMovie->setPaused(m_pages->currentWidget() !=
+                                           m_ropePage);
+                }
+            });
 
     refreshFooter();
     updateHotkeyLabel();
@@ -84,21 +119,160 @@ QWidget* WelcomeWizard::buildWelcomePage()
     intro->setWordWrap(true);
     layout->addWidget(intro);
 
-    auto* steps = new QLabel(
+    QString stepsHtml =
       tr("<ol>"
          "<li>Press <b>%1</b> and drag to select an area.</li>"
          "<li>Click <b>AI 搜</b> in the toolbar.</li>"
          "<li>The screenshot is sent to DeepSeek or Doubao - keep chatting "
          "in the AIShot window.</li>"
          "</ol>")
-        .arg(ConfigHandler().shortcut(QString::fromLatin1(kHotkeyName))
-               .toHtmlEscaped()),
+        .arg(ConfigHandler()
+               .shortcut(QString::fromLatin1(kHotkeyName))
+               .toHtmlEscaped());
+    // Draw the real toolbar glyph in front of the button's name: "AI 搜" means
+    // nothing to somebody who has never seen the overlay. Injecting it into the
+    // translated text (instead of changing the tr() source) keeps every
+    // existing translation valid, because the marker is not translated.
+    stepsHtml.replace(QStringLiteral("<b>AI 搜</b>"),
+                      QString::fromUtf8(kAiSearchGlyph) +
+                        QStringLiteral(" <b>AI 搜</b>"));
+
+    auto* steps = new QLabel(stepsHtml, page);
+    steps->setWordWrap(true);
+    steps->setTextFormat(Qt::RichText);
+    layout->addWidget(steps);
+
+    if (QWidget* tutorial = buildTutorialSection()) {
+        layout->addSpacing(4);
+        layout->addWidget(tutorial, 0, Qt::AlignHCenter);
+    }
+    layout->addStretch(1);
+    return page;
+}
+
+QWidget* WelcomeWizard::buildTutorialSection()
+{
+    // Animated GIF is the only format this packaging can show in-process: Qt
+    // Multimedia is not part of the build, and spinning up a second WebView2
+    // just for a seven second clip would cost more than the whole wizard.
+    if (QWidget* gif = buildGifWidget(QStringLiteral("tutorial.gif"),
+                                      &m_tutorialMovie)) {
+        return gif;
+    }
+
+    // Only the MP4 exists: hand it to the system player. Not inline, but it
+    // still shows the effect, and it keeps the installer free of Qt Multimedia.
+    const QString mp4Path = mediaAsset(QStringLiteral("tutorial.mp4"));
+    if (!mp4Path.isEmpty()) {
+        auto* play = new QPushButton(tr("Play the demo video"));
+        play->setIcon(style()->standardIcon(QStyle::SP_MediaPlay));
+        play->setCursor(Qt::PointingHandCursor);
+        connect(play, &QPushButton::clicked, this, [mp4Path]() {
+            QDesktopServices::openUrl(QUrl::fromLocalFile(mp4Path));
+        });
+        return play;
+    }
+    return nullptr;
+}
+
+QWidget* WelcomeWizard::buildGifWidget(const QString& fileName,
+                                       QMovie** movie)
+{
+    const QString gifPath = mediaAsset(fileName);
+    if (gifPath.isEmpty()) {
+        return nullptr;
+    }
+    QImageReader reader(gifPath);
+    const QSize source = reader.size();
+    // Only ever shrink: upscaling a GIF just makes it soft.
+    QSize target = source.isValid() ? source
+                                    : QSize(kTutorialMaxWidth, kTutorialMaxHeight);
+    if (target.width() > kTutorialMaxWidth ||
+        target.height() > kTutorialMaxHeight) {
+        target = target.scaled(kTutorialMaxWidth,
+                               kTutorialMaxHeight,
+                               Qt::KeepAspectRatio);
+    }
+    auto* label = new QLabel();
+    label->setFixedSize(target);
+    label->setAlignment(Qt::AlignCenter);
+    auto* player = new QMovie(gifPath, QByteArray(), label);
+    if (!player->isValid()) {
+        delete player;
+        return nullptr;
+    }
+    player->setScaledSize(target);
+    label->setMovie(player);
+    if (movie != nullptr) {
+        *movie = player;
+    }
+    player->start();
+    return label;
+}
+
+QWidget* WelcomeWizard::buildRopePage()
+{
+    auto* page = new QWidget();
+    auto* layout = new QVBoxLayout(page);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(10);
+
+    auto* title = new QLabel(tr("<h2>Keep a shot on the rope</h2>"), page);
+    layout->addWidget(title);
+
+    auto* intro = new QLabel(
+      tr("The rope holds your screenshots at the top of the screen, always "
+         "within reach."),
+      page);
+    intro->setWordWrap(true);
+    layout->addWidget(intro);
+
+    auto* steps = new QLabel(
+      tr("<ol>"
+         "<li>Click <b>↑</b> in the toolbar and the shot flies onto the "
+         "rope.</li>"
+         "<li>Or pin the shot first, then drag the picture up to the "
+         "rope.</li>"
+         "</ol>"),
       page);
     steps->setWordWrap(true);
     steps->setTextFormat(Qt::RichText);
     layout->addWidget(steps);
+
+    m_ropeCheck = new QCheckBox(tr("Enable the rope"), page);
+    m_ropeCheck->setChecked(
+      ConfigHandler().value(QStringLiteral("ropeEnabled")).toBool());
+    connect(m_ropeCheck, &QCheckBox::toggled, this, [](bool checked) {
+        ConfigHandler().setValue(QStringLiteral("ropeEnabled"), checked);
+        RopeWindow::instance()->applySettings();
+    });
+    layout->addWidget(m_ropeCheck);
+
+    if (QWidget* gif =
+          buildGifWidget(QStringLiteral("rope.gif"), &m_ropeMovie)) {
+        layout->addSpacing(4);
+        layout->addWidget(gif, 0, Qt::AlignHCenter);
+    }
     layout->addStretch(1);
     return page;
+}
+
+QString WelcomeWizard::mediaAsset(const QString& fileName) const
+{
+    // Embedded resource first (if the build ever ships one), then a media folder
+    // next to the executable - that is what the installer and the portable
+    // package lay out.
+    const QString resourcePath = QStringLiteral(":/media/") + fileName;
+    if (QFile::exists(resourcePath)) {
+        return resourcePath;
+    }
+    const QString filePath =
+      QDir(QCoreApplication::applicationDirPath() + QStringLiteral("/media"))
+        .filePath(fileName);
+    if (QFile::exists(filePath)) {
+        return filePath;
+    }
+    return QString();
 }
 
 QWidget* WelcomeWizard::buildProviderPage()
@@ -185,11 +359,6 @@ QWidget* WelcomeWizard::buildSignInPage()
         }
         ConfigHandler().setShortcut(QString::fromLatin1(kHotkeyName),
                                     keys.toString());
-        // Alt+A is only claimed when the takeover is enabled; picking it here
-        // means the user wants exactly that.
-        if (keys == QKeySequence(QStringLiteral("Alt+A"))) {
-            ConfigHandler().setTakeoverAltA(true);
-        }
         updateHotkeyLabel();
     });
 

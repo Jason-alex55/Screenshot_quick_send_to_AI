@@ -15,12 +15,13 @@ class QLineEdit;
 class QPushButton;
 class QToolButton;
 class QLabel;
-class QSizeGrip;
 class QIcon;
 class QTabBar;
 class QTabWidget;
 class QTimer;
 class QCloseEvent;
+class QPaintEvent;
+class QVBoxLayout;
 class WebView2Host;
 
 // Describes a web-chat provider (e.g. DeepSeek, Doubao). Each provider has its
@@ -114,6 +115,13 @@ public:
     // the page's conversation history.
     void reopenWebProvider(const QString& providerId);
 
+    // Build every provider's page and start loading it while the window stays
+    // parked offscreen, so the first "AI search" only has to bring the window
+    // back instead of waiting for a WebView2 environment and a cold page. The
+    // send target is loaded first. Idempotent: pages that already exist are
+    // never touched. Honours General/preloadAiWeb.
+    void preloadWebProviders();
+
     // Navigate the current web provider (used to re-send to a switched tab).
     void ensureWebProviderLoaded(const QString& providerId);
 
@@ -147,7 +155,6 @@ public:
 
     // Move the "AI Chat" tab to the last position (web providers first).
     void moveChatTabToEnd();
-
     // True when the provider's WebView exists and has been navigated at least
     // once (i.e. reusing it won't trigger a fresh navigation).
     bool isProviderLoaded(const QString& providerId) const;
@@ -215,6 +222,17 @@ protected:
     void closeEvent(QCloseEvent* event) override;
     void showEvent(QShowEvent* event) override;
     void changeEvent(QEvent* event) override;
+    // Rounded card + 1 px border + soft shadow. Everything outside the rounded
+    // rectangle stays transparent (WA_TranslucentBackground).
+    void paintEvent(QPaintEvent* event) override;
+
+    // Frameless window: the strips along the left, right and bottom edges resize
+    // it, the way the border of a normal window would. The top edge belongs to
+    // the custom title bar (drag to move), so it is deliberately not handled.
+    void mousePressEvent(QMouseEvent* event) override;
+    void mouseMoveEvent(QMouseEvent* event) override;
+    void mouseReleaseEvent(QMouseEvent* event) override;
+    void leaveEvent(QEvent* event) override;
 
 private:
     struct WebTab
@@ -232,6 +250,25 @@ private:
     void appendAssistantText(const QString& text);
     void saveGeometry();
     void restoreGeometry();
+
+    // Which border strips the cursor is on (bitwise combination of the values
+    // below), plus the drag that turns them into a real resize.
+    enum ResizeEdge
+    {
+        ResizeNone = 0,
+        ResizeLeft = 1,
+        ResizeRight = 2,
+        ResizeBottom = 4,
+    };
+    int resizeEdgesAt(const QPoint& pos) const;
+    void applyResizeCursor(int edges);
+    // Maximized windows have no shadow/rounding, so the card margin collapses.
+    void updateCardMargins();
+    // Give the page the user is looking at the NORMAL memory target and push
+    // every other page to LOW (ICoreWebView2_19). Never touches visibility, so
+    // it cannot trigger the white-screen failure mode. Kill switch:
+    // General/trimInactiveWebMemory=false.
+    void applyMemoryTargets();
     // Custom title bar (the window is frameless): [title] ... [pin][min][close].
     // The pin button sits immediately left of the minimize button and uses the
     // same pin artwork as the capture toolbar.
@@ -293,9 +330,16 @@ private:
     QToolButton* m_minButton = nullptr;
     QToolButton* m_maxButton = nullptr;
     QToolButton* m_closeButton = nullptr;
-    QSizeGrip* m_sizeGrip = nullptr;
+    QVBoxLayout* m_rootLayout = nullptr; // card margin depends on maximize
+    int m_resizeEdges = ResizeNone;     // border strip being dragged right now
+    QPoint m_resizeStartGlobal;         // cursor position when the drag started
+    QRect m_resizeStartGeometry;        // window geometry at that moment
     bool m_pinned = false;
     bool m_maximized = false;
+    // Diagnostic only (AISHOT_OPAQUE_FRAME): run the same window without the
+    // layered frame, to measure what the rounded card costs in page
+    // compositing. Never set in normal operation.
+    bool m_opaqueFrame = false;
     QRect m_restoreGeometry;
     QMap<QString, WebTab*> m_webTabs; // providerId -> tab (send targets only)
     QList<WebTab*> m_browserTabs;     // user-opened tabs, closable, never sent to

@@ -37,16 +37,16 @@ private slots:
     void saveLastRegion(bool checked);
     void showSidePanelButtonChanged(bool checked);
     void showDesktopNotificationChanged(bool checked);
-    void showAbortNotificationChanged(bool checked);
 #if !defined(DISABLE_UPDATE_CHECKER)
     void checkForUpdatesChanged(bool checked);
 #endif
-    void allowMultipleGuiInstancesChanged(bool checked);
-    void autoCloseIdleDaemonChanged(bool checked);
+    void hideAiOnCaptureChanged(bool checked);
     void autostartChanged(bool checked);
 #if defined(Q_OS_WIN)
-    void takeoverAltAChanged(bool checked);
+    void preloadAiWebChanged(bool checked);
 #endif
+    void ropeEnabledChanged(bool checked);
+    void changeRopeSavePath();
     void historyConfirmationToDelete(bool checked);
     void uploadHistoryMaxChanged(int max);
     void undoLimit(int limit);
@@ -73,14 +73,17 @@ private slots:
 
 private:
     const QString chooseFolder(const QString& currentPath = "");
+    // Folder shown next to the rope switch, with the Pictures/AIShot default
+    // filled in so the user never sees an empty box.
+    QString ropeFolder() const;
 
-    void initAllowMultipleGuiInstances();
+    void initHideAiOnCapture();
     void initAntialiasingPinZoom();
-    void initAutoCloseIdleDaemon();
     void initAutostart();
 #if defined(Q_OS_WIN)
-    void initTakeoverAltA();
+    void initPreloadAiWeb();
 #endif
+    void initRope();
 #if !defined(DISABLE_UPDATE_CHECKER)
     void initCheckForUpdates();
 #endif
@@ -126,21 +129,21 @@ private:
     QVBoxLayout* m_scrollAreaLayout;
     QScrollArea* m_scrollArea;
     QCheckBox* m_sysNotifications;
-    QCheckBox* m_abortNotifications;
     QCheckBox* m_showTray;
     QCheckBox* m_helpMessage;
     QCheckBox* m_sidePanelButton;
 #if !defined(DISABLE_UPDATE_CHECKER)
     QCheckBox* m_checkForUpdates;
 #endif
-    QCheckBox* m_allowMultipleGuiInstances;
-    QCheckBox* m_autoCloseIdleDaemon;
+    QCheckBox* m_hideAiOnCapture;
     QCheckBox* m_autostart;
 #if defined(Q_OS_WIN)
-    QCheckBox* m_takeoverAltA;
+    QCheckBox* m_preloadAiWeb;
 #endif
+    QCheckBox* m_ropeEnabled;
+    QLineEdit* m_ropeSavePath;
+    QPushButton* m_changeRopePath;
     QCheckBox* m_showStartupLaunchMessage;
-    QCheckBox* m_showQuitPrompt;
     QCheckBox* m_copyURLAfterUpload;
     QCheckBox* m_copyPathAfterSave;
     QCheckBox* m_antialiasingPinZoom;

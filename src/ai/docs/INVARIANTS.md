@@ -95,8 +95,10 @@ WebView2 不会替你补 `WasShown` 这一步，必须自己发 CDP `Page.bringT
 与当前处于什么状态无关（有无活动工具、面板是否可见、toolWidget / 取色器是否打开、
 AI 窗口是否开过）。
 
-**唯一例外（2026-11-10 用户要求）**：AI 窗口处于**置顶**状态时，Esc 只关掉截图浮层，
-AI 窗口回到原来的位置继续留着；取消置顶后恢复"一起关"。
+**两个例外**（其余情况一律"两个一起关"）：
+
+1. AI 窗口处于**置顶**状态（`isPinned()`）时，Esc 只关掉截图浮层，AI 窗口回到原来的位置继续留着；取消置顶后恢复"一起关"（2026-11-10 用户要求）。
+2. 设置里的「截图时隐藏 AI 搜界面」（`General/hideAiOnCapture`，**默认不勾**）没勾时，窗口在截图期间根本没被移走；Esc 再把它关掉就成了"截个图把窗口弄没了"。所以 `!hideAiOnCapture()` 同样只退截图。
 
 ```
 Escape → (WH_KEYBOARD_LL 钩子 / QShortcut / keyPressEvent 三者任一)
@@ -105,8 +107,9 @@ Escape → (WH_KEYBOARD_LL 钩子 / QShortcut / keyPressEvent 三者任一)
        → m_captureCancelled ? Flameshot::dismissOrKeepAiWindow(parkGen)
                             : AiConversationWindow::restoreFromOffscreen(parkGen)
 
-dismissOrKeepAiWindow:  isPinned() ? restoreFromOffscreen(parkGen)  ← 置顶：只退截图
-                                  : dismiss()                       ← 否则：两个一起关
+dismissOrKeepAiWindow:  isPinned() || !hideAiOnCapture()
+                          ? restoreFromOffscreen(parkGen)   ← 只退截图
+                          : dismiss()                       ← 否则：两个一起关
 ```
 
 关键点：
@@ -114,11 +117,10 @@ dismissOrKeepAiWindow:  isPinned() ? restoreFromOffscreen(parkGen)  ← 置顶�
 | 位置 | 现状 | 不能改成 | 破坏后症状 |
 |---|---|---|---|
 | `CaptureWidget::showEvent()` | 显示时 `installEscapeHook()`（`WH_KEYBOARD_LL`），`closeEvent` / 析构 `removeEscapeHook()` | 删掉钩子、或改成只在 `keyPressEvent` 里处理 | **Esc 完全没反应**：截图窗口以外的窗口（park 在屏幕外的 AI 窗口 + 内嵌 WebView2 子 HWND）持有键盘焦点，Qt 收不到任何按键 |
-| `escapeHookProc()` | 见到 `VK_ESCAPE` 且截图可见 → 投递 `deleteToolWidgetOrClose` 并 `return 1` 吞掉按键 | 改成同步直接 `close()`（在钩子里做重活）、或忘记 `CallNextHookEx` | 前者在输入钩子里重入 Qt 事件循环；后者把系统所有按键链断掉 |
-| `escapeHookProc()` 的对话框例外 | `escapeBelongsToDialog()` 为真时不拦截、放行 | 一并拦截 | "真的要退出吗"弹窗里的 Esc 失效 |
-| `CaptureWidget::deleteToolWidgetOrClose()` | `emit captureCancelled()` 后 **直接** `close()`（仅保留 `showQuitPrompt()` 确认弹窗） | 加回"活动工具 / 图层 / 面板 / toolWidget / 取色器"的分层退栈 | 第一次按下只是关了用户看不见的东西（面板默认可见），要按好几次 |
+| `escapeHookProc()` | 见到 `VK_ESCAPE` 且截图可见 → 投递 `deleteToolWidgetOrClose` 并 `return 1` 吞掉按键（早先还有个"退出确认弹窗自己吃 Esc"的例外，随 `showQuitPrompt` 一起删了） | 改成同步直接 `close()`（在钩子里做重活）、或忘记 `CallNextHookEx` | 前者在输入钩子里重入 Qt 事件循环；后者把系统所有按键链断掉 |
+| `CaptureWidget::deleteToolWidgetOrClose()` | `emit captureCancelled()` 后 **直接** `close()`（没有任何确认弹窗，`showQuitPrompt` 已于 2026-11-15 删除） | 加回"活动工具 / 图层 / 面板 / toolWidget / 取色器"的分层退栈 | 第一次按下只是关了用户看不见的东西（面板默认可见），要按好几次 |
 | `CaptureWidget::captureCancelled()` 信号 | 在 `close()` **之前**发出 | 改到 `close()` 之后 / 删掉 | `destroyed()` 回调先把 AI 窗口 restore 回来，AI 窗口反而弹到桌面上 |
-| `Flameshot` 的 `destroyed()` 回调 | 看 `m_captureCancelled`：真 → `dismissOrKeepAiWindow(parkGen)`（置顶 → restore，否则 dismiss），假 → `restoreFromOffscreen(parkGen)` | 一律 restore / 一律 dismiss | 前者 Esc 之后窗口又弹回来；后者置顶时把用户特意留下的窗口也关掉 |
+| `Flameshot` 的 `destroyed()` 回调 | 看 `m_captureCancelled`：真 → `dismissOrKeepAiWindow(parkGen)`（置顶或开了多实例开关 → restore，否则 dismiss），假 → `restoreFromOffscreen(parkGen)` | 一律 restore / 一律 dismiss | 前者 Esc 之后窗口又弹回来；后者置顶时把用户特意留下的窗口也关掉 |
 | `CaptureWidget::keyPressEvent()` | Escape 走 QShortcut 未触发时**兜底**调 `deleteToolWidgetOrClose()` | 删掉兜底、或改成只打日志 | 钩子安装失败时 Esc 变成空操作 |
 | `Flameshot::gui()` | 每次截图前 `m_captureCancelled = false` | 忘记复位 | 上一次 Esc 的状态泄漏到下一次，发送截图后 AI 窗口不显示 |
 | `Flameshot::gui()` 遇到残留的截图窗口 | `++m_captureToken` → `close()` 旧窗口 → 继续新建一个（Alt+A 语义永远是"开一张新的"） | 改成 `emit captureFailed()` 或直接 `return` | 截图浮层还在屏幕上时再按 Alt+A **完全没反应**（`captureFailed` 在托盘/热键路径没有监听者；CLI 路径反而会 `qApp->exit()` 退出程序） |
@@ -167,7 +169,7 @@ ESC-DIAG: after 1st esc, aiOpen=0 captureAlive=false   ← 一次按键，两个
 
 | 位置 | 现状 | 不能改成 | 破坏后症状 |
 |---|---|---|---|
-| `gui()` 截图前 | **无条件** `parkOffscreen()`，然后 `processEvents(ExcludeUserInputEvents)` | 改回 `hide()`、或加 `isVisible()` 判断 | 白屏 / park 根本没执行（2026-11-07 15:43 事故） |
+| `gui()` 截图前 | `hideAiOnCapture()` 为真时 `parkOffscreen()`，然后 `processEvents(ExcludeUserInputEvents)` | 改回 `hide()`、或加 `isVisible()` 之类的第二个条件 | 白屏 / park 根本没执行（2026-11-07 15:43 事故）。**唯一的条件分支就是这一项设置**，它对应"用户想截 AI 页面"，此时窗口留在桌面上是刻意的；`WS_VISIBLE` 依旧不动 |
 | `gui()` | `CaptureWidget::destroyed` → 按 `m_captureCancelled` 分流：`dismiss()` 或 `restoreFromOffscreen(parkGen)` | 删掉（Esc 取消路径会永久停在屏幕外）、或一律 restore（Esc 后 AI 窗口又弹回来） | 窗口消失 / 关不掉 |
 | `sendImageToProvider()` | 先 `showForRequest()`，已加载则 `activateWebProvider` + `singleShot(120)` 后注入 | 改回 `singleShot(0)`、先注入后 show | 注入打进未 ready 的窗口，静默挂起 |
 | `sendToTarget()` | `m_sentProviders` 保证每张图每个目标只发一次 | 去掉去重 | DeepSeek 里堆重复图 |
@@ -272,11 +274,40 @@ capture destroyed: superseded by a newer capture             ← 必须出现，
 | `initAi()` 里的 `pinToggled` | 只做 `m_captureWindow->close()`（普通关闭） | `deleteToolWidgetOrClose()` / `emit captureCancelled()` | cancel 会让 `dismiss()` 关掉 AI 窗口，与"点置顶后窗口留着"完全相反 |
 | 最小化 / 关闭按钮 | `showMinimized()` / `QWidget::close()`（close 仍走 `closeEvent` → `dismiss()` + park） | 直接 `hide()` | 白屏；或进程无法退出（closeEvent 的 ignore 被绕开） |
 | 标题栏拖动 | `TitleBar` 里 `windowHandle()->startSystemMove()` | 自己 `move()` 跟随鼠标 | 没有系统贴边/多屏手感，拖动中 WebView2 合成错位 |
-| 缩放手柄 | `QSizeGrip` 放在底部一行（布局内） | 浮在 WebView2 上方的子控件 | 原生子窗口会盖住它，看不见也点不到 |
+| 缩放手柄 | **已删除**（2026-11-15 用户要求）：整条边框都可拖拽缩放，内容内缩 = `kContentInset`（左右 12 px）/ `kContentInsetBottom`（下 14 px） | 重新放回 `QSizeGrip` 占一整行 / 浮在 WebView2 上方 | 前者让下边距比左右高一倍（33 px vs 16 px，用户点名的 bug）；后者被原生子窗口盖住，看不见也点不到 |
 | 最大化 | `toggleMaximize()` 手动 `setGeometry(screen->availableGeometry())` + 记住 `m_restoreGeometry` | `showMaximized()` / `setWindowState(Qt::WindowMaximized)` | 无边框且没有 `WS_THICKFRAME` 的窗口会被 Windows 最大化到**整块屏幕（压住任务栏）** |
 | `showForRequest()` 的显示调用 | 先判 `isMinimized()`：是就 `showNormal()`，否则 `show()` | 一律 `show()` | 最小化过的窗口点 AI 搜**毫无反应**（`ShowWindow(SW_SHOW)` 不会清 `WS_MINIMIZE`，窗口留在任务栏里），2026-11-10 用户反馈的 bug |
 | 任务栏按钮点击切换 | `enableTaskbarClickToggle()` 用 `SetWindowLongPtr(GWL_STYLE)` 补回 `WS_MINIMIZEBOX \| WS_SYSMENU`（构造函数末尾 + 每次 `showEvent` 幂等重设） | 依赖 Qt 的 `Qt::WindowMinimizeButtonHint`、或以为"窗口在任务栏里"就自动能切换 | `Qt::FramelessWindowHint` 会清掉 `WS_MINIMIZEBOX`，Explorer 只对带这个位的窗口把点击翻译成 `SC_MINIMIZE`——结果点任务栏按钮毫无反应（2026-11-10 用户反馈）。注意只能改 style 位，**不要**为它 `setWindowFlags` |
 | `setCaptureActive()` | `gui()` 开截图时置 true，`CaptureWidget::destroyed`（token 匹配后）置 false | 用 `m_parked` 推断 / 忘记在结束处置 false | 截图浮层是 top-most，取消置顶后 AI 窗口会被它整个盖住（点 AI 搜像没反应）；反过来忘记回退，则"取消置顶"后窗口永远压在最前，按钮图标在撒谎 |
+
+#### 窗口视觉样式：1 px 浅灰描边 + 16 px 圆角 + 5 px 弱阴影（2026-11-14 用户定为长期基线）
+
+用户明确要求的效果，**不要**再"优化"成方角或加深阴影：
+
+| 参数 | 值 | 说明 |
+|---|---|---|
+| `kWindowMargin` | 5 | 阴影带宽度，同时是根布局边距（`updateCardMargins()`；最大化时归 0） |
+| `kCornerRadius` | 16 | 卡片圆角半径 |
+| `kCardBorder` | `QColor(0xD9,0xD9,0xD9)` | 1 px 描边，顺 `cardRect.adjusted(0.5,…)` 对齐设备像素 |
+| 阴影 | 单像素环平铺，`alpha = 6 + (kWindowMargin - i) * 4`，i=1..5 → 22…6 | 越靠卡片越深 |
+
+实现要点：`paintEvent()` 里先 `fillRect`（`m_maximized || m_opaqueFrame` 时直接直角填充并 return），
+再画 5 圈阴影，最后画描边圆角矩形；窗口需 `WA_TranslucentBackground`。
+
+| 不能改成 | 破坏后症状 |
+|---|---|
+| `setMask()` 裁圆角 | 阴影被一起切掉；且 WebView2 原生子窗口不跟随 `SetWindowRgn`，四个角会露出页面矩形 |
+| `QGraphicsDropShadowEffect` | 需要额外 FBO 离屏渲染，且对原生子窗口无效，阴影不会出现在页面周围 |
+| `DwmSetWindowAttribute(DWMWA_WINDOW_CORNER_PREFERENCE)` | Windows 10 19045 不支持（该属性 Windows 11 才有） |
+| 删掉 `m_maximized` 分支 | 最大化时留下 5 px 透明边 + 圆角，屏幕边缘出现缝隙、任务栏上方露底 |
+| 内容内缩 / 热区宽度脱钩 | 内容内缩统一用 `kContentInset`（左右 12 px）+ `kContentInsetBottom`（下 14 px），2026-11-15 用户定稿：`contentRow` 的 `setContentsMargins` 与 `resizeEdgesAt()` 热区都读这两个常量。历史：10 px 时直角顶点压在圆角弧上（粘连）；21 px（`kWindowMargin + kCornerRadius`）用户嫌太宽 |
+
+> **性能误判记录（别再重走）**：2026-11-14 用户报告"哪哪都卡"，怀疑是 `WA_TranslucentBackground`
+> 让窗口变成 `WS_EX_LAYERED`、每次重绘都走 DWM 合成。为此整体回退成方角版并单独出包对比，
+> 结果用户实测**两版都不卡**——当时的卡顿是用户在后台下载大体积游戏占用磁盘/网络所致，与分层窗口无关。
+> 补齐的量化数据（圆角版）：页面翻转 180 fps、滚动帧间隔中位 5.6 ms / p95 11.0（方角版 5.6 / 11.2）、
+> 键盘回显 17 ms、拖动滞后 1 px、空闲 CPU 0.00 s/5 s、DWM 0.30 s/5 s、无 GPU 回退。
+> 也就是说：**分层窗口在这套用法下没有可观测代价**，不要拿"分层窗口一定卡"当理由再回退。
 
 > 语义（用户 2026-11-09 决定）：**置顶 = 常驻最前**。点置顶时如果正有一个截图浮层，浮层立刻关闭、
 > AI 窗口留在原地；之后的截图仍会把它 park 到屏幕外（不拍进截图），点 AI 搜再回到原位。
@@ -288,23 +319,175 @@ capture destroyed: superseded by a newer capture             ← 必须出现，
 
 ---
 
-### 2.8 多显示器截图契约（2026-11-10）
+### 2.8 多显示器截图契约（2026-11-13 定稿：单屏 + 空闲跟随）
 
 **没有任何"选哪块屏"的 UI**：托盘「选择屏幕」子菜单、启动器里的显示器下拉、
 设置里的「捕获活动显示器」复选框全部删除。`General/captureActiveMonitor` 这个 ini 键**保留在
 `recognizedGeneralOptions` 里**只为兼容旧配置（`checkUnrecognizedSettings` 会把未知键报成配置错误），
 代码不再读它的值。
 
+**一块浮层只铺一块屏，永远是原生像素。** 一块屏的浮层只有一个 DPR，所以"整桌面一张图"在
+各屏缩放不一致时必然要重采样其中一块（2026-11-13 实现过又撤回）；"每屏一个浮层"（微信做法）
+才能两边都原生且可跨屏，工作量太大，不做。
+
 | 位置 | 现状 | 不能改成 | 破坏后症状 |
 |---|---|---|---|
-| `ScreenGrabber::grabEntireDesktop()` | Windows 分支：`windowsScreenshot()` 本身就是整块虚拟桌面的物理像素合成图，统一 DPR 时直接 `setDevicePixelRatio(dpr)` 返回，`m_selectedMonitor = -1` | 调 `selectMonitorAndCrop()`；或返回 DPR=1.0 的图 | 重新冒出「Monitor 1/2 … 点击选择」预览窗；缩放屏上浮层被放大、截图错位 |
-| 混合缩放（各屏 DPR 不同） | 退回 `cropToMonitor(光标所在屏)`，仍然**不弹窗** | 把混合 DPR 的合成图塞进一个 DPR | 只能按某一档缩放绘制，跨屏区域错位、出现黑边 |
-| `CaptureWidget` 全屏分支 | `selectedScreen == nullptr` → `move(虚拟桌面左上角)` + `resize(抓图尺寸 / DPR)`，这就是整桌面浮层 | 传一个具体 `QScreen` | 浮层只铺一块屏，另一块屏点不到 |
-| `CaptureWidget::m_fullDesktop` | `selectedScreen == nullptr` 时置 true；`ButtonHandler` 的可用区域用 `rect()` | 仍用单屏矩形 | 按钮只能摆在左上角那块屏内，跨屏框选时工具栏跑到别处 |
-| Alt+A 复用快照的 `reuseScreen` | `previousCapture->isFullDesktopCapture() ? nullptr : previousCapture->screen()` | 一律传 `previousCapture->screen()` | 替换浮层被挪到那块屏，而图是整桌面的 → 位置和内容全错 |
-| CLI `--screen N` | `preSelectedMonitor >= 0` 仍走 `cropToMonitor` | 删掉这条分支 | `flameshot gui --screen 1` 失效 |
+| `ScreenGrabber::grabEntireDesktop()`（Windows） | `windowsScreenshot()` 抓完 → `cropToMonitor(光标所在屏)`，`m_selectedMonitor = 光标屏`；日志 `Capturing the monitor under the cursor (<name>, DPR <n>)` | 返回整桌面图（不论 DPR 是否一致）；调 `selectMonitorAndCrop()` | 前者在混合缩放下必有一块屏被拉伸；后者重新冒出「Monitor 1/2 … 点击选择」预览窗 |
+| `CaptureWidget::m_screenFollowTimer` | 100–120ms 轮询 `QGuiAppCurrentScreen().currentScreen()`；目标屏 ≠ `m_selectedScreen` 且**尚未开始框选**（`m_context.selection` 为空、无 `m_activeTool`）时 `emit restartCaptureOnScreen(target)` | 在 `mousePressEvent` 之后继续轮询；在 `mouseMoveEvent` 里换屏；**在浮层仍覆盖屏幕时重新抓屏** | 抓到的画面里含浮层自己的暗色遮罩，每抓一次叠一层 → 截图期间整屏发黑（2026-11-13 实测） |
+| 换屏 = 重新唤起一次截图 | `Flameshot` 收到 `restartCaptureOnScreen` → `gui(m_activeCaptureRequest)`；替换路径里 `reuseScreen != 当前光标屏` → 丢弃旧快照、**立即 `close()` 旧浮层**（两屏不重叠，没有接缝要盖），新浮层在新屏重新抓图 | 把现有浮层 `move()+resize()` 到另一块屏后原地换图；复用旧屏快照 | 浮层移过去了但图是从"带遮罩的屏幕"抓的，越换越黑；复用旧快照则图与屏不符 |
+| `m_selectedScreen` 的赋值 | Windows 分支构造末尾必须 `m_selectedScreen = selectedScreen`（`grabber.getSelectedScreen()` 给的就是光标屏） | 只在换屏时赋值 | 首次 tick 被判成"换屏"，白抓一次（那次抓的就是自己，画面变暗） |
+| 跟随的停止点 | `mousePressEvent` 第一行 `stopCursorScreenFollow()`；`closeEvent` 兜底停止；`markReplaced()` 也停；`--screen N` 或**单屏**压根不创建定时器 | 只在 `mouseRelease` 停止 | 按下后拖到另一块屏，浮层当场重建、选区丢失 |
+| Alt+A 复用快照的 `reuseScreen` | `isFullDesktopCapture() ? nullptr : screen()`；**若与当前光标屏不同则丢弃快照重抓**（`gui: cursor moved to another monitor, re-grabbing there`） | 一律复用旧屏快照 | 新浮层被拖回旧屏，用户以为没切换 |
+| CLI `--screen N` | `preSelectedMonitor >= 0` 仍走 `cropToMonitor`，且不启用跟随 | 删掉这条分支 / 也跟随光标 | `flameshot gui --screen 1` 失效，或被鼠标抢走 |
+
+> macOS / Linux 分支不受本契约影响（`m_screenFollowTimer` 只在 `Q_OS_WIN` 创建）。
+
+### 2.9 AI 网页预热契约（2026-11-13）
+
+**豆包和 DeepSeek 两个页面在软件启动后就加载好，第一次「AI 搜」只负责把窗口搬回屏幕。**
+冷启动一次要付：WebView2 环境创建 + 渲染进程 + 首页（本机实测 1.5–6 s）。
+代价是两块页面常驻：本机实测豆包 7 进程 / 私有内存 ~540 MB，DeepSeek 7 进程 / ~240 MB。
+`General/preloadAiWeb`（默认 true，设置页「启动时预加载 AI 网页」）可以整块关掉。
+
+| 位置 | 现状 | 不能改成 | 破坏后症状 |
+|---|---|---|---|
+| 触发点 | `Flameshot::initAi()` 末尾 `QTimer::singleShot(900, ...)`；另在 `gui()` 建好浮层后 150 ms 兜底一次（与框选并行） | 在构造里同步调用（启动卡住）；在 `gui()` 里同步调用（浮层要等 WebView2 才出现） | 启动变慢 / Alt+S 不出浮层 |
+| 预热几个 | 遍历所有 web tab，**发送目标排第一**，其余随后，同一轮循环里全部 `navigate()`（不做错峰）；已存在 `webView` 的跳过 | 每次都重建；或把顺序写死成豆包优先 | 刷新掉对话 / 用户换了默认却预热错的页 |
+| 默认是哪个先预热 | `defaultWebProviderId()`：欢迎向导的 override 优先，用户拖过标签后 `QTabBar::tabMoved` 会清掉 override → 取**最左**的 provider | 用固定索引 | 用户把 DeepSeek 拖到左边后，预热/发送目标还是豆包 |
+| 非当前标签 | 页面 widget 被 QTabWidget 隐藏、controller 保持 visible（`WebView2Host::hideEvent` 明确不翻转 IsVisible），等价于"用户切走的后台标签" | 为了"预热"给隐藏标签 `put_IsVisible(FALSE)` | 渲染进程被杀 → 切过去永久白屏 |
+| 预热时窗口状态 | `parkOffscreen()` → `show()`（`WA_ShowWithoutActivating` 只在这一次 show 期间置位）→ `setTaskbarEntryVisible(false)` | 只 `new WebView2Host` 不 show；或 `hide()` 后再 show | 宿主 HWND 从未可见 → 白屏 / 渲染进程不启动 |
+| 预热后的语义 | `m_dismissed = true`：等同于"用户还没打开过这个窗口" | 不设（保持 false） | 任何一次普通截图结束，`restoreFromOffscreen()` 都会把 AI 窗口弹到屏幕上 |
+| `WebTab::loaded` | 只在 `navigationCompleted` 回调里置 true | 在 `navigate()` 之后立刻置 true（`openWebProvider()` 的老写法保留原样，仅预热路径不抢跑） | 预热还没加载完就发送 → 走 reuse 分支 → CDP `querySelector` 打到空文档，注入失败 |
+| 幂等性 | `tab->webView != nullptr` 或窗口在前台（`isVisible() && !m_parked`）→ 直接 return，**绝不 navigate** | 每次截图都重新 `rebuildWebView` / `navigate` | 把用户的对话页刷掉（对话是产品核心） |
+| 关闭预热 | `General/preloadAiWeb=false` → `preloadWebProviders()` 首行 return，日志 `preload: disabled by config` | 只在调用点判断（漏一处就会偷偷预热） | 用户关了还在后台吃内存 |
+| 不活跃页降内存 | `applyMemoryTargets()`：可见且是当前标签 → `NORMAL`，其余（含窗口被 dismiss 后的全部）→ `LOW`（`ICoreWebView2_19::put_MemoryUsageTargetLevel`）。调用点：`showForRequest` / `dismiss` / `switchToProvider` / `onTabChanged` / `navigationCompleted` | 用 `TrySuspend` 省内存——文档要求 `IsVisible=false`，否则 `ERROR_INVALID_STATE`，而 IsVisible 翻转在本项目必白屏；或对可见页设 LOW | 白屏 / 当前页卡顿 |
+| 降内存的 kill switch | `General/trimInactiveWebMemory=false` → `applyMemoryTargets()` 首行 return，页面完全回到"没有这个功能"的行为 | 只删代码不留开关 | 出问题只能重编译才能回退 |
+
+**错峰预热试过，已按用户要求撤回（2026-11-14）。** 串行 + 3 s 间隔能保证发送目标先就绪，但实测峰值不降反升：
+
+| 配置 | 启动后每秒 CPU（16 逻辑核 i5-13490F，% = 一个核） |
+|---|---|
+| 同时预热（当前） | 116 / 122 / 256 / 97 / 114，第 6 秒起空闲 |
+| 错峰 3 s（已撤回） | 79 / 242 / 303 / 125 / 82 / 13 / 37 / 16，第 9 秒起空闲 |
+
+原因是峰值本来就是「豆包首页自己解析」的重量：`doubao/renderer` 214% + `browser` 45% + `utility` 25%，
+DeepSeek 只贡献 14%~60%。16 核机器上两个页面不抢核，排队只是把同样的活儿摊长。
+真要在少核机器上省，只能减少预热页数（只预热发送目标），不是排顺序。
+
+验证（`AISHOT_AI_SMOKE=1 --ai-web`，把预热延时临时改 150 ms 让它先于 `openWebMode()`）：
+
+```
+23:45:15 preload: doubao starts loading offscreen
+23:45:15 taskbar entry visible=false
+23:45:15 tab loading: www.doubao.com
+23:45:16 openWebProvider: doubao, webView=exists, loaded=false   ← 只 show，不重新导航
+23:45:18 navigationCompleted: www.doubao.com
+23:45:24 Flameshot inject: reuse doubao        → injectFile: input nodeId=42
+```
+
+两个 provider 一起预热（正式 900 ms 延时）：
+
+```
+23:56:11 preload: doubao starts loading offscreen
+23:56:11 preload: deepseek starts loading offscreen
+23:56:13 navigationCompleted: chat.deepseek.com
+23:56:16 navigationCompleted: www.doubao.com
+```
+
+`smoke_round1/2/3.png` 都是真实渲染的豆包首页（输入框里有测试图缩略图），不是白屏；
+`preloadAiWeb=false` 的启动日志是 `preload: disabled by config`，全程没有任何 `msedgewebview2.exe`。
+
+降内存开关实测（同一台机、页面加载后静置 ~2.5 min，两套进程树合计）：
+
+| 状态 | 豆包 working set / private | DeepSeek working set / private |
+|---|---|---|
+| `trimInactiveWebMemory=false` | 722 MB / 527 MB | 426 MB / 230 MB |
+| `trimInactiveWebMemory=true` | 253 MB / 526 MB | 127 MB / 226 MB |
+
+working set 掉 3 倍，**private commit 几乎不变**（527→526、230→226）：LOW 主要是让 Chromium 把已映射、
+可丢弃的页交还给系统（工作集 / standby），不是把私有内存搬到页面文件重算一遍。任务管理器里看到的
+"内存"就是 working set，所以用户可见的数字会明显下降；但"提交大小"不会。
+
+白屏回归（LOW→NORMAL→显示→注入，`AISHOT_AI_SMOKE=1 --ai-web`，预热延时临时 150 ms）：
+
+```
+memory level LOW [doubao] → memory level NORMAL [doubao] → restoreSurface [doubao]
+→ Flameshot inject: reuse doubao → injectFile: input nodeId=94   (round 2)
+round 3: close（双双 LOW）→ re-open（NORMAL）→ restoreSurface ×2 → injectFile nodeId=142
+```
+
+`smoke_round1/2/3.png` 都是完整渲染的豆包页（输入框里有三张测试图缩略图），无白屏。
 
 ---
+
+### 2.10 图绳契约（2026-11-14，照搬 PicRope 的交互参数）
+
+模块：`src/rope/`（`ropestore` 数据层 / `ropewindow` 绳条 / `ropeflight` 飞行动画 / `ropedragghost` 拖动预览）。放大视图**复用 `PinWidget`**（置顶窗口），不另做窗口、不另画按钮。
+默认**开启**（`General/ropeEnabled=true`，2026-11-15 起），设置页「图绳 (Rope)」里可关。
+
+**四条必须守住的点**
+
+1. **绳条窗口永不 hide**：和 AI 窗口同一个道理，收起靠把窗口移到屏幕上方（`geometry 0,-220 1920x220`），HWND 保持 `WS_VISIBLE`。整条 220px 高度里只有卡片本身接收鼠标，其余靠 `WS_EX_TRANSPARENT`（`applyClickThrough`）穿透，30ms 轮询按光标是否落在卡片上切换。
+2. **拦截设置键不能带组前缀**：`ConfigHandler` 的 `assertKeyRecognized()` 按裸键匹配，写成 `"General/ropeEnabled"` 会把整份配置判成错误（当天就是这么踩的）。同理 `ropeSavePath` 用 `String` 而不是 `ExistingDir`——后者的 `fallback()` 返回「图片」根目录，会让图片落到 `Pictures\` 而不是 `Pictures\AIShot\`。
+3. **编辑视图必须用整屏画布**：`CaptureWidget` 的工具栏按「屏幕区域」定位，传一张和图片等大的截图会让工具栏落到窗口外（按钮画不出来、点不到）。做法是把图片居中画进一张屏幕大小的深色画布，选区 = 图片本身。另外编辑后写回的是选区，所以**不能缩放**，只在超出屏幕时才缩小。
+4. **编辑视图必须抢前台**：`gui()` 里那套 `firstFramePainted` + `SetForegroundWindow` + `SetFocus` 不能省，否则 `paintEvent` 判定「失焦」把工具栏整个隐藏。
+
+**交互参数**（来自 PicRope `ShelfWindow.cs` / `ShotFlight.cs`，已实机验证）
+
+| 项 | 值 |
+|---|---|
+| 绳条高度 / 绳线 y | 220 px / 18 px |
+| 下垂 | `18 + min(7, 张数) * 1.2` |
+| 卡片间距 / 缩略图上限 | 172 px / 142×98，外加 7 px 白边 |
+| 顶部停留展开 / 离开收起 | 320 ms / 1200 ms |
+| 卡片倾斜 | 每张随机 ±3.5° |
+| 飞行动画 | 0.55 s smootherstep，向上 30 px 抛物线，旋转到卡片倾斜角，白边+阴影 30% 后淡入 |
+| 最大保留 | 50 张（超出只出清单，不删文件） |
+
+**上绳手势（2026-11-15 00:45 用户最终确认的三条路径）**
+
+三件事彼此独立，不要合并：
+
+1. **✓ 接受 = 只复制**，和绳子无关。`handleToolSignal(REQ_CLOSE_GUI)` 里没有任何绳子代码。
+2. **「上绳」按钮（工具栏向上的箭头）= 立即入绳**。`HangRopeTool` 发 `REQ_HANG_ON_ROPE` → `CaptureWidget::hangSelectionOnRope()`：存图 → `emit captureCancelled()` → `close()` → `landNewShot(id, 选区全局矩形)`。浮层必须先关，否则它盖住飞行窗口第一帧。图绳未开启时**不关浮层**，只推一条 `OverlayMessage` 提示去设置里打开。
+3. **贴图（Pin）= 只置顶**。`FlameshotDaemon::attachPin()` 只建 `PinWidget`，不入绳（2026-11-14 的「贴图即上绳」已作废）。
+4. **把置顶窗口拖到屏幕顶部 = 入绳**。`PinWidget` 里自己处理拖动（**不能用 `startSystemMove()`**：原生移动循环独占窗口几何，途中无法缩小）。拖进顶部带时窗口 `setWindowOpacity(0.0)`（不能 `hide()`，会丢隐式鼠标抓取），由 `RopeDragGhost` 画缩小卡片 + 「松手挂在绳上」胶囊；松手在带内 → `hangOnRopeAt()` → `landNewShot(id, ghostRect, this)`，否则恢复透明度。
+
+**拖动时的数值与顺序（2026-11-15 01:30 按用户第三轮反馈定稿，别改错）**
+
+- **纯跟手，不吸附**：卡片位置 = 光标 - 抓取偏移×scale，纵向只夹到 `kMinTop = 0`（不许出屏），**不要**再把位置插值到屏幕顶边——用户明确说"顶部吸附"不要。
+- **只在贴顶时缩**：`kShrinkRange = 70`，卡片顶边进入屏幕顶端 70px 内才开始缩，之前保持原尺寸（220px 时用户说"还没怎么往上拖就变小了"）。
+- **只有缩到最小才能挂**：`RopeDragGhost::canDrop()` 为 `depth >= 1.0`，`PinWidget::finishDrag()` 用它判断。中途松手一律不挂、窗口恢复原状（之前只要在带内松手就挂，用户不接受）。提示胶囊也只在这个状态画，等于"现在松手就行"。
+- **抓取偏移必须在 press 时记**：`m_dragGrab = cursor - frameGeometry().topLeft()`，再传给 `RopeDragGhost::begin()`。拖动中途（ghost 激活时）才测量会差出光标已经移动的距离，缩小比例永远到不了最小值。
+- **挂上时不能恢复窗口不透明**：`finishDrag()` 的挂上分支**不要**调 `setWindowOpacity(m_opacity)`，否则原尺寸会闪一帧再缩小。`RopeFlight::start()` 先 `repaint()` 画出与缩小卡片一致的首帧，再 `hide()` 被替换的窗口，最后由 `PinWidget` 收 ghost，接缝不可见。
+- **飞行窗口只盖住飞行路径**：`m_bounds = from.united(to).adjusted(-56,-56,56,56)`，`paintEvent` 用窗口坐标。之前是全屏 1920×1080 的透明窗每帧整屏重绘，DWM 每次重排整个桌面，用户反馈动画卡顿。改成 678×268 这类小窗后绘制量降了约八成。`paintEvent` 必须先用 `CompositionMode_Source` 填透明再画（`WA_NoSystemBackground` 不擦背景）。
+- `RopeFlight` 的上抛 30px 按 `target.top()` 夹住，卡片从 y=0 起飞时不会飞出屏幕。
+
+**其余动作**：单击卡片 → 用 `PinWidget` 打开原图（`fromRope = true`，拖到顶部不再二次入绳）；双击 → 复制到剪贴板；从卡片拖出 → 同时给 `uri-list` 和 `image/png`。
+
+**右键删除（2026-11-15 11:45）**
+
+右键卡片 → 卡片正下方 10px 弹出红色「删除」胶囊（62×26，圆角 13）。按钮**轴对齐、画在所有卡片之后**：卡片本身带倾斜和摇摆，跟着转的按钮既难点也容易被旁边的卡片压住。位置由 `deleteButtonRect()` 从 `cardRect()` 实时算，横向夹在窗口内、纵向夹到 `height()-30`，保证不掉出 220px 条带（`cardRect().intersects(rect())` 为假时干脆不画）。左键点中 → `emit shotDeleteRequested(id, true)` → `RopeStore::remove()`；左键点别处、右键别的卡片、绳子收起（`tick()` 的 `!m_revealed` 分支）都会收起按钮。
+
+`RopeStore::remove(id, true)` 走 `QFile::moveToTrash()`，失败才 `QFile::remove()`：卡片是一次点击就消失的东西，文件必须还能从回收站捞回来。
+
+**⚠️ 在 `paintEvent` 里画叠加层，必须显式 `painter.setOpacity(1.0)`**
+
+`drawCard()` 里有 `setOpacity(card.opacity)`，虽然配了 `restore()`，但实测在 `drawDeleteButton()` 里不加这一行时，**同样一份绘制代码完全不显示**：日志证明 `drawRoundedRect()` 执行了、rect 也非空（`240,163 62x26`），屏幕上就是没有。加回 `setOpacity(1.0)` 立刻可见（唯一变量，两版都实机截图比对过）。
+
+比这更坑的是**卡片看起来一切正常**——`WA_NoSystemBackground` 不清背景，屏幕上留着上一帧的像素，于是"卡片在、按钮不在"，很容易误判成坐标算错。以后再往 `paintEvent` 里加任何新元素，先写 `setOpacity(1.0)`。
+
+**验证手法（不要再靠人眼盯屏幕）**
+
+- `PostMessage(WM_RBUTTONDOWN)` **不能替代真实鼠标**：窗口此时若还是 `WS_EX_TRANSPARENT`，消息会被桌面接走（表现为弹出桌面右键菜单）。用 `user32.mouse_event(MOUSEEVENTF_RIGHTDOWN)` 注入真实输入，并且先 `SetCursorPos()` 到卡片中心，让 30ms 轮询先解除穿透。
+- 坐标要用**卡片中心**（`start + i*172 + 86`），不是自己估的屏幕中点：9 张卡时第一张中心在 x=272，点 x=960 落进卡片间隙照样穿透。
+- 截图用 GDI `BitBlt` + `GetDIBits` 存 32bpp BMP。**BMP 是 BGRA**，某些查看器会按 RGBA 解码，红色按钮会显示成青色——判断颜色请直接看原始字节（`B=77 G=72 R=229` 才是 `QColor(0xE5,0x48,0x4D)`）。
+
+**新按钮登记清单（加一个工具类型必须全改，漏一个就有一个界面看不到）**：`capturetool.h` 枚举 + `toolfactory.cpp` + `tools/CMakeLists.txt` + `confighandler.cpp` 的 `SHORTCUT`（否则配置被判为错误）+ `CaptureToolButton::iterableButtonTypes`（设置页「按钮选择」）+ `buttonTypeOrder`。图标用 `move_up.svg`（黑白都在 qrc 里）。
+
+**不要做的事**：不要给放大视图另画功能按钮（复用置顶窗口即可）；`RopeDragGhost` 的卡片不能用 `setMask`（阴影会被切掉），也不要让它的顶边越过屏幕顶部（飞行起点会跑到桌面外）。
+
+**已知限制**：飞行窗口是 `WA_TranslucentBackground` 的分层窗口，靠 BitBlt 抓屏可以正常拍到（已验证）；不要给它加 `setMask`（会连阴影一起切掉）。拖拽过程中图片保持原尺寸，缩小发生在松手后的飞行里。
 
 ## 3. 改动前检查清单（逐条打勾）
 - [ ] 我这次改动，有没有让宿主 HWND 在任何时刻变成"不可见"？→ 有就停手
@@ -392,3 +575,7 @@ round 3 -> <id>   /  injectFile: input nodeId=NN   /  capturePageTo: saved N byt
 | 2026-11-08 17:00 | **回退「AI 搜后关闭浮层」**（用户明确反对，非需求）：只保留 Alt+A 可替换浮层这一条，"AI 搜"之后浮层必须留在原地，AI 窗口显示在它旁边 | 代码恢复 `REQ_AI_SEARCH` 仅 emit；Alt+A 替换逻辑不受影响 |
 | 2026-11-08 17:10 | **替换时闪屏**（用户反馈"屏幕会闪，因为会恢复到原本的界面再跳出截图界面"）：改为复用旧浮层的截图建新浮层（不重新抓屏）、旧浮层等新浮层上屏后再关；顺带把 Escape 钩子改成"归属制"，避免旧浮层关闭时卸掉新浮层的钩子 | 日志 `capture: reusing the previous grab (1920x1080), no re-grab` → `capture: closing the replaced overlay`，中间无 `Escape hook: removed` |
 | 2026-11-08 18:35 | **有时仍会闪**（用户反馈"连续按有时候闪有时候不会"）：实测 `show()`→首帧 4~7 ms，不到半帧，是否可见取决于有没有赶上一次合成。修复：这 6 ms 里让旧浮层保持最前（`markReplaced()` + `raise()`），首帧后再抢前台并关旧的；`activateWindow`/`SetForegroundWindow` 一并延后到 `firstFramePainted()`。实测 `repaint()` 无用，已删 | 日志 `capture: first frame painted N ms after creation (X ms after show)` |
+| 2026-11-13 23:47 | **AI 网页预热**（用户反馈"打开 AI 搜总要加载界面"）：启动后 900 ms 在屏幕外建好默认 provider 的 WebView2 并导航，`m_dismissed` 置 true 防止普通截图把它弹上屏；`loaded` 改为导航完成才置位；截屏时再兜底预热一次与框选并行 | `preload: doubao starts loading offscreen` → `tab loading` → `navigationCompleted`；冒烟三轮 `Flameshot inject: reuse doubao` + `smoke_round1/2/3.png` 非白屏 |
+| 2026-11-14 22:10 | **图绳（照搬 PicRope）**：新增 `src/rope/`，截图接受后图片从选区飞出、缩小，挂到屏幕顶部绳子上；单击放大出六个功能按钮，双击复制，拖出即复制到任意窗口，编辑复用截图工具栏并覆盖原文件 | 日志 `rope: enabled, 3 cards` → `revealing after dwell` → `opening preview` → `rope: editing ...`；编辑接受后文件 mtime 由 21:49:41 变为 22:09:42，清单从 3 张增长到 5 张后回退 |
+| 2026-11-15 11:45 | **图绳右键删除**（用户要求）：右键卡片，正下方弹出红色「删除」胶囊，点击移除卡片并把图片移进回收站；`leaveEvent` 不再清按钮（它会在鼠标"假装"离开时误触发） | 日志 `rope: delete pill shown for <id>`；GDI 截图确认胶囊 62×26 画在卡片下方居中，原始像素 `B=77 G=72 R=229`；同一段绘制不加 `setOpacity(1.0)` 时不可见，加上即出现 |
+| 2026-11-15 12:15 | **新设置项「截图时隐藏 AI 搜界面」**（用户要求，替代原先借用多实例开关的做法）：`General/hideAiOnCapture`，默认不勾。不勾 → 截图时窗口留在桌面上、可以被截进去，Esc 也不关它；勾上 → 回到历史上的干净截图（`parkOffscreen()` 把窗口移出桌面）。复选框放在「启动时预加载 AI 网页」下面（列表尾部要滚动才看得到） | 配置诊断 `hasError=false unrecognized(0)`；勾选时 `gui: request` → `released foreground activation (parked/dismissed)` → `capture session`；不勾时 `gui: request` 直接接 `capture session: active=true`，无 park；设置页截图确认复选框在第 4 项、默认空框 |

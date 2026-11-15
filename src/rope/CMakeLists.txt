@@ -1,0 +1,11 @@
+target_sources(
+  flameshot
+  PRIVATE
+  ropestore.h
+  ropestore.cpp
+  ropewindow.h
+  ropewindow.cpp
+  ropeflight.h
+  ropeflight.cpp
+  ropedragghost.h
+  ropedragghost.cpp)

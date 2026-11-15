@@ -4,6 +4,7 @@
 #include "toolfactory.h"
 #include "tools/accept/accepttool.h"
 #include "tools/aisearch/aisearchtool.h"
+#include "tools/hangrope/hangropetool.h"
 #include "tools/arrow/arrowtool.h"
 #include "tools/circle/circletool.h"
 #include "tools/circlecount/circlecounttool.h"
@@ -68,6 +69,7 @@ CaptureTool* ToolFactory::CreateTool(CaptureTool::Type t, QObject* parent)
         if_TYPE_return_TOOL(TYPE_INVERT, InvertTool);
         if_TYPE_return_TOOL(TYPE_ACCEPT, AcceptTool);
         if_TYPE_return_TOOL(TYPE_AISEARCH, AISearchTool);
+        if_TYPE_return_TOOL(TYPE_HANGROPE, HangRopeTool);
         default:
             return nullptr;
     }

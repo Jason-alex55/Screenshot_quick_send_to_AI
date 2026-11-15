@@ -10,6 +10,7 @@
 #include "ai/historyrepository.h"
 #include "ai/openaiadapter.h"
 #include "ai/webprovideradapter.h"
+#include "rope/ropewindow.h"
 #include "widgets/capture/capturewidget.h"
 
 #include <QObject>
@@ -17,6 +18,7 @@
 #include <QSet>
 #include <QVersionNumber>
 #include <QWindow>
+#include <optional>
 
 class ConfigWindow;
 class InfoWindow;
@@ -149,6 +151,12 @@ private:
     void applyScreenshotHotkey(bool force);
     void ensureScreenshotHotkey(int attempt = 0);
     void initAi();
+    // Connects the rope overlay's action signals. Also applies the saved
+    // on/off state so the strip is ready before the first capture.
+    void initRope();
+    // Opens a picture that hangs on the rope in the same pinned window the
+    // capture uses, at its original size.
+    void pinRopeShot(const QString& id);
     void releaseAi();
     void handleAiSearch(const QImage& image);
     void saveScreenshot(const QImage& image);
@@ -163,6 +171,11 @@ private:
     bool m_haveExternalWidget;
 
     QPointer<CaptureWidget> m_captureWindow;
+    // Request of the capture currently on screen. A cursor move to another
+    // monitor restarts the capture with it (see
+    // CaptureWidget::restartCaptureOnScreen). Optional because CaptureRequest
+    // has no public default constructor.
+    std::optional<CaptureRequest> m_activeCaptureRequest;
     // Incremented for every capture. destroyed() callbacks from replaced
     // captures compare against it and leave the chat window alone.
     quint64 m_captureToken = 0;

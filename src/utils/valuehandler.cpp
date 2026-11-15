@@ -318,15 +318,6 @@ bool ButtonList::check(const QVariant& val)
     return true;
 }
 
-// Helper
-void sortButtons(BList& buttons)
-{
-    std::sort(buttons.begin(), buttons.end(), [](BType a, BType b) {
-        return CaptureToolButton::getPriorityByButton(a) <
-               CaptureToolButton::getPriorityByButton(b);
-    });
-}
-
 QVariant ButtonList::process(const QVariant& val)
 {
     auto intButtons = val.value<QList<int>>();
@@ -346,10 +337,23 @@ QVariant ButtonList::process(const QVariant& val)
 
 QVariant ButtonList::fallback()
 {
-    auto buttons = CaptureToolButton::getIterableButtonTypes();
-    buttons.removeOne(CaptureTool::TYPE_SIZEDECREASE);
-    buttons.removeOne(CaptureTool::TYPE_SIZEINCREASE);
-    sortButtons(buttons);
+    // AIShot default toolbar - this is the layout the user settled on
+    // (2026-11-15): draw, pencil, arrow, undo, redo, pin, hang-on-rope, exit,
+    // accept and the AI search button. New profiles get exactly this; a config
+    // that already has a `buttons` key keeps what it stores.
+    // Order is the order on screen (initButtons keeps it as stored).
+    const BList buttons{
+        CaptureTool::TYPE_DRAWER, // line
+        CaptureTool::TYPE_PENCIL,
+        CaptureTool::TYPE_ARROW,
+        CaptureTool::TYPE_UNDO,
+        CaptureTool::TYPE_REDO,
+        CaptureTool::TYPE_PIN,
+        CaptureTool::TYPE_HANGROPE,
+        CaptureTool::TYPE_EXIT,
+        CaptureTool::TYPE_ACCEPT,
+        CaptureTool::TYPE_AISEARCH,
+    };
     return QVariant::fromValue(buttons);
 }
 

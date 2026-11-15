@@ -51,6 +51,8 @@ constexpr const char* visibleInDockProperty = "_visibleInDock";
 #include "config/configwindow.h"
 #include "config/welcomewizard.h"
 #include "core/qguiappcurrentscreen.h"
+#include "rope/ropestore.h"
+#include "rope/ropewindow.h"
 #include "utils/abstractlogger.h"
 #include "utils/confighandler.h"
 #include "utils/screengrabber.h"
@@ -70,15 +72,18 @@ constexpr const char* visibleInDockProperty = "_visibleInDock";
 #include <QBuffer>
 #include <QCoreApplication>
 #include <QClipboard>
+#include <QCursor>
 #include <QDebug>
 #include <QDir>
 #include <QFile>
+#include <QFileDialog>
 #include <QFileInfo>
 #include <QDesktopServices>
 #include <QFile>
 #include <QDateTime>
 #include <QEventLoop>
 #include <QMessageBox>
+#include <QPainter>
 #include <QStandardPaths>
 #include <QTextStream>
 #include <QThread>
@@ -145,6 +150,7 @@ Flameshot::Flameshot()
 #endif
 
     initAi();
+    initRope();
     // A function-local static is destroyed AFTER QApplication. Release the
     // QWidget/WebView2/SQLite objects while the application is still alive.
     // The log lines bracket the shutdown: controller->Close() waits for the
@@ -221,6 +227,89 @@ void Flameshot::cleanupStaleTempFiles()
     }
 }
 
+void Flameshot::initRope()
+{
+    RopeWindow* rope = RopeWindow::instance();
+
+    // Double click on a card.
+    connect(rope, &RopeWindow::shotCopyRequested, this, [](const QString& id) {
+        const RopeShot* shot = RopeStore::instance().find(id);
+        if (shot == nullptr) {
+            return;
+        }
+        const QImage image(shot->path);
+        if (image.isNull()) {
+            return;
+        }
+        QApplication::clipboard()->setImage(image);
+        AiLog::info(QStringLiteral("rope: copied %1 to the clipboard")
+                      .arg(QFileInfo(shot->path).fileName()));
+    });
+
+    connect(rope, &RopeWindow::shotDeleteRequested, this,
+            [](const QString& id, bool deleteFile) {
+                // Default keeps the picture on disk: taking a card off the rope
+                // is a visual decision, deleting files is not.
+                RopeStore::instance().remove(id, deleteFile);
+            });
+
+    // Single click: the picture opens in the capture overlay, so the buttons
+    // are the user's own toolbar - no second set of actions to maintain.
+    connect(rope, &RopeWindow::shotActivated, this, &Flameshot::pinRopeShot);
+
+    // The switch lives in the settings window, which is a different process
+    // (or the same one with a modal dialog). Re-apply whenever the file
+    // changes so "turn the rope on" does not need a restart.
+    connect(ConfigHandler::getInstance(),
+            &ConfigHandler::fileChanged,
+            rope,
+            [rope]() { rope->applySettings(); });
+
+    // Build the strip now when the feature is on: the first capture should not
+    // pay for window creation + manifest parsing. With it off this is a cheap
+    // config read that parks nothing.
+    rope->applySettings();
+}
+
+void Flameshot::pinRopeShot(const QString& id)
+{
+    const RopeShot* shot = RopeStore::instance().find(id);
+    if (shot == nullptr) {
+        return;
+    }
+    const QPixmap pixmap(shot->path);
+    if (pixmap.isNull()) {
+        AiLog::warn(QStringLiteral("rope: could not open %1")
+                      .arg(shot->path));
+        return;
+    }
+
+    QScreen* screen = QGuiApplication::screenAt(QCursor::pos());
+    if (screen == nullptr) {
+        screen = QGuiApplication::primaryScreen();
+    }
+    if (screen == nullptr) {
+        return;
+    }
+
+    // Original size, centred on the screen the user is looking at. The pinned
+    // window is the same UI the capture uses, so nothing new to learn.
+    const QSize size(qRound(pixmap.width() / pixmap.devicePixelRatio()),
+                     qRound(pixmap.height() / pixmap.devicePixelRatio()));
+    const QRect area = screen->availableGeometry();
+    QRect geometry(QPoint(0, 0), size);
+    if (geometry.width() > area.width() || geometry.height() > area.height()) {
+        geometry.setSize(size.scaled(area.size(), Qt::KeepAspectRatio));
+    }
+    geometry.moveCenter(area.center());
+
+    // fromRope = true: this picture already hangs there, so dragging the
+    // window up to the top edge must not add a second copy of it.
+    FlameshotDaemon::createPin(pixmap, geometry, true);
+    AiLog::info(QStringLiteral("rope: opened %1 as a pinned window")
+                  .arg(QFileInfo(shot->path).fileName()));
+}
+
 void Flameshot::initAi()
 {
     // Web mode only: the screenshot is sent through the provider's official
@@ -258,6 +347,16 @@ void Flameshot::initAi()
     // default target is overridden instead of re-moving tabs around.
     m_aiConversationWindow->setDefaultWebProvider(
       doubaoFirst ? QStringLiteral("doubao") : QStringLiteral("deepseek"));
+
+    // Warm the default provider while the process sits in the tray. Creating
+    // the WebView2 environment and loading Doubao/DeepSeek takes seconds, and
+    // the first screenshot-to-AI used to pay for all of it. Delayed so the
+    // tray icon, the hotkey registration and the welcome wizard get the first
+    // slice of the event loop; the window itself stays offscreen and without a
+    // taskbar button, so nothing of this is visible.
+    QTimer::singleShot(900,
+                       m_aiConversationWindow,
+                       &AiConversationWindow::preloadWebProviders);
 
     connect(m_aiConversationWindow,
             &AiConversationWindow::webNavigationCompleted,
@@ -325,6 +424,7 @@ void Flameshot::openWebMode()
     // Reuse the existing page. Navigating again would wipe the conversation
     // history, which must survive across screenshots.
     m_aiConversationWindow->openWebProvider(providerId);
+
 }
 
 void Flameshot::runWebSmokeTest()
@@ -840,10 +940,14 @@ void Flameshot::dismissOrKeepAiWindow(quint64 parkGeneration)
     if (!m_aiConversationWindow) {
         return;
     }
-    if (m_aiConversationWindow->isPinned()) {
+    // Same switch as the park decision in gui(): when the user turned the
+    // "hide the AI window while capturing" option off, the window was never
+    // moved away, so Escape must not make it disappear either.
+    if (m_aiConversationWindow->isPinned() ||
+        !ConfigHandler().hideAiOnCapture()) {
         // The pin means "keep this window on screen". Escape then only leaves
         // the capture, and the conversation window comes back where it was.
-        AiLog::info(QStringLiteral("Escape: pin is on, keeping the AI window"));
+        AiLog::info(QStringLiteral("Escape: keeping the AI window"));
         m_aiConversationWindow->restoreFromOffscreen(parkGeneration);
         return;
     }
@@ -1011,9 +1115,7 @@ void Flameshot::applyScreenshotHotkey(bool force)
 {
     const QKeySequence shortcut(
       ConfigHandler().shortcut(QStringLiteral("TAKE_SCREENSHOT")));
-    const bool isAltA = shortcut == QKeySequence(QStringLiteral("Alt+A"));
-    const bool wanted =
-      !shortcut.isEmpty() && (!isAltA || ConfigHandler().takeoverAltA());
+    const bool wanted = !shortcut.isEmpty();
 
     if (!wanted) {
         if (m_HotkeyScreenshotCapture != nullptr) {
@@ -1101,6 +1203,9 @@ CaptureWidget* Flameshot::gui(const CaptureRequest& req)
         ConfigHandler().saveLastRegion()) {
         request.setInitialSelection(getLastRegion());
     }
+    // Kept for the "cursor moved to the other monitor" restart: that path asks
+    // for exactly the same kind of capture, only on the other screen.
+    m_activeCaptureRequest = request;
 
 #if defined(Q_OS_MACOS)
     // This is required on MacOS because of Mission Control. If you'll switch to
@@ -1137,6 +1242,21 @@ CaptureWidget* Flameshot::gui(const CaptureRequest& req)
         AiLog::warn(
           QStringLiteral("gui: replacing a leftover capture window (visible=%1)")
             .arg(previousCapture->isVisible() ? "true" : "false"));
+        // If the mouse is now on another monitor, reusing this picture would
+        // drag the replacement back to the old one. Re-grab where the user is.
+        if (reuseSnapshot.isNull() == false && reuseScreen != nullptr &&
+            reuseScreen != QGuiAppCurrentScreen().currentScreen()) {
+            AiLog::info(QStringLiteral(
+              "gui: cursor moved to another monitor, re-grabbing there"));
+            reuseSnapshot = QPixmap();
+            reuseScreen = nullptr;
+            // The two overlays sit on different monitors, so there is no seam
+            // to cover: close the old one now and its monitor stops being
+            // dimmed immediately. Also keeps it from being handed over to
+            // closeReplacedOverlayAfterFirstPaint() below.
+            previousCapture->close();
+            previousCapture.clear();
+        }
         m_captureWindow = nullptr;
     }
 
@@ -1172,8 +1292,17 @@ CaptureWidget* Flameshot::gui(const CaptureRequest& req)
         // the window was in a transitional state, which silently brought back
         // the old hide/show behaviour. A park on a non-visible window is
         // harmless (restore() simply puts it back where it was).
+        // "Screenshot hides the AI search window" (settings, on by default).
+        // On: the window is moved off the desktop so the shot is clean - what
+        // every build before 2026-11-15 did. Off: it stays where the user can
+        // see it and is captured along with everything else. Never hidden -
+        // the HARD RULE above is about IsVisible, and a window that is simply
+        // left in place changes nothing about it.
+        const bool hideAiWindow = ConfigHandler().hideAiOnCapture();
         if (m_aiConversationWindow) {
-            m_aiConversationWindow->parkOffscreen();
+            if (hideAiWindow) {
+                m_aiConversationWindow->parkOffscreen();
+            }
             // A capture overlay is top-most; the window may only be visible
             // above it while this flag is set (see showForRequest()).
             m_aiConversationWindow->setCaptureActive(true);
@@ -1204,6 +1333,29 @@ CaptureWidget* Flameshot::gui(const CaptureRequest& req)
                 &CaptureWidget::aiSearchRequested,
                 this,
                 &Flameshot::handleAiSearch);
+        // The overlay follows the monitor under the cursor until a selection
+        // starts. Reaching another monitor restarts the capture there instead
+        // of moving this window: a top-level window carries exactly one device
+        // pixel ratio, and re-grabbing while this overlay still covers its own
+        // monitor photographs its dimming layer (the picture turns black).
+        connect(m_captureWindow,
+                &CaptureWidget::restartCaptureOnScreen,
+                this,
+                [this](QScreen*) {
+                    if (!m_captureWindow || !m_activeCaptureRequest) {
+                        return;
+                    }
+                    gui(*m_activeCaptureRequest);
+                });
+        // Overlap the page load with the region selection: the overlay is
+        // already up, so this only costs a deferred slot, and by the time "AI
+        // search" is pressed the provider is usually ready. No-op when the
+        // startup warm-up already built the page.
+        if (m_aiConversationWindow) {
+            QTimer::singleShot(150,
+                               m_aiConversationWindow,
+                               &AiConversationWindow::preloadWebProviders);
+        }
         // CaptureWidget has WA_DeleteOnClose. Restore the window when the
         // capture ends - including the "Esc / cancelled" path, where no AI
         // request is sent and showForRequest() would never run.

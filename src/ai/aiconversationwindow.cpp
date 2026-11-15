@@ -6,6 +6,7 @@
 #include "ai/ailogging.h"
 #include "ai/aisettings.h"
 #include "ai/webview2host.h"
+#include "utils/confighandler.h"
 #include "utils/pathinfo.h"
 
 #ifdef Q_OS_WIN
@@ -32,7 +33,6 @@
 #include <QRect>
 #include <QScreen>
 #include <QSettings>
-#include <QSizeGrip>
 #include <QStandardPaths>
 #include <QStyle>
 #include <QTabBar>
@@ -48,6 +48,25 @@
 namespace {
 constexpr auto kGeometryKey = "conversationWindow/geometry";
 constexpr auto kChatTabId = "chat";
+
+// Frameless window: the border band (kWindowMargin + kCornerRadius wide on
+// the left, right and bottom) acts as the resize border. It has to stay free
+// of child widgets, because the WebView2 page is a native window that would
+// swallow the mouse events (and paint over any Qt widget hovering above it).
+constexpr int kMinWindowWidth = 340;
+constexpr int kMinWindowHeight = 260;
+
+// Rounded card look: the window is transparent for this many pixels around the
+// card, which is where the soft shadow is painted. Without the margin there is
+// no room for a shadow outside the 1 px border.
+constexpr int kWindowMargin = 5;
+constexpr int kCornerRadius = 16;
+// Distance from the window edge to the square content box (left/right/bottom).
+// 21 px (kWindowMargin + kCornerRadius) looked too wide; 12 px keeps the box
+// clear of the rounded corners without eating the page.
+constexpr int kContentInset = 12;
+constexpr int kContentInsetBottom = 14;
+constexpr QColor kCardBorder(0xD9, 0xD9, 0xD9);
 
 // Rounded pill that fills the toolbar row. The refresh button is added as a
 // trailing QLineEdit action, so it sits inside the same rounded outline.
@@ -148,7 +167,21 @@ AiConversationWindow::AiConversationWindow(QWidget* parent)
     setWindowFlags(Qt::Window | Qt::FramelessWindowHint |
                    Qt::WindowStaysOnTopHint);
 #endif
+    // The rounded card, its 1 px border and the shadow are painted by hand (see
+    // paintEvent), so the pixels outside the rounded rectangle have to stay
+    // transparent instead of being filled with the window colour.
+    //
+    // AISHOT_OPAQUE_FRAME is a measurement-only escape hatch: it builds the
+    // same window without the layered frame so the page's frame rate can be
+    // compared A/B on one binary. It is never set in normal operation.
+    m_opaqueFrame = qEnvironmentVariableIsSet("AISHOT_OPAQUE_FRAME");
+    if (!m_opaqueFrame) {
+        setAttribute(Qt::WA_TranslucentBackground, true);
+    }
     resize(420, 520);
+    setMinimumSize(kMinWindowWidth, kMinWindowHeight);
+    // Needed for the border cursor to follow the mouse without a button held.
+    setMouseTracking(true);
 
     m_tabs = new QTabWidget(this);
     m_tabs->setMovable(true);
@@ -194,20 +227,27 @@ AiConversationWindow::AiConversationWindow(QWidget* parent)
     }
 
     auto* layout = new QVBoxLayout(this);
-    layout->setContentsMargins(0, 0, 0, 0);
+    m_rootLayout = layout;
+    layout->setContentsMargins(kWindowMargin,
+                               kWindowMargin,
+                               kWindowMargin,
+                               kWindowMargin);
     layout->setSpacing(0);
     layout->addWidget(buildTitleBar());
-    layout->addWidget(m_tabs, 1);
 
-    // A frameless window has no system resize border; the grip gives the
-    // bottom-right corner back without covering the WebView2 (a native child
-    // would paint over any Qt widget floating on top of it).
-    auto* gripRow = new QHBoxLayout();
-    gripRow->setContentsMargins(0, 0, 0, 0);
-    gripRow->addStretch(1);
-    m_sizeGrip = new QSizeGrip(this);
-    gripRow->addWidget(m_sizeGrip, 0, Qt::AlignBottom | Qt::AlignRight);
-    layout->addLayout(gripRow);
+    // The content is inset kContentInset (left/right) and kContentInsetBottom
+    // from the window edge (12/12/14 px, settled by the user 2026-11-15; 21 px
+    // was too wide). The root layout already eats kWindowMargin, so the row
+    // only adds the remainder. Keep these insets and the resize hot zones in
+    // resizeEdgesAt() in sync.
+    auto* contentRow = new QHBoxLayout();
+    contentRow->setContentsMargins(kContentInset - kWindowMargin,
+                                   0,
+                                   kContentInset - kWindowMargin,
+                                   kContentInsetBottom - kWindowMargin);
+    contentRow->setSpacing(0);
+    contentRow->addWidget(m_tabs);
+    layout->addLayout(contentRow, 1);
 
     connect(m_sendButton, &QPushButton::clicked, this,
             &AiConversationWindow::sendMessage);
@@ -242,9 +282,10 @@ QWidget* AiConversationWindow::buildTitleBar()
     bar->setObjectName(QStringLiteral("aiTitleBar"));
     bar->setAttribute(Qt::WA_StyledBackground, true);
     bar->setFixedHeight(32);
+    // Transparent on purpose: the window paints the rounded card behind it, and
+    // an opaque rectangle here would square off the top corners.
     bar->setStyleSheet(
-      QStringLiteral("QWidget#aiTitleBar { background: %1; }")
-        .arg(pal.color(QPalette::Window).name()));
+      QStringLiteral("QWidget#aiTitleBar { background: transparent; }"));
 
     auto* row = new QHBoxLayout(bar);
     row->setContentsMargins(10, 0, 4, 0);
@@ -340,6 +381,8 @@ void AiConversationWindow::toggleMaximize()
             setGeometry(m_restoreGeometry);
         }
     }
+    updateCardMargins();
+    update();
     updateMaxButton();
 }
 
@@ -444,6 +487,9 @@ bool AiConversationWindow::dismiss()
         return false;
     }
     m_dismissed = true;
+    // Nobody is looking at any of these pages now: let Chromium reclaim what it
+    // can. The pages themselves stay alive (no IsVisible change, no teardown).
+    applyMemoryTargets();
     setTaskbarEntryVisible(false);
     parkOffscreen();
     AiLog::info(
@@ -575,6 +621,14 @@ void AiConversationWindow::attachWebViewSignals(WebTab* tab)
     connect(tab->webView, &WebView2Host::navigationCompleted, this,
             [this, tab, providerId](const QString& url) {
                 tab->loading = false;
+                // A preloaded page counts as usable only now: sending while it
+                // was still loading must wait for this event (Flameshot injects
+                // from webNavigationCompleted), not fire CDP into an empty
+                // document.
+                tab->loaded = true;
+                // A page that finished loading while nobody was looking goes
+                // straight to LOW; the current, visible one stays NORMAL.
+                applyMemoryTargets();
                 setAddressText(tab, url);
                 updateTabIcon(tab);
                 updateSpinnerTimer();
@@ -1004,6 +1058,127 @@ void AiConversationWindow::openWebProvider(const QString& providerId)
     showForRequest();
 }
 
+void AiConversationWindow::applyMemoryTargets()
+{
+    if (!ConfigHandler().trimInactiveWebMemory()) {
+        return;
+    }
+    // "In use" means the user can actually see it. A capture-time park does not
+    // count: the current tab is exactly where the next screenshot will land, so
+    // it stays NORMAL and never has to wake up mid-send.
+    const bool onScreen = isVisible() && !m_dismissed;
+    const WebTab* current = webTabForWidget(m_tabs->currentWidget());
+    const auto apply = [&](WebTab* tab) {
+        if (tab != nullptr && tab->webView != nullptr) {
+            tab->webView->setMemoryUsageTargetLevel(!(onScreen && tab == current));
+        }
+    };
+    for (auto it = m_webTabs.constBegin(); it != m_webTabs.constEnd(); ++it) {
+        apply(it.value());
+    }
+    for (WebTab* tab : m_browserTabs) {
+        apply(tab);
+    }
+}
+
+void AiConversationWindow::preloadWebProviders()
+{
+    if (!ConfigHandler().preloadAiWeb()) {
+        AiLog::info(QStringLiteral("preload: disabled by config"));
+        return;
+    }
+    const QString firstId = defaultWebProviderId();
+    if (firstId.isEmpty()) {
+        return;
+    }
+    if (isVisible() && !m_parked) {
+        return; // on screen: the normal open path owns these pages
+    }
+
+    // Send target first (that is what a capture needs), then the rest: loading
+    // the other provider now makes switching tabs instant as well. Both live in
+    // their own WebView2 environment (separate user data folder, separate login
+    // state), so this is two process trees, not one.
+    QStringList order{ firstId };
+    for (auto it = m_webTabs.constBegin(); it != m_webTabs.constEnd(); ++it) {
+        if (it.key() != firstId) {
+            order << it.key();
+        }
+    }
+
+    bool windowMapped = isVisible();
+    for (const QString& providerId : order) {
+        WebTab* tab = webTabForProvider(providerId);
+        if (tab == nullptr || tab->webView != nullptr) {
+            continue; // already warm
+        }
+        if (!windowMapped) {
+            // Order matters: park first (that is where the window is going to
+            // live), then map it. The host HWND is therefore created outside
+            // every monitor and never transitions visible -> hidden, which is
+            // the white-screen trigger. Showing without activation keeps the
+            // keyboard focus in whatever the user is actually doing.
+            parkOffscreen();
+            const bool noActivate =
+              testAttribute(Qt::WA_ShowWithoutActivating);
+            setAttribute(Qt::WA_ShowWithoutActivating, true);
+            show();
+            setAttribute(Qt::WA_ShowWithoutActivating, noActivate);
+            // No taskbar button for a window the user has not opened yet.
+            setTaskbarEntryVisible(false);
+            // Behave like a window the user closed: a plain capture (one that
+            // ends without an AI request) must not pop this page up on screen,
+            // because restoreFromOffscreen() honours m_dismissed.
+            // showForRequest() clears the flag the moment somebody actually
+            // asks for the window.
+            m_dismissed = true;
+            windowMapped = true;
+        }
+        AiLog::info(QStringLiteral("preload: %1 starts loading offscreen")
+                      .arg(providerId));
+        // Creating the host spins up the WebView2 environment and the renderer;
+        // navigate() then starts the page load. `loaded` stays false until the
+        // navigation completes, so a capture that arrives during the warm-up
+        // takes the "first load" path and injects after navigationCompleted
+        // instead of firing CDP at a page that is not there yet.
+        //
+        // A non-current tab is a supported state: its page widget is hidden by
+        // QTabWidget and WebView2Host::hideEvent deliberately leaves the
+        // controller visible, exactly like a tab the user switched away from.
+        rebuildWebView(tab);
+        tab->webView->navigate(tab->provider.url);
+    }
+}
+
+void AiConversationWindow::switchToProvider(const QString& providerId)
+{
+    WebTab* tab = webTabForProvider(providerId);
+    if (!tab) {
+        return;
+    }
+    // Suppress webProviderSwitched for programmatic tab changes so they don't
+    // trigger a spurious re-send.
+    m_programmaticSwitch = true;
+    m_tabs->setCurrentWidget(tab->widget);
+    m_programmaticSwitch = false;
+    // The tab that just became current must be awake before it is composited.
+    applyMemoryTargets();
+}
+
+QString AiConversationWindow::webProviderIdForWidget(
+  const QWidget* widget) const
+{
+    if (m_chatTabVisible && widget == m_chatTab) {
+        return QString::fromLatin1(kChatTabId);
+    }
+    for (auto it = m_webTabs.constBegin(); it != m_webTabs.constEnd(); ++it) {
+        if (it.value()->widget == widget) {
+            return it.key();
+        }
+    }
+    return QString();
+}
+
 void AiConversationWindow::reopenWebProvider(const QString& providerId)
 {
     AiLog::info(QStringLiteral("reopenWebProvider (explicit only): %1")
@@ -1019,40 +1194,6 @@ void AiConversationWindow::reopenWebProvider(const QString& providerId)
     tab->webView->navigate(tab->provider.url);
     switchToProvider(providerId);
     showForRequest();
-}
-
-void AiConversationWindow::ensureWebProviderLoaded(const QString& providerId)
-{
-    WebTab* tab = webTabForProvider(providerId);
-    if (!tab) {
-        return;
-    }
-    if (!tab->webView || !tab->loaded) {
-        openWebProvider(providerId);
-        return;
-    }
-    switchToProvider(providerId);
-}
-
-void AiConversationWindow::switchToProvider(const QString& providerId)
-{
-    WebTab* tab = webTabForProvider(providerId);
-    if (!tab) {
-        return;
-    }
-    // Suppress webProviderSwitched for programmatic tab changes so they don't
-    // trigger a spurious re-send.
-    m_programmaticSwitch = true;
-    m_tabs->setCurrentWidget(tab->widget);
-    m_programmaticSwitch = false;
-}
-
-void AiConversationWindow::injectWebFile(const QString& filePath)
-{
-    WebTab* tab = currentWebTab();
-    if (tab && tab->webView) {
-        tab->webView->injectFile(filePath);
-    }
 }
 
 bool AiConversationWindow::isProviderLoaded(const QString& providerId) const
@@ -1079,6 +1220,27 @@ void AiConversationWindow::captureWebPageTo(const QString& providerId,
     }
 }
 
+void AiConversationWindow::ensureWebProviderLoaded(const QString& providerId)
+{
+    WebTab* tab = webTabForProvider(providerId);
+    if (!tab) {
+        return;
+    }
+    if (!tab->webView || !tab->loaded) {
+        openWebProvider(providerId);
+        return;
+    }
+    switchToProvider(providerId);
+}
+
+void AiConversationWindow::injectWebFile(const QString& filePath)
+{
+    WebTab* tab = currentWebTab();
+    if (tab && tab->webView) {
+        tab->webView->injectFile(filePath);
+    }
+}
+
 void AiConversationWindow::reloadWeb()
 {
     // This is the ONLY path that may discard a page's conversation: the user
@@ -1089,20 +1251,6 @@ void AiConversationWindow::reloadWeb()
         return;
     }
     reopenWebProvider(id);
-}
-
-QString AiConversationWindow::webProviderIdForWidget(
-  const QWidget* widget) const
-{
-    if (m_chatTabVisible && widget == m_chatTab) {
-        return QString::fromLatin1(kChatTabId);
-    }
-    for (auto it = m_webTabs.constBegin(); it != m_webTabs.constEnd(); ++it) {
-        if (it.value()->widget == widget) {
-            return it.key();
-        }
-    }
-    return QString();
 }
 
 QString AiConversationWindow::defaultWebProviderId() const
@@ -1228,6 +1376,8 @@ void AiConversationWindow::onTabChanged(int index)
     if (m_programmaticSwitch || index < 0) {
         return;
     }
+    // User clicked a tab: wake that page up before anything is painted.
+    applyMemoryTargets();
     const QString id = webProviderIdForWidget(m_tabs->widget(index));
     if (!id.isEmpty()) {
         emit webProviderSwitched(id);
@@ -1238,6 +1388,9 @@ void AiConversationWindow::showForRequest()
 {
     // Any explicit request re-opens a dismissed window: the user asked for it.
     m_dismissed = false;
+    // Before a single pixel is shown: the page that is about to be seen goes
+    // back to NORMAL, the others stay trimmed.
+    applyMemoryTargets();
     setTaskbarEntryVisible(true);
     const bool cameBackFromPark = restoreFromOffscreen();
     // show() only maps the window, it does NOT clear Qt::WindowMinimized
@@ -1457,6 +1610,173 @@ void AiConversationWindow::setTaskbarEntryVisible(bool visible)
     m_taskbarHidden = !visible;
     Q_UNUSED(visible)
 #endif
+}
+
+void AiConversationWindow::paintEvent(QPaintEvent* event)
+{
+    Q_UNUSED(event)
+    QPainter painter(this);
+    painter.setRenderHint(QPainter::Antialiasing, true);
+
+    const QColor cardColor = palette().color(QPalette::Window);
+    if (m_maximized || m_opaqueFrame) {
+        // Maximized: the frame is the card, so no margin, no radius, no shadow.
+        // Opaque diagnostic mode: no layered surface, so nothing can be shown
+        // outside the rectangle anyway.
+        painter.fillRect(rect(), cardColor);
+        return;
+    }
+
+    const QRectF cardRect = QRectF(rect()).adjusted(kWindowMargin,
+                                                    kWindowMargin,
+                                                    -kWindowMargin,
+                                                    -kWindowMargin);
+    // Weak shadow: one 1 px stroke per pixel of the band, alpha rising towards
+    // the card. Overlapping 2 px strokes were used when the band was wider;
+    // at this width they pile up unevenly and leave a light seam against the
+    // border, while single strokes tile the band and give a clean gradient
+    // (~233 of 255 right next to the border, ~249 at the outer edge).
+    painter.setBrush(Qt::NoBrush);
+    for (int i = 1; i <= kWindowMargin; ++i) {
+        // Half-pixel inset puts the stroke on the pixel just outside the card,
+        // so the opaque card fill never eats half of it.
+        painter.setPen(QPen(QColor(0, 0, 0, 6 + (kWindowMargin - i) * 4), 1.0));
+        painter.drawRoundedRect(cardRect.adjusted(-i + 0.5,
+                                                  -i + 0.5,
+                                                  i - 0.5,
+                                                  i - 0.5),
+                                kCornerRadius + i,
+                                kCornerRadius + i);
+    }
+
+    // Half-pixel inset so the 1 px border lands on exact device pixels.
+    painter.setPen(QPen(kCardBorder, 1.0));
+    painter.setBrush(cardColor);
+    painter.drawRoundedRect(cardRect.adjusted(0.5, 0.5, -0.5, -0.5),
+                            kCornerRadius,
+                            kCornerRadius);
+}
+
+void AiConversationWindow::updateCardMargins()
+{
+    if (m_rootLayout == nullptr) {
+        return;
+    }
+    const int margin = m_maximized ? 0 : kWindowMargin;
+    m_rootLayout->setContentsMargins(margin, margin, margin, margin);
+}
+
+int AiConversationWindow::resizeEdgesAt(const QPoint& pos) const
+{
+    if (m_maximized || isFullScreen()) {
+        return ResizeNone;
+    }
+    // The hot zone must cover the whole visible border band, which is as wide
+    // as the content inset (kContentInset - see the layout above), or the
+    // inner half of the band is dead to resizing.
+    const QRect area = rect();
+    int edges = ResizeNone;
+    if (pos.x() < kContentInset) {
+        edges |= ResizeLeft;
+    } else if (pos.x() >= area.width() - kContentInset) {
+        edges |= ResizeRight;
+    }
+    if (pos.y() >= area.height() - kContentInsetBottom) {
+        edges |= ResizeBottom;
+    }
+    return edges;
+}
+
+void AiConversationWindow::applyResizeCursor(int edges)
+{
+    switch (edges) {
+        case ResizeLeft:
+        case ResizeRight:
+            setCursor(Qt::SizeHorCursor);
+            break;
+        case ResizeBottom:
+            setCursor(Qt::SizeVerCursor);
+            break;
+        case ResizeLeft | ResizeBottom:
+            setCursor(Qt::SizeBDiagCursor);
+            break;
+        case ResizeRight | ResizeBottom:
+            setCursor(Qt::SizeFDiagCursor);
+            break;
+        default:
+            unsetCursor();
+            break;
+    }
+}
+
+void AiConversationWindow::mousePressEvent(QMouseEvent* event)
+{
+    if (event->button() == Qt::LeftButton) {
+        const int edges = resizeEdgesAt(event->position().toPoint());
+        if (edges != ResizeNone) {
+            m_resizeEdges = edges;
+            m_resizeStartGlobal = event->globalPosition().toPoint();
+            m_resizeStartGeometry = geometry();
+            event->accept();
+            return;
+        }
+    }
+    QWidget::mousePressEvent(event);
+}
+
+void AiConversationWindow::mouseMoveEvent(QMouseEvent* event)
+{
+    if (m_resizeEdges == ResizeNone) {
+        applyResizeCursor(resizeEdgesAt(event->position().toPoint()));
+        QWidget::mouseMoveEvent(event);
+        return;
+    }
+    // Qt keeps the implicit mouse grab until the button is released, so these
+    // events keep coming even when the cursor runs past the window edge.
+    const QPoint delta =
+      event->globalPosition().toPoint() - m_resizeStartGlobal;
+    QRect target = m_resizeStartGeometry;
+    if (m_resizeEdges & ResizeLeft) {
+        // Dragging the left edge moves the origin: the right edge must stay put.
+        const int left = qMin(m_resizeStartGeometry.left() + delta.x(),
+                              m_resizeStartGeometry.right() - kMinWindowWidth + 1);
+        target.setLeft(left);
+    } else if (m_resizeEdges & ResizeRight) {
+        const int right = qMax(m_resizeStartGeometry.right() + delta.x(),
+                               m_resizeStartGeometry.left() + kMinWindowWidth - 1);
+        target.setRight(right);
+    }
+    if (m_resizeEdges & ResizeBottom) {
+        const int bottom = qMax(m_resizeStartGeometry.bottom() + delta.y(),
+                                m_resizeStartGeometry.top() + kMinWindowHeight - 1);
+        target.setBottom(bottom);
+    }
+    setGeometry(target);
+    event->accept();
+}
+
+void AiConversationWindow::mouseReleaseEvent(QMouseEvent* event)
+{
+    if (m_resizeEdges != ResizeNone && event->button() == Qt::LeftButton) {
+        m_resizeEdges = ResizeNone;
+        applyResizeCursor(resizeEdgesAt(event->position().toPoint()));
+        // Dragging the left edge moved the top-level window: WebView2 only
+        // learns about that through an explicit notification (see
+        // INVARIANTS.md - skipping it leaves the page compositing for the old
+        // screen position).
+        notifyWebViewsHostMoved();
+        event->accept();
+        return;
+    }
+    QWidget::mouseReleaseEvent(event);
+}
+
+void AiConversationWindow::leaveEvent(QEvent* event)
+{
+    if (m_resizeEdges == ResizeNone) {
+        unsetCursor();
+    }
+    QWidget::leaveEvent(event);
 }
 
 void AiConversationWindow::showEvent(QShowEvent* event)

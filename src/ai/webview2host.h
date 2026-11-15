@@ -78,6 +78,14 @@ public:
     // never hidden: closing the chat window parks it offscreen instead.
     void restoreSurface();
 
+    // Ask Chromium to trim (LOW) or un-trim (NORMAL) this page's memory.
+    // This is ICoreWebView2_19::put_MemoryUsageTargetLevel: a hint, not a
+    // teardown - the DOM, the conversation and the renderer stay alive, and
+    // unlike TrySuspend it does NOT require IsVisible to be false (which is
+    // forbidden here, see the note above). Best effort by design: the page may
+    // keep more than the target if it is busy.
+    void setMemoryUsageTargetLevel(bool low);
+
     // Diagnostic: ask the renderer for a PNG of the current page and save it.
     // Only the renderer can produce this, so a saved non-blank file proves the
     // page is alive and painted (and not just "the window is on screen").

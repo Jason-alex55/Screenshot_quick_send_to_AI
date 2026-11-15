@@ -148,9 +148,10 @@ static std::map<CaptureTool::Type, int> buttonTypeOrder
       { CaptureTool::TYPE_ACCEPT, 18 },
 #if !defined(Q_OS_MACOS)
       { CaptureTool::TYPE_OPEN_APP, 19 }, { CaptureTool::TYPE_EXIT, 20 },
-      { CaptureTool::TYPE_PIN, 21 },
+      { CaptureTool::TYPE_PIN, 21 }, { CaptureTool::TYPE_HANGROPE, 24 },
 #else
       { CaptureTool::TYPE_EXIT, 19 }, { CaptureTool::TYPE_PIN, 20 },
+      { CaptureTool::TYPE_HANGROPE, 24 },
 #endif
 
       { CaptureTool::TYPE_SIZEINCREASE, 22 },
@@ -181,6 +182,7 @@ QList<CaptureTool::Type> CaptureToolButton::iterableButtonTypes = {
 #if !defined(Q_OS_MACOS)
     CaptureTool::TYPE_OPEN_APP,
 #endif
-    CaptureTool::TYPE_PIN,           CaptureTool::TYPE_SIZEINCREASE,
+    CaptureTool::TYPE_PIN,           CaptureTool::TYPE_HANGROPE,
+    CaptureTool::TYPE_SIZEINCREASE,
     CaptureTool::TYPE_SIZEDECREASE,  CaptureTool::TYPE_ACCEPT,
 };

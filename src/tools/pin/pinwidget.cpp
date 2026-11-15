@@ -3,6 +3,9 @@
 
 #include "pinwidget.h"
 #include "core/qguiappcurrentscreen.h"
+#include "rope/ropedragghost.h"
+#include "rope/ropestore.h"
+#include "rope/ropewindow.h"
 #include "utils/confighandler.h"
 #include "utils/globalvalues.h"
 #include "utils/pathinfo.h"
@@ -22,10 +25,13 @@
 #include <QPinchGesture>
 #include <QResizeEvent>
 #include <QScreen>
+#include <QTimer>
 #include <QShortcut>
 #include <QToolButton>
 #include <QVBoxLayout>
 #include <QWheelEvent>
+
+#include <algorithm>
 #include <QWindow>
 
 namespace {
@@ -99,12 +105,14 @@ QPixmap pinPixmap(bool onTop)
 
 PinWidget::PinWidget(const QPixmap& pixmap,
                      const QRect& geometry,
+                     bool fromRope,
                      QWidget* parent)
   : QWidget(parent)
   , m_pixmap(pixmap)
   , m_layout(new QVBoxLayout(this))
   , m_label(new QLabel())
   , m_shadowEffect(new QGraphicsDropShadowEffect(this))
+  , m_fromRope(fromRope)
 {
     setWindowIcon(QIcon(GlobalValues::iconPath()));
     // A real top-level window rather than Qt::Dialog: minimizing must leave a
@@ -425,13 +433,167 @@ void PinWidget::leaveEvent(QEvent*)
 
 void PinWidget::mousePressEvent(QMouseEvent* e)
 {
-    if (QWindow* window = windowHandle(); window != nullptr) {
-        window->startSystemMove();
+    // Deliberately not QWindow::startSystemMove(): the native move loop owns
+    // the window geometry for as long as the button is down, and the picture
+    // has to shrink while it is being dragged. Moving the window by hand keeps
+    // that possible.
+    if (e->button() != Qt::LeftButton) {
+        QWidget::mousePressEvent(e);
         return;
     }
+    if (m_maximized) {
+        // Shrinking a maximized pin makes no sense; keep the native behaviour.
+        if (QWindow* window = windowHandle(); window != nullptr) {
+            window->startSystemMove();
+            return;
+        }
+        QWidget::mousePressEvent(e);
+        return;
+    }
+    raise();
+    activateWindow();
+    beginDrag(e->globalPosition().toPoint());
+    e->accept();
 }
 
-void PinWidget::mouseMoveEvent(QMouseEvent* e) {}
+void PinWidget::mouseMoveEvent(QMouseEvent* e)
+{
+    if (!m_dragging) {
+        return;
+    }
+    updateDrag(e->globalPosition().toPoint());
+    e->accept();
+}
+
+void PinWidget::mouseReleaseEvent(QMouseEvent* e)
+{
+    if (!m_dragging) {
+        QWidget::mouseReleaseEvent(e);
+        return;
+    }
+    finishDrag(e->globalPosition().toPoint());
+    e->accept();
+}
+
+bool PinWidget::ropeDropAvailable() const
+{
+    return !m_fromRope && RopeWindow::instance()->isEnabled();
+}
+
+void PinWidget::beginDrag(const QPoint& cursor)
+{
+    if (!m_fromRope && !RopeWindow::instance()->isEnabled() &&
+        ConfigHandler().ropeEnabled()) {
+        // Switched on in Settings but the strip was never built in this
+        // process: build it now, otherwise the drag has nowhere to land.
+        RopeWindow::instance()->applySettings();
+    }
+    m_dragging = true;
+    m_dragDistance = 0;
+    m_ropeDropReady = false;
+    m_dragStartCursor = cursor;
+    m_dragStartTopLeft = frameGeometry().topLeft();
+    m_dragGrab = cursor - m_dragStartTopLeft;
+}
+
+void PinWidget::updateDrag(const QPoint& cursor)
+{
+    const QPoint delta = cursor - m_dragStartCursor;
+    m_dragDistance =
+      std::max(m_dragDistance, std::abs(delta.x()) + std::abs(delta.y()));
+    if (m_dragDistance < 4) {
+        return; // a click, not a drag
+    }
+
+    if (!ropeDropAvailable()) {
+        move(m_dragStartTopLeft + delta);
+        return;
+    }
+
+    RopeDragGhost* ghost = RopeDragGhost::instance();
+    if (!ghost->isActive()) {
+        ghost->begin(m_pixmap, frameGeometry(), m_dragGrab);
+        // Fade out instead of hide(): a hidden window loses the implicit mouse
+        // grab and the drag would stop right there.
+        setWindowOpacity(0.0);
+    }
+    QPoint target = m_dragStartTopLeft + (cursor - m_dragStartCursor);
+    if (QScreen* screen = QGuiApplication::screenAt(cursor);
+        screen != nullptr) {
+        const QRect area = screen->geometry();
+        const int keep = 120;
+        target.setX(std::clamp(
+          target.x(), area.left() - width() + keep, area.right() - keep));
+        target.setY(std::clamp(
+          target.y(), area.top() - height() + keep, area.bottom() - keep));
+    }
+    move(target);
+
+    // Over the band when the cursor is up there, or when the top edge of the
+    // picture itself has been dragged onto the rope - grabbing a tall capture
+    // by its middle never brings the cursor close to the top edge.
+    const QRect frame = frameGeometry();
+    const QPoint topEdge(frame.center().x(), frame.top());
+    const bool nearTop = RopeWindow::instance()->acceptsDrop(cursor) ||
+                         RopeWindow::instance()->acceptsDrop(topEdge);
+    if (nearTop && !m_ropeDropReady) {
+        // Only on entry: reveal() re-lays out the row and restarts the spring,
+        // which is not something to do on every mouse move.
+        RopeWindow::instance()->reveal(true, false, 2000);
+    }
+    m_ropeDropReady = nearTop;
+    ghost->updateTo(cursor);
+}
+
+void PinWidget::finishDrag(const QPoint& cursor)
+{
+    Q_UNUSED(cursor)
+    m_dragging = false;
+    m_ropeDropReady = false;
+
+    RopeDragGhost* ghost = RopeDragGhost::instance();
+    if (!ghost->isActive()) {
+        return; // never left the "click" state
+    }
+    const QRect card = ghost->cardRect();
+    // Only a fully shrunk card may be dropped: half a gesture just leaves the
+    // picture where it was.
+    const bool hang = ghost->canDrop();
+
+    if (hang) {
+        // Do NOT fade this window back in. The flight starts from the shrunken
+        // rect and paints its first frame before this window is hidden, so the
+        // hand-off is invisible. Restoring the opacity first would flash the
+        // picture at full size for a frame right before it shrinks again - that
+        // is exactly what the user saw.
+        hangOnRopeAt(card);
+        ghost->end();
+        return;
+    }
+
+    // Aborted: put the picture back and let the window be usable again.
+    ghost->end();
+    setWindowOpacity(m_opacity);
+}
+
+void PinWidget::hangOnRopeAt(const QRect& from)
+{
+    const QString id = RopeStore::instance().addImage(m_pixmap.toImage());
+    if (id.isEmpty()) {
+        // Nothing was hung, so the window has to become visible again.
+        setWindowOpacity(m_opacity);
+        return;
+    }
+    if (!RopeWindow::instance()->isEnabled() &&
+        !RopeWindow::instance()->applySettings()) {
+        setWindowOpacity(m_opacity);
+        return;
+    }
+    // landNewShot() hides this window on the flight's first frame, so the
+    // picture appears to shrink straight out of the pinned window.
+    RopeWindow::instance()->landNewShot(id, from, this);
+    QTimer::singleShot(700, this, [this]() { close(); });
+}
 
 void PinWidget::keyPressEvent(QKeyEvent* event)
 {
