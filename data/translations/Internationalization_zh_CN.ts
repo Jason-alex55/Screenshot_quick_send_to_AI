@@ -487,8 +487,8 @@
     </message>
     <message>
         <location filename="../../src/widgets/capture/capturewidget.cpp" line="982"/>
-        <source>Configuration error resolved. Launch `flameshot gui` again to apply it.</source>
-        <translation>已解决配置文件错误。请再次运行 `flameshot gui` 命令以应用更改。</translation>
+        <source>Configuration error resolved. Take another screenshot to apply it.</source>
+        <translation>已解决配置文件错误。再次截图即可应用更改。</translation>
     </message>
     <message>
         <source>Select an area with the mouse, or press Esc to exit.
@@ -791,10 +791,10 @@ Press Space to open the side panel.</source>
     <message>
         <location filename="../../src/config/configresolver.cpp" line="89"/>
         <source>Some keyboard shortcuts have conflicts.
-This will NOT prevent flameshot from starting.
+This will NOT prevent AIShot from starting.
 Please solve them manually in the configuration file.</source>
         <translation>一些键盘快捷键存在冲突。
-这不会阻碍火焰截图程序的启动。
+这不会阻碍 AIShot 的启动。
 请在配置文件中手动解决这些问题。</translation>
     </message>
     <message>
@@ -1266,7 +1266,7 @@ Please solve them manually in the configuration file.</source>
     <message>
         <location filename="../../src/config/generalconf.cpp" line="424"/>
         <source>Allow multiple flameshot GUI instances simultaneously</source>
-        <translation>允许同时运行多个 flameshot GUI 实例</translation>
+        <translation>允许同时运行多个 AIShot GUI 实例</translation>
     </message>
     <message>
         <source>This allows you to take screenshots of flameshot itself for example.</source>
@@ -1373,7 +1373,7 @@ Please solve them manually in the configuration file.</source>
     <message>
         <location filename="../../src/config/generalconf.cpp" line="425"/>
         <source>This allows you to take screenshots of Flameshot itself for example</source>
-        <translation>例如，这允许您截取 Flameshot 本身作为屏幕截图</translation>
+        <translation>例如，这允许您截取 AIShot 本身作为屏幕截图</translation>
     </message>
     <message>
         <source>Launch Flameshot daemon when computer is booted</source>
@@ -2933,8 +2933,8 @@ If on X11 enable Legacy X11 method in the General Settings</source>
     <message>
         <location filename="../../src/config/setshortcutwidget.cpp" line="72"/>
         <location filename="../../src/config/setshortcutwidget.cpp" line="79"/>
-        <source>Flameshot must be restarted for changes to take effect.</source>
-        <translation>火焰截图必须重新启动以使修改生效。</translation>
+        <source>AIShot must be restarted for changes to take effect.</source>
+        <translation>AIShot 必须重新启动以使修改生效。</translation>
     </message>
     <message>
         <location filename="../../src/config/setshortcutwidget.cpp" line="52"/>
@@ -3072,13 +3072,13 @@ If on X11 enable Legacy X11 method in the General Settings</source>
     </message>
     <message>
         <location filename="../../src/config/shortcutswidget.cpp" line="306"/>
-        <source>It seems, that Windows forces to open its screenshot tool when the &apos;Print Screen&apos; key is pressed. Would you like to disable this so that Flameshot can use the &apos;Print Screen&apos; key?</source>
-        <translation>检测到 Windows 会在按下「Print Screen」键时强制启动自带截图工具。是否禁用该设置，让 Flameshot 使用此键？</translation>
+        <source>It seems, that Windows forces to open its screenshot tool when the &apos;Print Screen&apos; key is pressed. Would you like to disable this so that AIShot can use the &apos;Print Screen&apos; key?</source>
+        <translation>检测到 Windows 会在按下「Print Screen」键时强制启动自带截图工具。是否禁用该设置，让 AIShot 使用此键？</translation>
     </message>
     <message>
         <location filename="../../src/config/shortcutswidget.cpp" line="311"/>
-        <source>Flameshot must be restarted for changes to take effect.</source>
-        <translation>Flameshot必须重新启动以使修改生效。</translation>
+        <source>AIShot must be restarted for changes to take effect.</source>
+        <translation>AIShot 必须重新启动以使修改生效。</translation>
     </message>
     <message>
         <location filename="../../src/config/shortcutswidget.cpp" line="316"/>
@@ -3094,19 +3094,19 @@ If on X11 enable Legacy X11 method in the General Settings</source>
     </message>
     <message>
         <location filename="../../src/config/shortcutswidget.cpp" line="355"/>
-        <source>Register Flameshot as MS-SCREENCLIP application (administrator privileges required)</source>
-        <translation>将 Flameshot 注册为 MS-SCREENCLIP 应用（需要管理员权限）</translation>
+        <source>Register AIShot as MS-SCREENCLIP application (administrator privileges required)</source>
+        <translation>将 AIShot 注册为 MS-SCREENCLIP 应用（需要管理员权限）</translation>
     </message>
     <message>
         <location filename="../../src/config/shortcutswidget.cpp" line="359"/>
-        <source>After registering, you can select Flameshot as the default screenshot application in Windows Settings.</source>
-        <translation>注册后，你可以在 Windows 设置中选择 Flameshot 作为默认截图应用。</translation>
+        <source>After registering, you can select AIShot as the default screenshot application in Windows Settings.</source>
+        <translation>注册后，你可以在 Windows 设置中选择 AIShot 作为默认截图应用。</translation>
     </message>
     <message>
         <location filename="../../src/config/shortcutswidget.cpp" line="372"/>
         <location filename="../../src/config/shortcutswidget.cpp" line="382"/>
-        <source>You may start Flameshot as administrator ONCE and try again!</source>
-        <translation>请以管理员身份启动 Flameshot 一次，然后重试！</translation>
+        <source>You may start AIShot as administrator ONCE and try again!</source>
+        <translation>请以管理员身份启动 AIShot 一次，然后重试！</translation>
     </message>
     <message>
         <source>Delete current tool</source>

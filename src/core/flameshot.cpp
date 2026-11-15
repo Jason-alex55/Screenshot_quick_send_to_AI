@@ -1056,7 +1056,7 @@ void Flameshot::sendImageToProvider(const QString& providerId)
     // already-loaded provider must NEVER be re-navigated or rebuilt. Only the
     // first open (or the user's explicit Refresh click) creates a new page.
     if (m_aiConversationWindow->isProviderLoaded(providerId)) {
-        AiLog::info(QStringLiteral("Flameshot inject: reuse %1").arg(providerId));
+        AiLog::info(QStringLiteral("AIShot inject: reuse %1").arg(providerId));
         m_aiConversationWindow->activateWebProvider(providerId);
         // Let the window move + tab switch Win32 messages settle before
         // issuing CDP commands. A zero-delay hop is not enough: SetWindowPos
@@ -1069,7 +1069,7 @@ void Flameshot::sendImageToProvider(const QString& providerId)
             }
         });
     } else {
-        AiLog::info(QStringLiteral("Flameshot inject: first load %1")
+        AiLog::info(QStringLiteral("AIShot inject: first load %1")
                   .arg(providerId));
         m_aiConversationWindow->openWebProvider(providerId);
     }
@@ -1091,7 +1091,7 @@ void Flameshot::injectImageIntoWebView(const QString& providerId,
                                        const QString& url)
 {
     AiLog::info(
-      QStringLiteral("Flameshot inject via navigationCompleted: %1 %2")
+      QStringLiteral("AIShot inject via navigationCompleted: %1 %2")
         .arg(providerId, AiLog::safeUrl(url)));
     if (m_pendingWebFilePath.isEmpty() || !m_aiConversationWindow) {
         return;

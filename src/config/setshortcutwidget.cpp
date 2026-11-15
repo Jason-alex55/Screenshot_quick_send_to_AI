@@ -69,14 +69,14 @@ SetShortcutDialog::SetShortcutDialog(QDialog* parent,
     if (shortcutName == "TAKE_SCREENSHOT") {
 #if defined(Q_OS_MACOS)
         msg +=
-          "\n" + tr("Flameshot must be restarted for changes to take effect.");
+          "\n" + tr("AIShot must be restarted for changes to take effect.");
 #else
         msg += "\n" +
                tr("The new shortcut works immediately, no restart needed.");
 #endif
     } else if (shortcutName == "SCREENSHOT_HISTORY") {
         msg +=
-          "\n" + tr("Flameshot must be restarted for changes to take effect.");
+          "\n" + tr("AIShot must be restarted for changes to take effect.");
     }
 
     auto* infoBottom = new QLabel(msg);

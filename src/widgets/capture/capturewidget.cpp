@@ -1057,8 +1057,8 @@ void CaptureWidget::paintEvent(QPaintEvent* paintEvent)
     } else if (m_configError) {
         drawErrorMessage(ConfigHandler().errorMessage(), &painter);
     } else if (m_configErrorResolved) {
-        drawErrorMessage(tr("Configuration error resolved. Launch `flameshot "
-                            "gui` again to apply it."),
+        drawErrorMessage(tr("Configuration error resolved. Take another "
+                            "screenshot to apply it."),
                          &painter);
     }
 

@@ -382,7 +382,7 @@ DeepSeek 只贡献 14%~60%。16 核机器上两个页面不抢核，排队只是
 23:45:15 tab loading: www.doubao.com
 23:45:16 openWebProvider: doubao, webView=exists, loaded=false   ← 只 show，不重新导航
 23:45:18 navigationCompleted: www.doubao.com
-23:45:24 Flameshot inject: reuse doubao        → injectFile: input nodeId=42
+23:45:24 AIShot inject: reuse doubao        → injectFile: input nodeId=42
 ```
 
 两个 provider 一起预热（正式 900 ms 延时）：
@@ -412,7 +412,7 @@ working set 掉 3 倍，**private commit 几乎不变**（527→526、230→226�
 
 ```
 memory level LOW [doubao] → memory level NORMAL [doubao] → restoreSurface [doubao]
-→ Flameshot inject: reuse doubao → injectFile: input nodeId=94   (round 2)
+→ AIShot inject: reuse doubao → injectFile: input nodeId=94   (round 2)
 round 3: close（双双 LOW）→ re-open（NORMAL）→ restoreSurface ×2 → injectFile nodeId=142
 ```
 
@@ -575,7 +575,7 @@ round 3 -> <id>   /  injectFile: input nodeId=NN   /  capturePageTo: saved N byt
 | 2026-11-08 17:00 | **回退「AI 搜后关闭浮层」**（用户明确反对，非需求）：只保留 Alt+A 可替换浮层这一条，"AI 搜"之后浮层必须留在原地，AI 窗口显示在它旁边 | 代码恢复 `REQ_AI_SEARCH` 仅 emit；Alt+A 替换逻辑不受影响 |
 | 2026-11-08 17:10 | **替换时闪屏**（用户反馈"屏幕会闪，因为会恢复到原本的界面再跳出截图界面"）：改为复用旧浮层的截图建新浮层（不重新抓屏）、旧浮层等新浮层上屏后再关；顺带把 Escape 钩子改成"归属制"，避免旧浮层关闭时卸掉新浮层的钩子 | 日志 `capture: reusing the previous grab (1920x1080), no re-grab` → `capture: closing the replaced overlay`，中间无 `Escape hook: removed` |
 | 2026-11-08 18:35 | **有时仍会闪**（用户反馈"连续按有时候闪有时候不会"）：实测 `show()`→首帧 4~7 ms，不到半帧，是否可见取决于有没有赶上一次合成。修复：这 6 ms 里让旧浮层保持最前（`markReplaced()` + `raise()`），首帧后再抢前台并关旧的；`activateWindow`/`SetForegroundWindow` 一并延后到 `firstFramePainted()`。实测 `repaint()` 无用，已删 | 日志 `capture: first frame painted N ms after creation (X ms after show)` |
-| 2026-11-13 23:47 | **AI 网页预热**（用户反馈"打开 AI 搜总要加载界面"）：启动后 900 ms 在屏幕外建好默认 provider 的 WebView2 并导航，`m_dismissed` 置 true 防止普通截图把它弹上屏；`loaded` 改为导航完成才置位；截屏时再兜底预热一次与框选并行 | `preload: doubao starts loading offscreen` → `tab loading` → `navigationCompleted`；冒烟三轮 `Flameshot inject: reuse doubao` + `smoke_round1/2/3.png` 非白屏 |
+| 2026-11-13 23:47 | **AI 网页预热**（用户反馈"打开 AI 搜总要加载界面"）：启动后 900 ms 在屏幕外建好默认 provider 的 WebView2 并导航，`m_dismissed` 置 true 防止普通截图把它弹上屏；`loaded` 改为导航完成才置位；截屏时再兜底预热一次与框选并行 | `preload: doubao starts loading offscreen` → `tab loading` → `navigationCompleted`；冒烟三轮 `AIShot inject: reuse doubao` + `smoke_round1/2/3.png` 非白屏 |
 | 2026-11-14 22:10 | **图绳（照搬 PicRope）**：新增 `src/rope/`，截图接受后图片从选区飞出、缩小，挂到屏幕顶部绳子上；单击放大出六个功能按钮，双击复制，拖出即复制到任意窗口，编辑复用截图工具栏并覆盖原文件 | 日志 `rope: enabled, 3 cards` → `revealing after dwell` → `opening preview` → `rope: editing ...`；编辑接受后文件 mtime 由 21:49:41 变为 22:09:42，清单从 3 张增长到 5 张后回退 |
 | 2026-11-15 11:45 | **图绳右键删除**（用户要求）：右键卡片，正下方弹出红色「删除」胶囊，点击移除卡片并把图片移进回收站；`leaveEvent` 不再清按钮（它会在鼠标"假装"离开时误触发） | 日志 `rope: delete pill shown for <id>`；GDI 截图确认胶囊 62×26 画在卡片下方居中，原始像素 `B=77 G=72 R=229`；同一段绘制不加 `setOpacity(1.0)` 时不可见，加上即出现 |
 | 2026-11-15 12:15 | **新设置项「截图时隐藏 AI 搜界面」**（用户要求，替代原先借用多实例开关的做法）：`General/hideAiOnCapture`，默认不勾。不勾 → 截图时窗口留在桌面上、可以被截进去，Esc 也不关它；勾上 → 回到历史上的干净截图（`parkOffscreen()` 把窗口移出桌面）。复选框放在「启动时预加载 AI 网页」下面（列表尾部要滚动才看得到） | 配置诊断 `hasError=false unrecognized(0)`；勾选时 `gui: request` → `released foreground activation (parked/dismissed)` → `capture session`；不勾时 `gui: request` 直接接 `capture session: active=true`，无 park；设置页截图确认复选框在第 4 项、默认空框 |

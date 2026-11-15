@@ -151,7 +151,7 @@ int wmain(int argc, wchar_t* argv[])
     // if no args, do not wait for stdout => return 0.
     // If args exist, wait and return flameshot's exit code.
     if (argc == 1) {
-        std::cout << "Starting flameshot in daemon mode" << std::endl;
+        std::cout << "Starting AIShot in daemon mode" << std::endl;
         int code = CallFlameshot(argc, argv, false);
         std::cout.flush();
         return code;
