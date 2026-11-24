@@ -34,6 +34,23 @@ cp build_newstage/src/Release/AIShot.exe build_final/AIShot.exe
 cp build_newstage/src/Release/translations/*.qm build_final/translations/
 ```
 
+### 如果 build_newstage 被误删，怎么重建
+
+依赖（QtColorWidgets / KDSingleApplication / QHotkey）已从 `build-next/_deps` 拷过来，配合 `FETCHCONTENT_FULLY_DISCONNECTED=ON` 可以完全离线 configure：
+
+```bash
+cd /path/to/aishot
+mkdir -p build_newstage && cp -r build-next/_deps build_newstage/_deps
+rm -rf build_newstage/_deps/*-subbuild build_newstage/_deps/*-build
+"/c/Program Files (x86)/Microsoft Visual Studio/2022/BuildTools/Common7/IDE/CommonExtensions/Microsoft/CMake/CMake/bin/cmake.exe" \
+  -S . -B build_newstage -G "Visual Studio 17 2022" -A x64 \
+  -DCMAKE_PREFIX_PATH=C:/Qt/6.9.3/msvc2022_64 \
+  -DBUILD_AI_SELF_TEST=ON -DUSE_MP=ON -DUSE_BUNDLED_KDSINGLEAPPLICATION=ON \
+  -DFETCHCONTENT_FULLY_DISCONNECTED=ON
+```
+
+全新目录首次全量编译约 1 分 40 秒；增量编译十几秒。
+
 ## 怎么退档
 
 ### 方式 A：只想拿回能跑的旧版程序（最快，10 秒）
