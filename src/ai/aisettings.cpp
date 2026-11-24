@@ -3,15 +3,16 @@
 
 #include "aisettings.h"
 
+#include "utils/confighandler.h"
+
 #include <QSettings>
 
 namespace {
 QSettings settings()
 {
-    return QSettings(QSettings::IniFormat,
-                     QSettings::UserScope,
-                     QStringLiteral("AIShot"),
-                     QStringLiteral("AIShot"));
+    // Same ini ConfigHandler uses, so portable folders (config beside the
+    // exe) keep the AI settings in the same file as everything else.
+    return QSettings(ConfigHandler().configFilePath(), QSettings::IniFormat);
 }
 } // namespace
 

@@ -26,7 +26,6 @@
 GeneralConf::GeneralConf(QWidget* parent)
   : QWidget(parent)
   , m_historyConfirmationToDelete(nullptr)
-  , m_undoLimit(nullptr)
 {
     m_layout = new QVBoxLayout(this);
     m_layout->setAlignment(Qt::AlignTop);
@@ -58,7 +57,6 @@ GeneralConf::GeneralConf(QWidget* parent)
     initSaveAfterCopy();
     initCopyPathAfterSave();
     initAntialiasingPinZoom();
-    initUndoLimit();
     initInsecurePixelate();
 #if defined(Q_OS_MACOS)
     initUseNativeFullscreen();
@@ -126,7 +124,6 @@ void GeneralConf::_updateComponents(bool allowEmptySavePath)
       config.predefinedColorPaletteLarge());
     m_showStartupLaunchMessage->setChecked(config.showStartupLaunchMessage());
     m_screenshotPathFixedCheck->setChecked(config.savePathFixed());
-    m_undoLimit->setValue(config.undoLimit());
 
     if (allowEmptySavePath || !config.savePath().isEmpty()) {
         m_savePath->setText(config.savePath());
@@ -690,34 +687,6 @@ void GeneralConf::uploadClientKeyEdited()
 void GeneralConf::uploadHistoryMaxChanged(int max)
 {
     ConfigHandler().setUploadHistoryMax(max);
-}
-
-void GeneralConf::initUndoLimit()
-{
-    auto* box = new QGroupBox(tr("Undo limit"));
-    box->setFlat(true);
-    m_layout->addWidget(box);
-
-    auto* vboxLayout = new QVBoxLayout();
-    box->setLayout(vboxLayout);
-
-    m_undoLimit = new QSpinBox(this);
-    m_undoLimit->setMinimum(1);
-    m_undoLimit->setMaximum(999);
-    QString foreground = this->palette().windowText().color().name();
-    m_undoLimit->setStyleSheet(QStringLiteral("color: %1").arg(foreground));
-
-    connect(m_undoLimit,
-            static_cast<void (QSpinBox::*)(int)>(&QSpinBox::valueChanged),
-            this,
-            &GeneralConf::undoLimit);
-
-    vboxLayout->addWidget(m_undoLimit);
-}
-
-void GeneralConf::undoLimit(int limit)
-{
-    ConfigHandler().setUndoLimit(limit);
 }
 
 void GeneralConf::initUseJpgForClipboard()

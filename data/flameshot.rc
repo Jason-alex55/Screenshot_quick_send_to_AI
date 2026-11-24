@@ -32,9 +32,9 @@ BEGIN
             VALUE "CompanyName",      "AIShot"
             VALUE "FileDescription",  "AIShot"
             VALUE "FileVersion",      VER_FILEVERSION_STR
-            VALUE "InternalName",     "flameshot"
+            VALUE "InternalName",     "AIShot"
             VALUE "LegalCopyright",   "Copyright (C) 2017-2020 flameshot.org"
-            VALUE "OriginalFilename", "flameshot.exe"
+            VALUE "OriginalFilename", "AIShot.exe"
             VALUE "ProductName",      "AIShot"
             VALUE "ProductVersion",   VER_PRODUCTVERSION_STR
         END

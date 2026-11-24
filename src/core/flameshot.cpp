@@ -135,10 +135,15 @@ Flameshot::Flameshot()
 #if (defined(Q_OS_MACOS) || defined(Q_OS_WIN))
     // Do not claim Alt+A until the user explicitly enables the takeover.
     refreshScreenshotHotkey();
+    applyOpenAiChatHotkey(false);
     connect(ConfigHandler::getInstance(),
             &ConfigHandler::fileChanged,
             this,
             &Flameshot::refreshScreenshotHotkey);
+    connect(ConfigHandler::getInstance(),
+            &ConfigHandler::fileChanged,
+            this,
+            [this]() { applyOpenAiChatHotkey(false); });
 #endif
 #if (defined(Q_OS_MACOS) && ENABLE_IMGUR)
     m_HotkeyScreenshotHistory = new QHotkey(
@@ -1165,6 +1170,81 @@ void Flameshot::applyScreenshotHotkey(bool force)
             [this]() {
                 AiLog::info(QStringLiteral("hotkey: activated"));
                 gui();
+            });
+}
+
+void Flameshot::applyOpenAiChatHotkey(bool force)
+{
+    const QKeySequence shortcut(
+      ConfigHandler().shortcut(QStringLiteral("OPEN_AI_CHAT")));
+    const bool wanted = !shortcut.isEmpty();
+
+    if (!wanted) {
+        if (m_HotkeyOpenAiChat != nullptr) {
+            const QString released = m_hotkeyOpenAiChat;
+            delete m_HotkeyOpenAiChat;
+            m_HotkeyOpenAiChat = nullptr;
+            m_hotkeyOpenAiChat.clear();
+            AiLog::info(QStringLiteral("hotkey: released (%1)").arg(released));
+        }
+        m_hotkeyOpenAiChat.clear();
+        return;
+    }
+
+    const QString name = shortcut.toString();
+    // Same churn protection as the screenshot hotkey: the config file is
+    // rewritten on every capture, and rebuilding a registration each time can
+    // leave Windows holding a stale one.
+    if (!force && m_HotkeyOpenAiChat != nullptr &&
+        m_hotkeyOpenAiChat == name && m_HotkeyOpenAiChat->isRegistered()) {
+        return;
+    }
+
+    if (m_HotkeyOpenAiChat != nullptr) {
+        delete m_HotkeyOpenAiChat;
+        m_HotkeyOpenAiChat = nullptr;
+        m_hotkeyOpenAiChat.clear();
+    }
+
+    m_HotkeyOpenAiChat = new QHotkey(shortcut, true, this);
+    if (m_HotkeyOpenAiChat->isRegistered()) {
+        m_hotkeyOpenAiChat = name;
+        AiLog::info(QStringLiteral("hotkey: %1 registered").arg(name));
+    } else {
+        AiLog::warn(
+          QStringLiteral("hotkey: registration FAILED for %1 (already taken)")
+            .arg(name));
+    }
+    connect(m_HotkeyOpenAiChat,
+            &QHotkey::activated,
+            qApp,
+            [this]() {
+                // A capture in progress owns the screen: the AI window is
+                // reached from its toolbar there, so the global hotkey stands
+                // down instead of fighting the overlay.
+                if (m_captureWindow != nullptr || m_aiConversationWindow == nullptr) {
+                    return;
+                }
+                // Toggle: while the chat window is the one in front the hotkey
+                // puts it away, everywhere else it brings it up. Without this
+                // the only way back to the desktop was the mouse.
+                // "In front" excludes the parked state explicitly: the window
+                // kept off the desktop by the preload / a capture is still
+                // isActiveWindow()==true, and it has to be brought up there,
+                // not minimized (the isExposed() test does not catch it - a
+                // window sitting at -696,-899 is still exposed for Windows).
+                const bool inFront = !m_aiConversationWindow->isParked() &&
+                                     m_aiConversationWindow->isVisible() &&
+                                     !m_aiConversationWindow->isMinimized() &&
+                                     m_aiConversationWindow->isActiveWindow();
+                if (inFront) {
+                    AiLog::info(
+                      QStringLiteral("hotkey: minimize AI web chat"));
+                    m_aiConversationWindow->showMinimized();
+                    return;
+                }
+                AiLog::info(QStringLiteral("hotkey: open AI web chat"));
+                openWebMode();
             });
 }
 

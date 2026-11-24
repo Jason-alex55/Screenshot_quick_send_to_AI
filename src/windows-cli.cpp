@@ -37,15 +37,15 @@ static void appendQuotedArg(std::wstring& cmdline, const std::wstring& arg)
     cmdline.push_back(L'"');
 }
 
-// Launch flameshot.exe (located next to this wrapper) with argv[1..],
-// forwarding each argument as literal data. flameshot.exe is passed via
+// Launch AIShot.exe (located next to this wrapper) with argv[1..],
+// forwarding each argument as literal data. AIShot.exe is passed via
 // lpApplicationName so no command interpreter is involved and shell
 // metacharacters have no effect. When wait is true, the child's stdout is
 // captured and relayed. Returns child's process exit code. If wait==false,
 // returns 0 (child running).
 int CallFlameshot(int argc, wchar_t* argv[], bool wait)
 {
-    // Full path to flameshot.exe, in the same directory as this executable.
+    // Full path to AIShot.exe, in the same directory as this executable.
     wchar_t path[MAX_PATH];
     DWORD len = GetModuleFileNameW(NULL, path, MAX_PATH);
     if (len == 0 || len == MAX_PATH) {
@@ -57,7 +57,7 @@ int CallFlameshot(int argc, wchar_t* argv[], bool wait)
     std::wstring directory = (lastBackslash != std::wstring::npos)
                                ? pathstring.substr(0, lastBackslash + 1)
                                : L"";
-    std::wstring exePath = directory + L"flameshot.exe";
+    std::wstring exePath = directory + L"AIShot.exe";
 
     // Build the command line with each argument individually quoted.
     std::wstring cmdline;

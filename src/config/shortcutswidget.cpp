@@ -6,6 +6,7 @@
 #include "core/qguiappcurrentscreen.h"
 #include "tools/capturetool.h"
 #include "tools/toolfactory.h"
+#include "utils/confighandler.h"
 #include "utils/globalvalues.h"
 
 #include <QCheckBox>
@@ -82,12 +83,20 @@ void ShortcutsWidget::initInfoTable()
     // populate with dynamic data
     populateInfoTable();
 
-    // adjust size
-    m_table->horizontalHeader()->setMinimumSectionSize(200);
+    // Both columns have to fit the pane by themselves. A 200px per-section
+    // minimum forced the table to 400px inside a ~340px viewport, so a
+    // horizontal scrollbar was always present while its range stayed at 1px:
+    // it looked draggable but moved nothing. The description takes whatever is
+    // left and elides, the key column keeps exactly the width its text needs.
+    m_table->horizontalHeader()->setMinimumSectionSize(60);
     m_table->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
+    m_table->horizontalHeader()->setSectionResizeMode(1,
+                                                      QHeaderView::ResizeToContents);
     m_table->horizontalHeader()->setSizePolicy(QSizePolicy::Expanding,
                                                QSizePolicy::Expanding);
-    m_table->resizeColumnsToContents();
+    m_table->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    m_table->setWordWrap(false);
+    m_table->setTextElideMode(Qt::ElideRight);
     m_table->resizeRowsToContents();
 }
 
@@ -152,10 +161,8 @@ void ShortcutsWidget::initResetButton()
         // no entry falls back to its built-in default, so dropping the whole
         // group is exactly "restore defaults". QSettings::remove("") clears all
         // keys of the current group (and its sub groups).
-        QSettings settings(QSettings::IniFormat,
-                           QSettings::UserScope,
-                           qApp->organizationName(),
-                           qApp->applicationName());
+        QSettings settings(ConfigHandler().configFilePath(),
+                           QSettings::IniFormat);
         settings.beginGroup(QStringLiteral("Shortcuts"));
         settings.remove(QString());
         settings.endGroup();
@@ -249,6 +256,7 @@ void ShortcutsWidget::loadShortcuts()
     // Global hotkeys
 #if defined(Q_OS_MACOS)
     appendShortcut("TAKE_SCREENSHOT", tr("Capture screen"));
+    appendShortcut("OPEN_AI_CHAT", tr("Open AI web chat"));
 #ifdef ENABLE_IMGUR
     appendShortcut("SCREENSHOT_HISTORY", tr("Screenshot history"));
 #endif
@@ -258,6 +266,7 @@ void ShortcutsWidget::loadShortcuts()
                                       << "Print Screen");
     }
     appendShortcut("TAKE_SCREENSHOT", tr("Capture screen"));
+    appendShortcut("OPEN_AI_CHAT", tr("Open AI web chat"));
 #ifdef ENABLE_IMGUR
     m_shortcuts << (QStringList() << "" << QObject::tr("Screenshot history")
                                   << "Shift+Print Screen");

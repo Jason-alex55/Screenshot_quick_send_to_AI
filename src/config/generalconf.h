@@ -49,7 +49,6 @@ private slots:
     void changeRopeSavePath();
     void historyConfirmationToDelete(bool checked);
     void uploadHistoryMaxChanged(int max);
-    void undoLimit(int limit);
     void saveAfterCopyChanged(bool checked);
     void changeSavePath();
     void importConfiguration();
@@ -104,7 +103,6 @@ private:
     void initShowStartupLaunchMessage();
     void initShowTrayIcon();
     void initSquareMagnifier();
-    void initUndoLimit();
     void initUploadWithoutConfirmation();
     void initUseJpgForClipboard();
     void initUploadHistoryMax();
@@ -160,7 +158,6 @@ private:
     QCheckBox* m_historyConfirmationToDelete;
     QCheckBox* m_useJpgForClipboard;
     QSpinBox* m_uploadHistoryMax;
-    QSpinBox* m_undoLimit;
     QComboBox* m_setSaveAsFileExtension;
     QCheckBox* m_predefinedColorPaletteLarge;
     QCheckBox* m_showMagnifier;

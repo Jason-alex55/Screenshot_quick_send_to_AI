@@ -311,6 +311,10 @@ private:
     QPoint m_startMovePos;
     bool m_startMove;
 
+    // Right button pressed outside the selection: the shot is dropped on
+    // release, so the release itself is still swallowed by the overlay.
+    bool m_rightCancelPending{ false };
+
     // Grid
     bool m_displayGrid{ false };
     int m_gridSize{ 10 };

@@ -50,11 +50,9 @@ RopeStore& RopeStore::instance()
 
 QString RopeStore::manifestPath() const
 {
-    const QSettings probe(QSettings::IniFormat,
-                          QSettings::UserScope,
-                          QCoreApplication::organizationName(),
-                          QCoreApplication::applicationName());
-    const QString dir = QFileInfo(probe.fileName()).absolutePath();
+    // Same directory as the config ini (profile or portable folder).
+    const QString dir =
+      QFileInfo(ConfigHandler().configFilePath()).absolutePath();
     QDir().mkpath(dir);
     return QDir(dir).filePath(QString::fromLatin1(kManifestName));
 }

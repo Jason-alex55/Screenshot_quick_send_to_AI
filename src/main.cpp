@@ -200,7 +200,9 @@ void configureApp(bool gui, QTranslator& translator, QTranslator& qtTranslator)
 {
     if (gui) {
 #if defined(Q_OS_WIN) && QT_VERSION >= QT_VERSION_CHECK(6, 5, 0)
-        QApplication::setStyle("Fusion"); // Supports dark scheme on Win 10/11
+        // Fusion supports the dark scheme on Win 10/11. It is wrapped in the
+        // proxy so the settings window can paint rounded scrollbar handles.
+        QApplication::setStyle(new StyleOverride(QStringLiteral("Fusion")));
 #else
         QApplication::setStyle(new StyleOverride);
 #endif
@@ -292,10 +294,8 @@ int main(int argc, char* argv[])
             QList<QString> semanticallyWrong;
             diag.checkUnrecognizedSettings(nullptr, &unrecognized);
             diag.checkSemantics(nullptr, &semanticallyWrong);
-            QSettings raw(QSettings::IniFormat,
-                          QSettings::UserScope,
-                          qApp->organizationName(),
-                          qApp->applicationName());
+            // The same ini ConfigHandler uses (profile or portable folder).
+            QSettings raw(diag.configFilePath(), QSettings::IniFormat);
             QString report = QStringLiteral("config file: %1\n")
                                .arg(raw.fileName());
             report += QStringLiteral("hasError=%1\n")

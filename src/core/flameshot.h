@@ -150,6 +150,8 @@ private:
     // a hotkey the system dropped, so Alt+A keeps working on the Nth capture.
     void applyScreenshotHotkey(bool force);
     void ensureScreenshotHotkey(int attempt = 0);
+    // Global hotkey that shows the AI web chat window (no screenshot).
+    void applyOpenAiChatHotkey(bool force);
     void initAi();
     // Connects the rope overlay's action signals. Also applies the saved
     // on/off state so the strip is ready before the first capture.
@@ -213,6 +215,8 @@ private:
     // Text form of the shortcut currently registered (empty = none), used to
     // skip pointless unregister/register churn on every config file write.
     QString m_hotkeyShortcut;
+    QHotkey* m_HotkeyOpenAiChat = nullptr;
+    QString m_hotkeyOpenAiChat;
 #endif
 #if (defined(Q_OS_MACOS) && ENABLE_IMGUR)
     QHotkey* m_HotkeyScreenshotHistory;

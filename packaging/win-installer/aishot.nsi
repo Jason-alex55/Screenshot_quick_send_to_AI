@@ -26,7 +26,7 @@ SetCompressorDictSize 64
 !endif
 
 !define APP_NAME "AIShot"
-!define APP_EXE "flameshot.exe"
+!define APP_EXE "AIShot.exe"
 !define UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\AIShot"
 !define APP_KEY "Software\AIShot"
 

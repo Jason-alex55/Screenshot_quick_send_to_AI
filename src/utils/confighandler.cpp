@@ -129,6 +129,9 @@ static QMap<class QString, QSharedPointer<ValueHandler>>
     OPTION("saveAsFileExtension"         ,SaveFileExtension  (               )),
     OPTION("saveLastRegion"              ,Bool               ( false         )),
     OPTION("uploadHistoryMax"            ,LowerBoundedInt    ( 0, 25         )),
+    // Legacy key: the spin box was removed from the settings window on
+    // 2026-11-17 and the limit is hard-coded to 100 in CaptureWidget. The entry
+    // stays so old ini files that still carry "undoLimit" keep validating.
     OPTION("undoLimit"                   ,BoundedInt         ( 0, 999, 100   )),
     // Interface tab
     OPTION("uiLanguage"                  ,String             ( "auto"        )),
@@ -229,6 +232,10 @@ static QMap<QString, QSharedPointer<KeySequence>> recognizedShortcuts = {
     // on purpose, and then "take over Alt+A" decides whether we claim it.
     SHORTCUT("TAKE_SCREENSHOT"          ,   "Alt+S"                 ),
 #endif
+    // AIShot: global hotkey that brings the AI web chat window up without
+    // taking a screenshot. Declared outside the platform blocks so the key is
+    // recognised everywhere a config file may travel.
+    SHORTCUT("OPEN_AI_CHAT"             ,   "Alt+D"                 ),
 #if defined(Q_OS_MACOS)
     SHORTCUT("TYPE_DELETE_CURRENT_TOOL" ,   "Backspace"             ),
     SHORTCUT("TAKE_SCREENSHOT"          ,   "Ctrl+Shift+X"          ),
@@ -254,16 +261,46 @@ static QMap<QString, QSharedPointer<KeySequence>> recognizedShortcuts = {
 
 // CLASS CONFIGHANDLER
 
-ConfigHandler::ConfigHandler()
-#ifndef USE_PORTABLE_CONFIG
-  : m_settings(QSettings::IniFormat,
-               QSettings::UserScope,
-               qApp->organizationName(),
-               qApp->applicationName())
+namespace {
+
+// Portable folders (the zip/share distribution) keep their settings beside
+// the executable, so the folder is self-contained: no profile writes and a
+// fresh folder always starts with the welcome wizard. A folder counts as
+// portable when the exe sits next to a portable.flag marker or an aishot.ini.
+// USE_PORTABLE_CONFIG builds force it unconditionally.
+bool usePortableConfig()
+{
+#ifdef USE_PORTABLE_CONFIG
+    return true;
 #else
-  : m_settings(qApp->applicationDirPath() + "/aishot.ini",
-               QSettings::IniFormat)
+    const QString dir = qApp->applicationDirPath();
+    return QFile::exists(dir + QStringLiteral("/portable.flag")) ||
+           QFile::exists(dir + QStringLiteral("/aishot.ini"));
 #endif
+}
+
+QString configIniPath()
+{
+    if (usePortableConfig()) {
+        return qApp->applicationDirPath() + QStringLiteral("/aishot.ini");
+    }
+    // Ask QSettings where the UserScope ini lives instead of guessing: the
+    // location has to stay identical to the stock constructor (roaming
+    // profile on Windows). The parent directory is created explicitly: the
+    // path constructor, unlike the UserScope one, does not create it.
+    const QSettings probe(QSettings::IniFormat,
+                          QSettings::UserScope,
+                          qApp->organizationName(),
+                          qApp->applicationName());
+    const QString path = probe.fileName();
+    QDir().mkpath(QFileInfo(path).absolutePath());
+    return path;
+}
+
+} // namespace
+
+ConfigHandler::ConfigHandler()
+  : m_settings(configIniPath(), QSettings::IniFormat)
 {
     static bool firstInitialization = true;
     if (firstInitialization) {

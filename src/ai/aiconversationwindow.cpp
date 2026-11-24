@@ -1862,19 +1862,13 @@ void AiConversationWindow::saveGeometry()
         }
         updateMaxButton();
     }
-    QSettings settings(QSettings::IniFormat,
-                       QSettings::UserScope,
-                       QStringLiteral("AIShot"),
-                       QStringLiteral("AIShot"));
+    QSettings settings(ConfigHandler().configFilePath(), QSettings::IniFormat);
     settings.setValue(QString::fromLatin1(kGeometryKey), QWidget::saveGeometry());
 }
 
 void AiConversationWindow::restoreGeometry()
 {
-    QSettings settings(QSettings::IniFormat,
-                       QSettings::UserScope,
-                       QStringLiteral("AIShot"),
-                       QStringLiteral("AIShot"));
+    QSettings settings(ConfigHandler().configFilePath(), QSettings::IniFormat);
     const QByteArray geo =
       settings.value(QString::fromLatin1(kGeometryKey)).toByteArray();
     if (!geo.isEmpty()) {

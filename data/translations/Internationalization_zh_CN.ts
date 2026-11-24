@@ -1477,11 +1477,6 @@ Please solve them manually in the configuration file.</source>
         <translation>Imgur 应用程序客户端 ID</translation>
     </message>
     <message>
-        <location filename="../../src/config/generalconf.cpp" line="668"/>
-        <source>Undo limit</source>
-        <translation>撤销次数限制</translation>
-    </message>
-    <message>
         <location filename="../../src/config/generalconf.cpp" line="697"/>
         <source>Use JPG format for clipboard (PNG default)</source>
         <translation>剪贴板使用 JPG 格式（默认为 PNG）</translation>
@@ -3117,6 +3112,12 @@ If on X11 enable Legacy X11 method in the General Settings</source>
         <location filename="../../src/config/shortcutswidget.cpp" line="260"/>
         <source>Capture screen</source>
         <translation>捕获屏幕</translation>
+    </message>
+    <message>
+        <location filename="../../src/config/shortcutswidget.cpp" line="252"/>
+        <location filename="../../src/config/shortcutswidget.cpp" line="261"/>
+        <source>Open AI web chat</source>
+        <translation>打开 AI 网页对话</translation>
     </message>
     <message>
         <location filename="../../src/config/shortcutswidget.cpp" line="253"/>

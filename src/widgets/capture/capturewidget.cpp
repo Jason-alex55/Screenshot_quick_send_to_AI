@@ -140,7 +140,10 @@ CaptureWidget::CaptureWidget(const CaptureRequest& req,
   , m_clipboardWorkaroundDone(false)
 
 {
-    m_undoStack.setUndoLimit(ConfigHandler().undoLimit());
+    // Fixed instead of configurable: the old "Undo limit" spin box was removed
+    // from the settings window (2026-11-17). The key stays registered in the
+    // config schema so existing ini files do not turn into an error state.
+    m_undoStack.setUndoLimit(100);
     m_context.circleCount = 1;
     m_createdMs = QDateTime::currentMSecsSinceEpoch();
 
@@ -1184,6 +1187,15 @@ void CaptureWidget::mousePressEvent(QMouseEvent* e)
     m_mousePressedPos = e->pos();
     m_activeToolOffsetToMouseOnStart = QPoint();
     if (m_colorPicker->isVisible()) {
+        // An open palette must not turn "right click outside" into a no-op:
+        // it closes the palette and arms the same cancel the plain dark area
+        // gets, still finished on release (see mouseReleaseEvent).
+        if (e->button() == Qt::RightButton &&
+            m_selection->getMouseSide(e->pos()) == SelectionWidget::NO_SIDE) {
+            m_colorPicker->hide();
+            m_rightCancelPending = true;
+            return;
+        }
         updateCursor();
         return;
     }
@@ -1195,10 +1207,21 @@ void CaptureWidget::mousePressEvent(QMouseEvent* e)
         if (m_activeTool && m_activeTool->editMode()) {
             return;
         }
+        // Right button is context sensitive: inside the selection it opens the
+        // colour palette, outside it drops the shot (same path as Escape).
+        // Closing the overlay here, on press, would hand the matching release
+        // to the window underneath and pop that window's own context menu
+        // (seen with the desktop). Arm the cancel instead and finish it in
+        // mouseReleaseEvent, which still belongs to the overlay.
+        if (m_selection->getMouseSide(e->pos()) == SelectionWidget::NO_SIDE) {
+            m_rightCancelPending = true;
+            return;
+        }
         showColorPicker(m_mousePressedPos);
         return;
     } else if (e->button() == Qt::LeftButton) {
         m_mouseIsClicked = true;
+        m_rightCancelPending = false;
 
         // Click using a tool excluding tool MOVE
         if (startDrawObjectTool(m_mousePressedPos)) {
@@ -1331,6 +1354,13 @@ void CaptureWidget::mouseMoveEvent(QMouseEvent* e)
 
 void CaptureWidget::mouseReleaseEvent(QMouseEvent* e)
 {
+    // Right button outside the selection: the press only armed this, the shot
+    // is dropped now so the release never reaches the window below.
+    if (e->button() == Qt::RightButton && m_rightCancelPending) {
+        m_rightCancelPending = false;
+        deleteToolWidgetOrClose();
+        return;
+    }
     if (e->button() == Qt::LeftButton && m_colorPicker->isVisible()) {
         // Color picker
         if (m_colorPicker->isVisible() && m_panel->activeLayerIndex() >= 0 &&

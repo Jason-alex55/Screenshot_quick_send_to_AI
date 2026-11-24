@@ -33,6 +33,10 @@ ConfigWindow::ConfigWindow(QWidget* parent)
     auto* layout = new QVBoxLayout(this);
     m_tabWidget = new QTabWidget(this);
     m_tabWidget->tabBar()->setUsesScrollButtons(false);
+    // StyleOverride paints the vertical scrollbar handles inside this window
+    // with rounded corners (QSS would redraw the whole scrollbar and drop the
+    // native arrow buttons).
+    setProperty("roundedScrollbarHandles", true);
 #if defined(Q_OS_MACOS)
     // Fix Qt6 macOS bug where tab pane content renders behind the tab bar
     m_tabWidget->setStyleSheet(
