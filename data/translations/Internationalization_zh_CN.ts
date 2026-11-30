@@ -161,17 +161,7 @@
         <source>Send the screenshot automatically</source>
         <translation>截图发给 AI 后自动发送</translation>
     </message>
-    <message>
-        <location filename="../../src/config/aiconfigwidget.cpp" line="228"/>
-        <source>The screenshot is attached and sent straight away, exactly like pressing the page&apos;s Send button yourself.</source>
-        <translation>截图送进对话框后会立刻按下网页上的发送按钮，等同于你自己点发送。</translation>
-    </message>
-    <message>
-        <location filename="../../src/config/aiconfigwidget.cpp" line="230"/>
-        <source>The screenshot is only attached to the chat box. You press Send in the page after adding a question.</source>
-        <translation>只把截图放进对话框，不自动发送；你补充问题后再自己点发送。</translation>
-    </message>
-    <message>
+            <message>
         <location filename="../../src/config/aiconfigwidget.cpp" line="62"/>
         <source>Question sent with the screenshot</source>
         <translation>随截图一起发送的问题（提示词）</translation>
@@ -181,12 +171,7 @@
         <source>e.g. What is this error about?</source>
         <translation>例如：这个报错是什么意思？</translation>
     </message>
-    <message>
-        <location filename="../../src/config/aiconfigwidget.cpp" line="73"/>
-        <source>A prompt is simply what you want the AI to do. This sentence is typed into the chat box for you every time a screenshot is sent, for example &quot;What is this error about?&quot; or &quot;Clean up this code&quot;. Leave it empty to send the picture on its own.</source>
-        <translation>「提示词」就是你想让 AI 做什么的那句话。每次发截图时，这句话会自动填进对话框，比如“这个报错是什么意思”“帮我把这段代码整理一下”。留空就只发截图。</translation>
-    </message>
-</context>
+    </context>
 <context>
     <name>AiConversationWindow</name>
     <message>

@@ -35,7 +35,6 @@ private:
     // "Send it for me": press the page's own Send control right after the
     // screenshot is attached, instead of leaving it in the composer.
     QCheckBox* m_autoSendCheck = nullptr;
-    QLabel* m_autoSendHint = nullptr;
     // The question typed into the chat box together with every screenshot.
     QLineEdit* m_promptEdit = nullptr;
 };

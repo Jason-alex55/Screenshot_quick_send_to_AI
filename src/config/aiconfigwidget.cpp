@@ -70,22 +70,9 @@ AiConfigWidget::AiConfigWidget(QWidget* parent)
     m_promptEdit->setPlaceholderText(tr("e.g. What is this error about?"));
     sendLayout->addWidget(m_promptEdit);
 
-    // "Prompt" is jargon. Explain it in plain words right where it is typed.
-    auto* promptHint = new QLabel(
-      tr("A prompt is simply what you want the AI to do. This sentence is "
-         "typed into the chat box for you every time a screenshot is sent, "
-         "for example \"What is this error about?\" or \"Clean up this "
-         "code\". Leave it empty to send the picture on its own."),
-      sendGroup);
-    promptHint->setWordWrap(true);
-    sendLayout->addWidget(promptHint);
-
     m_autoSendCheck =
       new QCheckBox(tr("Send the screenshot automatically"), sendGroup);
     sendLayout->addWidget(m_autoSendCheck);
-    m_autoSendHint = new QLabel(sendGroup);
-    m_autoSendHint->setWordWrap(true);
-    sendLayout->addWidget(m_autoSendHint);
     layout->addWidget(sendGroup);
 
     auto* guideButton = new QPushButton(tr("Run the getting-started guide"), this);
@@ -150,12 +137,6 @@ void AiConfigWidget::updateComponents()
     const QSignalBlocker blockAutoSend(m_autoSendCheck);
     m_autoSendCheck->setChecked(autoSend);
     m_promptEdit->setText(ConfigHandler().aiScreenshotPrompt());
-    m_autoSendHint->setText(
-      autoSend
-        ? tr("The screenshot is attached and sent straight away, exactly like "
-             "pressing the page's Send button yourself.")
-        : tr("The screenshot is only attached to the chat box. You press Send "
-             "in the page after adding a question."));
 }
 
 void AiConfigWidget::applyProviderChoice()
