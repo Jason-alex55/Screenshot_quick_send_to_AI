@@ -44,7 +44,7 @@ Qt 6.9 安装目录里的 `qt_zh_CN.qm` 只有 99 字节，是个空壳；真正
 
 ```bash
 "C:/Qt/6.9.3/msvc2022_64/bin/lconvert.exe" \
-  -i build-next/src/Release/translations/Internationalization_zh_CN.qm -o /tmp/verify.ts
+  -i build_newstage/src/Release/translations/Internationalization_zh_CN.qm -o /tmp/verify.ts
 grep -c "AI 对话" /tmp/verify.ts     # 期望 > 0
 ```
 
@@ -53,7 +53,7 @@ grep -c "AI 对话" /tmp/verify.ts     # 期望 > 0
 已验证（2026-11-08）：
 
 - `lrelease` 统计：526 finished / 0 unfinished（原 472 + 新增 54）。
-- `lconvert` 反编译 `build-next/src/Release/translations/Internationalization_zh_CN.qm`，
+- `lconvert` 反编译 `build_newstage/src/Release/translations/Internationalization_zh_CN.qm`，
   能读到 `AIShot AI Chat → AIShot AI 对话` 等新条目。
 - 真机启动 `flameshot.exe full -p <png>`，控制台输出「捕获已保存为 ...」；
   屏幕上的截图冲突提示框为中文，按钮为「是(Y) / 否(N) / 不再询问」——

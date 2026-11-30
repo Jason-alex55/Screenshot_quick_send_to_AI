@@ -1,31 +1,25 @@
 # AIShot 版本文档
 
-> 最后更新：2026-11-24
+> 最后更新：2026-11-30
 > 规则：每达到一个可交付状态，就 `commit` + 打标签 + 快照成品目录。任何时刻都能退回来。
 
-## 版本一览
+## 当前版本
 
-| 版本 | 存档日期 | git 标签 | 分支 | 构建目录 | 可执行快照 | 说明 |
-|---|---|---|---|---|---|---|
-| base | 2026-10-25 | — | `aishot-base` | build-m0 | — | 上游 flameshot 原版 |
-| M1 | 2026-11-05 | — | `aishot-m1` | build-m0 | — | AI 网页版问答初版 |
-| M2 | 2026-11-08 | `aishot-m2-2026-11-08` | `aishot-m1` | build-m2 | — | 截图发 AI、中文界面、截图修复 |
-| M3 | 2026-11-10 | `aishot-m3-2026-11-10` | `aishot-m3` | build-next | — | 浏览标签、贴图窗口控件、多显示器 |
-| 改名版 | 2026-11-15 | `pre-rename-2026-11-15` | `aishot-m4` | build-next | — | 界面可见文案全部改为 AIShot |
-| **M4-final** | **2026-11-24** | **`aishot-m4-2026-11-24`** | `aishot-m4` | build-next（冻结） | `版本存档/AIShot-2026-11-24-m4-final/` | 便携配置、滚动条圆角、撤销固定 100、右键取色/取消、Alt+D |
-| **M4+自动发送** | 2026-11-30 | （未打标签） | **`aishot-m4-autosend`** | **build_newstage** | — | 从 M4-final 拉出。AI 设置页新增「发送」分组：随图附带的提示词 + 「截图发给 AI 后自动发送」 |
-| ~~newstage~~ | 2026-11-24 | （未打标签） | `aishot-newstage` | build_newstage | — | **已弃用（2026-11-30）**。9 站点目录、设置页分组多选、上传控件兜底；多站点分支保留在 git 里，未合并进 M4 线 |
+| 项 | 值 |
+|---|---|
+| 内容 | M4 + 自动发送 / 提示词 / 预设配色 / 主色-对比色互用 |
+| 分支 | `aishot-m4-autosend` |
+| 构建目录 | `build_newstage` |
+| 成品目录 | `build_final`（日常双击这里） |
+| 日期 | 2026-11-30 |
 
-## 当前开发约定
+**2026-11-30 按要求清理过：** `版本存档/`、`releases/`、两个 `AIShot-便携版-*.zip` 及其解包目录、
+`build-next`、`build-m2`、`build-m0`、`build_final_newstage` 全部删除（约 1.05 GB）；
+旧分支（`aishot-base` / `aishot-m1` / `aishot-m3` / `aishot-m4` / `aishot-newstage`）与旧标签
+（`aishot-m2-2026-11-08` / `aishot-m3-2026-11-10` / `aishot-m4-2026-11-24` / `pre-rename-2026-11-15`）
+也一并删除。代码历史仍在 git 对象里（当前分支的祖先链），但已经没有标签可以用。
 
-- 开发分支：`aishot-m4-autosend`（2026-11-30 从 `aishot-m4-2026-11-24` 拉出）
-- 构建目录：`build_newstage`（当前源码就是 M4 线，直接在这里编）
-- 成品目录：`build_final`（日常双击的地方，改完必须同步 exe 与 `translations/*.qm`）
-- `build_final_newstage`：多站点分支的成品备份，暂时留着；那条线已弃用
-- `build-next` 已冻结为 M4-final 的构建目录，不再往里编译
-- `aishot-newstage` 分支保留（9 站点目录、上传兜底），但不再往里开发
-
-编译命令：
+## 编译
 
 ```bash
 cd /path/to/aishot
@@ -37,13 +31,18 @@ cp build_newstage/src/Release/AIShot.exe build_final/AIShot.exe
 cp build_newstage/src/Release/translations/*.qm build_final/translations/
 ```
 
+改完必须同步 **exe 和 qm**：只换 exe 的话，新加的界面文案会显示英文。
+
 ### 如果 build_newstage 被误删，怎么重建
 
-依赖（QtColorWidgets / KDSingleApplication / QHotkey）已从 `build-next/_deps` 拷过来，配合 `FETCHCONTENT_FULLY_DISCONNECTED=ON` 可以完全离线 configure：
+第三方依赖（QtColorWidgets / KDSingleApplication / QHotkey）现在只存在于
+`build_newstage/_deps` 里（旧的 `build-next` 已删除）。重建时从它自举：
 
 ```bash
 cd /path/to/aishot
-mkdir -p build_newstage && cp -r build-next/_deps build_newstage/_deps
+cp -r build_newstage/_deps /tmp/aishot_deps
+rm -rf build_newstage
+mkdir -p build_newstage && cp -r /tmp/aishot_deps build_newstage/_deps
 rm -rf build_newstage/_deps/*-subbuild build_newstage/_deps/*-build
 "/c/Program Files (x86)/Microsoft Visual Studio/2022/BuildTools/Common7/IDE/CommonExtensions/Microsoft/CMake/CMake/bin/cmake.exe" \
   -S . -B build_newstage -G "Visual Studio 17 2022" -A x64 \
@@ -56,48 +55,33 @@ rm -rf build_newstage/_deps/*-subbuild build_newstage/_deps/*-build
 
 ## 怎么退档
 
-### 方式 A：只想拿回能跑的旧版程序（最快，10 秒）
+现在没有现成的成品快照，只能靠 git：
 
 ```bash
 cd /path/to/aishot
-cp -r "版本存档/AIShot-2026-11-24-m4-final/"* flameshot/build_final/
+git log --oneline             # 找目标提交
+git checkout <sha>            # 临时切过去（detached HEAD）
+# 用 build_newstage 重编，产物就是那个提交的行为
+git checkout aishot-m4-autosend
 ```
 
-覆盖后直接双击 `flameshot/build_final/AIShot.exe`，就是 M4-final 的行为。
-
-### 方式 B：代码回退到某个标签（排查/对照用）
-
-```bash
-cd /path/to/aishot
-git stash                                  # 有未提交改动时先收起来
-git checkout aishot-m4-2026-11-24          # 临时切到存档点
-# 需要重编就用 build_newstage（编译的是当前 checkout 的源码）
-git checkout aishot-newstage               # 回开发线
-git stash pop                              # 取回刚才的改动
-```
-
-### 方式 C：彻底放弃 newstage 的改动，回到 M4-final
-
-```bash
-cd /path/to/aishot
-git checkout aishot-newstage
-git reset --hard aishot-m4-2026-11-24
-```
-
-执行前确认没有想保留的改动；`reset --hard` 不可撤销。
+`build_newstage` 的缓存是按当前源码树配置的；切到结构差很远的旧提交时，建议照上面「重建」
+一节重新 configure 一次，免得残留的源码列表和 CMakeLists 对不上。
 
 ## 打新存档的流程
 
 1. 编译通过、功能验证完
 2. `git add -A && git commit -m "..."`（提交信息写清改了什么）
-3. `git tag aishot-<阶段>-<日期>`（例：`aishot-newstage-2026-12-05`）
+3. `git tag aishot-<阶段>-<日期>`
 4. 同步 `build_final` 的 exe 与 qm
-5. `cp -r build_final "版本存档/AIShot-<日期>-<阶段>-final"` 并删掉里面的 `*.bak.exe` / `aishot.ini`
-6. 在本文档「版本一览」补一行
+5. 需要给别人时再打便携包（见下）
 
 ## 便携版产物
 
-| 文件 | 日期 | 对应版本 |
-|---|---|---|
-| `AIShot-便携版-2026-11-15.zip` | 2026-11-15 | 改名版（M4 中途） |
-| `AIShot-便携版-2026-11-18.zip` | 2026-11-18 | M4-final 行为一致（md5 `598db1a6…`） |
+2026-11-30 清理后**当前没有任何打包产物**。需要时按老流程现打：
+
+- 绿色包：`build_final` 去 `*bak*` + VC143.CRT x64 release 的 `msvcp140*/vcruntime140*` + GPL LICENSE
+  + 使用说明 + **`portable.flag`**（缺了会读写 `%APPDATA%` 配置、新文件夹不弹使用引导）
+- WebView2Loader 是静态链接，不随包；目标机需要 WebView2 运行时
+- 打 zip 用 Python zipfile，中文文件名带 UTF-8 标志
+- 安装包：`packaging/win-installer/aishot.nsi` + `tools/nsis-3.11/makensis.exe`
