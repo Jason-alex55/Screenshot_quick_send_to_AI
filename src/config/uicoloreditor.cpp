@@ -39,6 +39,7 @@ const PresetPair kPresetPairs[] = {
     { "#E3ADBF", "#43454A" },
     { "#000000", "#50C4D3" },
     { "#6F3B57", "#11599D" },
+    { "#012DA6", "#FBD53C" },
 };
 // clang-format on
 
