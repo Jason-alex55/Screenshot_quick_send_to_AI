@@ -3,16 +3,25 @@
 
 #pragma once
 
-#include <QTabWidget>
+#include <QStringList>
+#include <QVector>
+#include <QWidget>
+
+class QBoxLayout;
+class QButtonGroup;
+class QStackedWidget;
+class QToolButton;
+class QVBoxLayout;
 
 class FileNameEditor;
 class ShortcutsWidget;
 class GeneralConf;
 class AiConfigWidget;
-class QFileSystemWatcher;
 class VisualsEditor;
-class QWidget;
 
+// Settings shell: a coloured sidebar on the left, one scrolling page on the
+// right. The palette comes from General/uiColor + General/contrastUiColor, so
+// the dialog looks like the capture toolbar it configures.
 class ConfigWindow : public QWidget
 {
     Q_OBJECT
@@ -23,25 +32,28 @@ signals:
     void updateChildren();
 
 protected:
-    void keyPressEvent(QKeyEvent*);
+    void keyPressEvent(QKeyEvent* event) override;
 
 private:
-    QTabWidget* m_tabWidget;
+    QStackedWidget* m_stack = nullptr;
+    QButtonGroup* m_navGroup = nullptr;
+    QVBoxLayout* m_navLayout = nullptr;
+    QVector<QToolButton*> m_navButtons;
+    QStringList m_navIcons;
 
-    FileNameEditor* m_filenameEditor;
-    QWidget* m_filenameEditorTab;
+    FileNameEditor* m_filenameEditor = nullptr;
+    ShortcutsWidget* m_shortcuts = nullptr;
+    GeneralConf* m_generalConfig = nullptr;
+    VisualsEditor* m_visuals = nullptr;
+    AiConfigWidget* m_aiConfig = nullptr;
 
-    ShortcutsWidget* m_shortcuts;
-    QWidget* m_shortcutsTab;
-
-    GeneralConf* m_generalConfig;
-    QWidget* m_generalConfigTab;
-
-    VisualsEditor* m_visuals;
-    QWidget* m_visualsTab;
-
-    AiConfigWidget* m_aiConfig;
-    QWidget* m_aiConfigTab;
-
-    void initErrorIndicator(QWidget* tab, QWidget* widget);
+    QWidget* buildSidebar();
+    int addPage(const QString& title,
+                const QString& subtitle,
+                const QString& iconName,
+                QWidget* content);
+    void initErrorIndicator(QWidget* page,
+                            QBoxLayout* pageLayout,
+                            QWidget* content);
+    void applyTheme();
 };

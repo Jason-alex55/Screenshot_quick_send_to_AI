@@ -13,6 +13,7 @@ target_sources(
           filenameeditor.cpp
           generalconf.cpp
           setshortcutwidget.cpp
+          settingsswitch.cpp
           shortcutswidget.cpp
           strftimechooserwidget.cpp
           styleoverride.cpp

@@ -6,6 +6,8 @@
 #include <QScrollArea>
 #include <QWidget>
 
+class QBoxLayout;
+
 class QVBoxLayout;
 class QCheckBox;
 class QPushButton;
@@ -71,6 +73,12 @@ private slots:
 #endif
 
 private:
+    QBoxLayout* m_sectionLayout = nullptr;
+
+    void beginSection(const QString& title);
+    void addRow(QWidget* widget);
+    void addRow(QLayout* layout);
+
     const QString chooseFolder(const QString& currentPath = "");
     // Folder shown next to the rope switch, with the Pictures/AIShot default
     // filled in so the user never sees an empty box.

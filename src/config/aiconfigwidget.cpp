@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 AIShot Contributors
 
 #include "aiconfigwidget.h"
+#include "settingsswitch.h"
 
 #include "core/flameshot.h"
 #include "utils/confighandler.h"
@@ -71,12 +72,17 @@ AiConfigWidget::AiConfigWidget(QWidget* parent)
     sendLayout->addWidget(m_promptEdit);
 
     m_autoSendCheck =
-      new QCheckBox(tr("Send the screenshot automatically"), sendGroup);
+      new SettingsSwitch(tr("Send the screenshot automatically"), sendGroup);
     sendLayout->addWidget(m_autoSendCheck);
     layout->addWidget(sendGroup);
 
-    auto* guideButton = new QPushButton(tr("Run the getting-started guide"), this);
-    layout->addWidget(guideButton);
+    auto* guideButton =
+      new QPushButton(tr("Run the getting-started guide"), this);
+    guideButton->setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Fixed);
+    auto* guideRow = new QHBoxLayout();
+    guideRow->addWidget(guideButton);
+    guideRow->addStretch();
+    layout->addLayout(guideRow);
     layout->addStretch(1);
 
     connect(m_deepSeekRadio, &QRadioButton::toggled, this, [this](bool checked) {

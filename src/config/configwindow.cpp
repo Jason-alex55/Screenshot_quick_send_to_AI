@@ -7,104 +7,100 @@
 #include "config/filenameeditor.h"
 #include "config/generalconf.h"
 #include "config/shortcutswidget.h"
+#include "config/uicoloreditor.h"
 #include "config/visualseditor.h"
 #include "utils/colorutils.h"
 #include "utils/confighandler.h"
 #include "utils/globalvalues.h"
 #include "utils/pathinfo.h"
 
-#include <QApplication>
-#include <QDialogButtonBox>
-#include <QFileSystemWatcher>
+#include <QButtonGroup>
+#include <QFile>
+#include <QHBoxLayout>
 #include <QIcon>
 #include <QKeyEvent>
 #include <QLabel>
-#include <QSizePolicy>
-#include <QTabBar>
-#include <QTextStream>
+#include <QPushButton>
+#include <QScrollArea>
+#include <QStackedWidget>
+#include <QToolButton>
 #include <QVBoxLayout>
 
-// ConfigWindow contains the menus where you can configure the application
+namespace {
+constexpr int kSidebarWidth = 218;
+
+QString foregroundFor(const QColor& background)
+{
+    return ColorUtils::colorIsDark(background) ? QStringLiteral("#ffffff")
+                                               : QStringLiteral("#14161a");
+}
+
+QString translucent(const QColor& color, int alpha)
+{
+    return QStringLiteral("rgba(%1, %2, %3, %4)")
+      .arg(color.red())
+      .arg(color.green())
+      .arg(color.blue())
+      .arg(alpha);
+}
+
+QColor inkFor(const QColor& background)
+{
+    return ColorUtils::colorIsDark(background) ? QColor(255, 255, 255)
+                                               : QColor(20, 22, 26);
+}
+} // namespace
 
 ConfigWindow::ConfigWindow(QWidget* parent)
   : QWidget(parent)
 {
-    // We wrap QTabWidget in a QWidget because of a Qt bug
-    auto* layout = new QVBoxLayout(this);
-    m_tabWidget = new QTabWidget(this);
-    m_tabWidget->tabBar()->setUsesScrollButtons(false);
-    // StyleOverride paints the vertical scrollbar handles inside this window
-    // with rounded corners (QSS would redraw the whole scrollbar and drop the
-    // native arrow buttons).
-    setProperty("roundedScrollbarHandles", true);
-#if defined(Q_OS_MACOS)
-    // Fix Qt6 macOS bug where tab pane content renders behind the tab bar
-    m_tabWidget->setStyleSheet(
-      "QTabWidget::pane { border-top: 2px solid palette(mid); }");
-#endif
-    layout->addWidget(m_tabWidget);
-
     setAttribute(Qt::WA_DeleteOnClose);
     setWindowIcon(QIcon(GlobalValues::iconPath()));
     setWindowTitle(tr("Configuration"));
+    setObjectName(QStringLiteral("settingsRoot"));
+    resize(1000, 680);
+    setMinimumSize(860, 560);
 
-    connect(ConfigHandler::getInstance(),
-            &ConfigHandler::fileChanged,
-            this,
-            &ConfigWindow::updateChildren);
+    auto* root = new QHBoxLayout(this);
+    root->setContentsMargins(0, 0, 0, 0);
+    root->setSpacing(0);
+    root->addWidget(buildSidebar());
 
-    QColor background = this->palette().window().color();
-    bool isDark = ColorUtils::colorIsDark(background);
-    QString modifier =
-      isDark ? PathInfo::whiteIconPath() : PathInfo::blackIconPath();
+    m_stack = new QStackedWidget(this);
+    root->addWidget(m_stack, 1);
 
-    // general
     m_generalConfig = new GeneralConf();
-    m_generalConfigTab = new QWidget();
-    auto* generalConfigLayout = new QVBoxLayout(m_generalConfigTab);
-    m_generalConfigTab->setLayout(generalConfigLayout);
-    generalConfigLayout->addWidget(m_generalConfig);
-    m_tabWidget->addTab(
-      m_generalConfigTab, QIcon(modifier + "config.svg"), tr("General"));
+    addPage(tr("General"),
+            tr("Startup, capture behaviour and the configuration file."),
+            QStringLiteral("config.svg"),
+            m_generalConfig);
 
-    // visuals
     m_visuals = new VisualsEditor();
-    m_visualsTab = new QWidget();
-    auto* visualsLayout = new QVBoxLayout(m_visualsTab);
-    m_visualsTab->setLayout(visualsLayout);
-    visualsLayout->addWidget(m_visuals);
-    m_tabWidget->addTab(
-      m_visualsTab, QIcon(modifier + "graphics.svg"), tr("Interface"));
+    addPage(tr("Interface"),
+            tr("Colours, toolbar buttons and how dark the area outside the "
+               "selection gets."),
+            QStringLiteral("graphics.svg"),
+            m_visuals);
 
-    // filename
     m_filenameEditor = new FileNameEditor();
-    m_filenameEditorTab = new QWidget();
-    auto* filenameEditorLayout = new QVBoxLayout(m_filenameEditorTab);
-    m_filenameEditorTab->setLayout(filenameEditorLayout);
-    filenameEditorLayout->addWidget(m_filenameEditor);
-    m_tabWidget->addTab(m_filenameEditorTab,
-                        QIcon(modifier + "name_edition.svg"),
-                        tr("Filename Editor"));
+    addPage(tr("Filename"),
+            tr("How saved captures are named."),
+            QStringLiteral("name_edition.svg"),
+            m_filenameEditor);
 
-    // shortcuts
     m_shortcuts = new ShortcutsWidget();
-    m_shortcutsTab = new QWidget();
-    auto* shortcutsLayout = new QVBoxLayout(m_shortcutsTab);
-    m_shortcutsTab->setLayout(shortcutsLayout);
-    shortcutsLayout->addWidget(m_shortcuts);
-    m_tabWidget->addTab(
-      m_shortcutsTab, QIcon(modifier + "shortcut.svg"), tr("Shortcuts"));
+    addPage(tr("Shortcuts"),
+            tr("Click a key combination on the right to record a new one."),
+            QStringLiteral("shortcut.svg"),
+            m_shortcuts);
 
-    // AI (API key + web sign-in)
     m_aiConfig = new AiConfigWidget();
-    m_aiConfigTab = new QWidget();
-    auto* aiConfigLayout = new QVBoxLayout(m_aiConfigTab);
-    m_aiConfigTab->setLayout(aiConfigLayout);
-    aiConfigLayout->addWidget(m_aiConfig);
-    m_tabWidget->addTab(
-      m_aiConfigTab, QIcon(modifier + "config.svg"), tr("AI"));
+    addPage(tr("AI"),
+            tr("Which web AI receives the screenshot, and what is sent with "
+               "it."),
+            QStringLiteral("auto-awesome.svg"),
+            m_aiConfig);
 
-    // connect update sigslots
     connect(this,
             &ConfigWindow::updateChildren,
             m_filenameEditor,
@@ -121,67 +117,225 @@ ConfigWindow::ConfigWindow(QWidget* parent)
             &ConfigWindow::updateChildren,
             m_aiConfig,
             &AiConfigWidget::updateComponents);
-
-    // Error indicator (this must come last)
-    initErrorIndicator(m_visualsTab, m_visuals);
-    initErrorIndicator(m_filenameEditorTab, m_filenameEditor);
-    initErrorIndicator(m_generalConfigTab, m_generalConfig);
-    initErrorIndicator(m_shortcutsTab, m_shortcuts);
-}
-
-void ConfigWindow::keyPressEvent(QKeyEvent* e)
-{
-    if (e->key() == Qt::Key_Escape) {
-        close();
-    }
-}
-
-void ConfigWindow::initErrorIndicator(QWidget* tab, QWidget* widget)
-{
-    auto* label = new QLabel(tab);
-    auto* btnResolve = new QPushButton(tr("Resolve"), tab);
-    auto* btnLayout = new QHBoxLayout();
-
-    // Set up label
-    label->setText(tr(
-      "<b>Configuration file has errors. Resolve them before continuing.</b>"));
-    label->setStyleSheet(QStringLiteral(":disabled { color: %1; }")
-                           .arg(qApp->palette().color(QPalette::Text).name()));
-    label->setVisible(ConfigHandler().hasError());
-
-    // Set up "Show errors" button
-    btnResolve->setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Fixed);
-    btnLayout->addWidget(btnResolve);
-    btnResolve->setVisible(ConfigHandler().hasError());
-
-    widget->setEnabled(!ConfigHandler().hasError());
-
-    // Add label and button to the parent widget's layout
-    auto* layout = static_cast<QBoxLayout*>(tab->layout());
-    if (layout != nullptr) {
-        layout->insertWidget(0, label);
-        layout->insertLayout(1, btnLayout);
-    } else {
-        widget->layout()->addWidget(label);
-        widget->layout()->addWidget(btnResolve);
-    }
-
-    // Sigslots
-    connect(
-      ConfigHandler::getInstance(), &ConfigHandler::error, widget, [=, this]() {
-          widget->setEnabled(false);
-          label->show();
-          btnResolve->show();
-      });
     connect(ConfigHandler::getInstance(),
-            &ConfigHandler::errorResolved,
-            widget,
-            [=]() {
-                widget->setEnabled(true);
-                label->hide();
-                btnResolve->hide();
+            &ConfigHandler::fileChanged,
+            this,
+            &ConfigWindow::updateChildren);
+
+    connect(m_stack,
+            &QStackedWidget::currentChanged,
+            this,
+            [this](int index) {
+                if (index >= 0 && index < m_navButtons.size()) {
+                    m_navButtons.at(index)->setChecked(true);
+                }
             });
-    connect(btnResolve, &QPushButton::clicked, this, [this]() {
+
+    // Picking a preset recolours the toolbar *and* this dialog, live.
+    connect(m_visuals->colorEditor(),
+            &UIcolorEditor::colorsChanged,
+            this,
+            &ConfigWindow::applyTheme);
+
+    applyTheme();
+
+    if (!m_navButtons.isEmpty()) {
+        m_navButtons.first()->setChecked(true);
+    }
+    m_stack->setCurrentIndex(0);
+}
+
+QWidget* ConfigWindow::buildSidebar()
+{
+    auto* side = new QWidget(this);
+    side->setObjectName(QStringLiteral("settingsSidebar"));
+    side->setFixedWidth(kSidebarWidth);
+
+    auto* layout = new QVBoxLayout(side);
+    layout->setContentsMargins(10, 14, 10, 12);
+    layout->setSpacing(2);
+
+    auto* brand = new QWidget(side);
+    auto* brandLayout = new QHBoxLayout(brand);
+    brandLayout->setContentsMargins(8, 2, 8, 16);
+    brandLayout->setSpacing(9);
+
+    auto* mark = new QLabel(brand);
+    mark->setPixmap(QPixmap(QStringLiteral(":/img/app/flameshot.png"))
+                      .scaled(26,
+                              26,
+                              Qt::KeepAspectRatio,
+                              Qt::SmoothTransformation));
+    mark->setFixedSize(26, 26);
+    brandLayout->addWidget(mark);
+
+    auto* textColumn = new QVBoxLayout();
+    textColumn->setSpacing(0);
+    auto* name = new QLabel(QStringLiteral("AIShot"), brand);
+    name->setObjectName(QStringLiteral("settingsBrand"));
+    auto* tagline = new QLabel(tr("Screenshots · AI chat"), brand);
+    tagline->setObjectName(QStringLiteral("settingsBrandSub"));
+    textColumn->addWidget(name);
+    textColumn->addWidget(tagline);
+    brandLayout->addLayout(textColumn);
+    brandLayout->addStretch();
+    layout->addWidget(brand);
+
+    m_navGroup = new QButtonGroup(this);
+    m_navGroup->setExclusive(true);
+    m_navLayout = new QVBoxLayout();
+    m_navLayout->setContentsMargins(0, 0, 0, 0);
+    m_navLayout->setSpacing(2);
+    layout->addLayout(m_navLayout);
+    layout->addStretch();
+
+    auto* footer = new QLabel(QStringLiteral("2026-11-30"), side);
+    footer->setObjectName(QStringLiteral("settingsFoot"));
+    footer->setContentsMargins(8, 0, 0, 0);
+    layout->addWidget(footer);
+
+    return side;
+}
+
+int ConfigWindow::addPage(const QString& title,
+                          const QString& subtitle,
+                          const QString& iconName,
+                          QWidget* content)
+{
+    auto* page = new QWidget(m_stack);
+    auto* pageLayout = new QVBoxLayout(page);
+    pageLayout->setContentsMargins(26, 22, 22, 14);
+    pageLayout->setSpacing(2);
+
+    auto* titleLabel = new QLabel(title, page);
+    titleLabel->setObjectName(QStringLiteral("pageTitle"));
+    pageLayout->addWidget(titleLabel);
+
+    auto* subtitleLabel = new QLabel(subtitle, page);
+    subtitleLabel->setObjectName(QStringLiteral("pageSub"));
+    subtitleLabel->setWordWrap(true);
+    pageLayout->addWidget(subtitleLabel);
+    pageLayout->addSpacing(8);
+
+    auto* scroll = new QScrollArea(page);
+    scroll->setObjectName(QStringLiteral("pageScroll"));
+    scroll->setFrameShape(QFrame::NoFrame);
+    scroll->setWidgetResizable(true);
+    scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+
+    auto* holder = new QWidget(scroll);
+    auto* holderLayout = new QVBoxLayout(holder);
+    holderLayout->setContentsMargins(0, 0, 8, 0);
+    holderLayout->setSpacing(0);
+    content->setParent(holder);
+    holderLayout->addWidget(content);
+    holderLayout->addStretch();
+    scroll->setWidget(holder);
+    pageLayout->addWidget(scroll, 1);
+
+    const int index = m_stack->addWidget(page);
+
+    initErrorIndicator(page, pageLayout, content);
+
+    auto* button = new QToolButton(page);
+    button->setText(title);
+    button->setCheckable(true);
+    button->setAutoRaise(true);
+    button->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    button->setIconSize(QSize(16, 16));
+    button->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    button->setCursor(Qt::PointingHandCursor);
+    m_navGroup->addButton(button, index);
+    m_navLayout->addWidget(button);
+    m_navButtons.append(button);
+    m_navIcons.append(iconName);
+
+    connect(button, &QToolButton::clicked, this, [this, index]() {
+        m_stack->setCurrentIndex(index);
+    });
+
+    return index;
+}
+
+void ConfigWindow::initErrorIndicator(QWidget* page,
+                                      QBoxLayout* pageLayout,
+                                      QWidget* content)
+{
+    auto* label = new QLabel(page);
+    label->setText(tr("<b>The configuration file has errors. Resolve them "
+                      "before continuing.</b>"));
+    label->setWordWrap(true);
+
+    auto* resolve = new QPushButton(tr("Resolve"), page);
+    resolve->setProperty("primary", true);
+    resolve->setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Fixed);
+    connect(resolve, &QPushButton::clicked, this, [this]() {
         ConfigResolver().exec();
     });
+
+    auto* row = new QWidget(page);
+    auto* rowLayout = new QHBoxLayout(row);
+    rowLayout->setContentsMargins(0, 0, 0, 0);
+    rowLayout->addWidget(label, 1);
+    rowLayout->addWidget(resolve, 0, Qt::AlignTop);
+    row->setVisible(ConfigHandler().hasError());
+    pageLayout->addWidget(row);
+
+    content->setEnabled(!ConfigHandler().hasError());
+
+    connect(ConfigHandler::getInstance(),
+            &ConfigHandler::error,
+            content,
+            [content, row]() {
+                content->setEnabled(false);
+                row->show();
+            });
+    connect(ConfigHandler::getInstance(),
+            &ConfigHandler::errorResolved,
+            content,
+            [content, row]() {
+                content->setEnabled(true);
+                row->hide();
+            });
+}
+
+void ConfigWindow::applyTheme()
+{
+    ConfigHandler config;
+    const QColor main = config.uiColor();
+    const QColor contrast = config.contrastUiColor();
+    const QColor accent =
+      ColorUtils::colorIsDark(main) || main.lightness() < 205 ? main : contrast;
+
+    QFile file(QStringLiteral(":/settings.qss"));
+    if (file.open(QIODevice::ReadOnly)) {
+        const QColor navInk = inkFor(contrast);
+        QString sheet = QString::fromUtf8(file.readAll());
+        sheet.replace(QStringLiteral("%MAIN%"), main.name());
+        sheet.replace(QStringLiteral("%CONTRAST%"), contrast.name());
+        sheet.replace(QStringLiteral("%ACCENT%"), accent.name());
+        sheet.replace(QStringLiteral("%ON_MAIN%"), foregroundFor(main));
+        sheet.replace(QStringLiteral("%ON_CONTRAST%"), foregroundFor(contrast));
+        sheet.replace(QStringLiteral("%ON_ACCENT%"), foregroundFor(accent));
+        sheet.replace(QStringLiteral("%NAV_TEXT%"), translucent(navInk, 196));
+        sheet.replace(QStringLiteral("%NAV_SUB%"), translucent(navInk, 140));
+        sheet.replace(QStringLiteral("%NAV_HOVER%"), translucent(navInk, 22));
+        setStyleSheet(sheet);
+    }
+
+    const QString prefix = ColorUtils::colorIsDark(contrast)
+                             ? PathInfo::whiteIconPath()
+                             : PathInfo::blackIconPath();
+    for (int i = 0; i < m_navButtons.size() && i < m_navIcons.size(); ++i) {
+        m_navButtons.at(i)->setIcon(QIcon(prefix + m_navIcons.at(i)));
+    }
+}
+
+void ConfigWindow::keyPressEvent(QKeyEvent* event)
+{
+    if (event->key() == Qt::Key_Escape) {
+        close();
+        return;
+    }
+    QWidget::keyPressEvent(event);
 }

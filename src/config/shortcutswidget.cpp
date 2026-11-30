@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2020 Yurii Puchkov at Namecheap & Contributors
 
 #include "shortcutswidget.h"
+#include "settingsswitch.h"
 #include "config/setshortcutwidget.h"
 #include "core/qguiappcurrentscreen.h"
 #include "tools/capturetool.h"
@@ -39,7 +40,7 @@ ShortcutsWidget::ShortcutsWidget(QWidget* parent)
     move(position.topLeft());
 
     m_layout = new QVBoxLayout(this);
-    m_layout->setAlignment(Qt::AlignHCenter | Qt::AlignVCenter);
+    m_layout->setAlignment(Qt::AlignTop);
 
 #if defined(Q_OS_WIN)
     checkPrintScreenForcesSnipping();
@@ -64,6 +65,7 @@ void ShortcutsWidget::initInfoTable()
     m_table = new QTableWidget(this);
     m_table->setToolTip(tr("Available shortcuts in the screen capture mode."));
 
+    m_table->setMinimumHeight(360);
     m_layout->addWidget(m_table);
 
     m_table->setColumnCount(2);
@@ -361,7 +363,7 @@ bool ShortcutsWidget::disablePrintScreenKeyForSnipping()
 void ShortcutsWidget::initMsScreenclipCheckbox()
 {
     m_registerMsScreenclip =
-      new QCheckBox(tr("Register AIShot as MS-SCREENCLIP application "
+      new SettingsSwitch(tr("Register AIShot as MS-SCREENCLIP application "
                        "(administrator privileges required)"),
                     this);
     m_registerMsScreenclip->setToolTip(

@@ -6,6 +6,7 @@
 #include "utils/confighandler.h"
 #include "utils/filenamehandler.h"
 
+#include <QGroupBox>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
@@ -22,20 +23,35 @@ FileNameEditor::FileNameEditor(QWidget* parent)
 void FileNameEditor::initLayout()
 {
     m_layout = new QVBoxLayout(this);
-    auto* infoLabel = new QLabel(tr("Edit the name of your captures:"), this);
+    m_layout->setContentsMargins(0, 0, 0, 0);
+    m_layout->setSpacing(0);
+
+    auto* card = new QGroupBox(tr("Name pattern"), this);
+    auto* cardLayout = new QVBoxLayout(card);
+
+    auto* infoLabel = new QLabel(tr("Edit the name of your captures:"), card);
     infoLabel->setFixedHeight(20);
-    m_layout->addWidget(infoLabel);
-    m_layout->addWidget(m_helperButtons);
-    m_layout->addWidget(new QLabel(tr("Edit:")));
-    m_layout->addWidget(m_nameEditor);
-    m_layout->addWidget(new QLabel(tr("Preview:")));
-    m_layout->addWidget(m_outputLabel);
+    cardLayout->addWidget(infoLabel);
+    cardLayout->addWidget(m_helperButtons);
+    cardLayout->addWidget(new QLabel(tr("Edit:"), card));
+    cardLayout->addWidget(m_nameEditor);
+    cardLayout->addWidget(new QLabel(tr("Preview:"), card));
+    cardLayout->addWidget(m_outputLabel);
 
     auto* horizLayout = new QHBoxLayout();
     horizLayout->addWidget(m_saveButton);
     horizLayout->addWidget(m_resetButton);
     horizLayout->addWidget(m_clearButton);
-    m_layout->addLayout(horizLayout);
+    horizLayout->addStretch();
+    cardLayout->addLayout(horizLayout);
+
+    m_layout->addWidget(card);
+
+    // The strftime helper is a grid of buttons; without a cap each one grows
+    // to a third of the window and the page looks like a keyboard.
+    for (auto* button : m_helperButtons->findChildren<QPushButton*>()) {
+        button->setMaximumWidth(210);
+    }
 }
 
 void FileNameEditor::initWidgets()

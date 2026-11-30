@@ -4,7 +4,6 @@
 #pragma once
 
 #include <QComboBox>
-#include <QTabWidget>
 #include <QWidget>
 
 class ExtendedSlider;
@@ -19,19 +18,16 @@ class VisualsEditor : public QWidget
 public:
     explicit VisualsEditor(QWidget* parent = nullptr);
 
+    UIcolorEditor* colorEditor() const { return m_colorEditor; }
+
 public slots:
     void updateComponents();
 
 private:
     QVBoxLayout* m_layout;
 
-    QTabWidget* m_tabWidget;
-
-    UIcolorEditor* m_colorEditor;
-    QWidget* m_colorEditorTab;
-
-    ColorPickerEditor* m_colorpickerEditor;
-    QWidget* m_colorpickerEditorTab;
+    UIcolorEditor* m_colorEditor = nullptr;
+    ColorPickerEditor* m_colorpickerEditor = nullptr;
 
     ButtonListView* m_buttonList;
     ExtendedSlider* m_opacitySlider;

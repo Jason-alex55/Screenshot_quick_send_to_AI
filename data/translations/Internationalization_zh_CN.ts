@@ -4,12 +4,12 @@
 <context>
     <name>AISearchTool</name>
     <message>
-        <location filename="../../src/tools/aisearch/aisearchtool.cpp" line="25"/>
+        <location filename="../../src/tools/aisearch/aisearchtool.cpp" line="+25"/>
         <source>AI Search</source>
         <translation>AI 搜索</translation>
     </message>
     <message>
-        <location filename="../../src/tools/aisearch/aisearchtool.cpp" line="35"/>
+        <location line="+10"/>
         <source>Analyze the screenshot with AI</source>
         <translation>用 AI 分析截图</translation>
     </message>
@@ -36,12 +36,12 @@
 <context>
     <name>AcceptTool</name>
     <message>
-        <location filename="../../src/tools/accept/accepttool.cpp" line="31"/>
+        <location filename="../../src/tools/accept/accepttool.cpp" line="+31"/>
         <source>Accept</source>
         <translation>接受</translation>
     </message>
     <message>
-        <location filename="../../src/tools/accept/accepttool.cpp" line="41"/>
+        <location line="+10"/>
         <source>Accept the capture</source>
         <translation>接受捕获的截图</translation>
     </message>
@@ -113,136 +113,136 @@
         <translation type="vanished">接口地址必须是纯 HTTPS 端点，不能包含用户信息或查询参数，例如 https://api.deepseek.com。未保存。</translation>
     </message>
     <message>
-        <location filename="../../src/config/aiconfigwidget.cpp" line="30"/>
+        <location filename="../../src/config/aiconfigwidget.cpp" line="+33"/>
         <source>&lt;b&gt;AI service&lt;/b&gt; — every screenshot is sent to the service selected below. AIShot uses the official web pages, so you sign in once and the session is reused for the following captures.</source>
         <translation>&lt;b&gt;AI 服务&lt;/b&gt; — 每张截图都会发送到下面选中的服务。AIShot 使用官方网页版，登录一次后，后续截图都会复用这个会话。</translation>
     </message>
     <message>
-        <location filename="../../src/config/aiconfigwidget.cpp" line="37"/>
+        <location line="+7"/>
         <source>Default service</source>
         <translation>默认服务</translation>
     </message>
     <message>
-        <location filename="../../src/config/aiconfigwidget.cpp" line="40"/>
+        <location line="+3"/>
         <source>DeepSeek</source>
         <translation>DeepSeek</translation>
     </message>
     <message>
-        <location filename="../../src/config/aiconfigwidget.cpp" line="41"/>
-        <location filename="../../src/config/aiconfigwidget.cpp" line="98"/>
-        <location filename="../../src/config/aiconfigwidget.cpp" line="111"/>
+        <location line="+1"/>
+        <location line="+91"/>
+        <location line="+18"/>
         <source>Doubao (豆包)</source>
         <translation>豆包</translation>
     </message>
     <message>
-        <location filename="../../src/config/aiconfigwidget.cpp" line="57"/>
+        <location line="-73"/>
         <source>Run the getting-started guide</source>
         <translation>重新运行使用引导</translation>
     </message>
     <message>
-        <location filename="../../src/config/aiconfigwidget.cpp" line="99"/>
-        <location filename="../../src/config/aiconfigwidget.cpp" line="113"/>
+        <location line="+56"/>
+        <location line="+19"/>
         <source>Open %1 and sign in</source>
         <translation>打开 %1 并登录</translation>
     </message>
     <message>
-        <location filename="../../src/config/aiconfigwidget.cpp" line="101"/>
-        <location filename="../../src/config/aiconfigwidget.cpp" line="115"/>
+        <location line="-17"/>
+        <location line="+19"/>
         <source>Screenshots currently go to %1. Open the page once to sign in; later captures reuse the same session.</source>
         <translation>截图当前发送到 %1。打开页面登录一次，之后的截图会复用同一个会话。</translation>
     </message>
     <message>
-        <location filename="../../src/config/aiconfigwidget.cpp" line="57"/>
+        <location line="-95"/>
         <source>Sending</source>
         <translation>发送</translation>
     </message>
     <message>
-        <location filename="../../src/config/aiconfigwidget.cpp" line="59"/>
+        <location line="+13"/>
         <source>Send the screenshot automatically</source>
         <translation>截图发给 AI 后自动发送</translation>
     </message>
-            <message>
-        <location filename="../../src/config/aiconfigwidget.cpp" line="62"/>
+    <message>
+        <location line="-10"/>
         <source>Question sent with the screenshot</source>
         <translation>随截图一起发送的问题（提示词）</translation>
     </message>
     <message>
-        <location filename="../../src/config/aiconfigwidget.cpp" line="68"/>
+        <location line="+6"/>
         <source>e.g. What is this error about?</source>
         <translation>例如：这个报错是什么意思？</translation>
     </message>
-    </context>
+</context>
 <context>
     <name>AiConversationWindow</name>
     <message>
-        <location filename="../../src/ai/aiconversationwindow.cpp" line="139"/>
-        <location filename="../../src/ai/aiconversationwindow.cpp" line="252"/>
+        <location filename="../../src/ai/aiconversationwindow.cpp" line="+161"/>
+        <location line="+136"/>
         <source>AIShot AI Chat</source>
         <translation>AIShot AI 对话</translation>
     </message>
     <message>
-        <location filename="../../src/ai/aiconversationwindow.cpp" line="177"/>
+        <location line="-84"/>
         <source>Ask a follow-up question about the screenshot...</source>
         <translation>就这张截图继续追问……</translation>
     </message>
     <message>
-        <location filename="../../src/ai/aiconversationwindow.cpp" line="179"/>
+        <location line="+2"/>
         <source>Send</source>
         <translation>发送</translation>
     </message>
     <message>
-        <location filename="../../src/ai/aiconversationwindow.cpp" line="192"/>
+        <location line="+13"/>
         <source>AI Chat</source>
         <translation>AI 对话</translation>
     </message>
     <message>
-        <location filename="../../src/ai/aiconversationwindow.cpp" line="286"/>
+        <location line="+103"/>
         <source>Minimize</source>
         <translation>最小化</translation>
     </message>
     <message>
-        <location filename="../../src/ai/aiconversationwindow.cpp" line="289"/>
-        <location filename="../../src/ai/aiconversationwindow.cpp" line="319"/>
+        <location line="+3"/>
+        <location line="+30"/>
         <source>Maximize</source>
         <translation>最大化</translation>
     </message>
     <message>
-        <location filename="../../src/ai/aiconversationwindow.cpp" line="292"/>
+        <location line="-27"/>
         <source>Close</source>
         <translation>关闭</translation>
     </message>
     <message>
-        <location filename="../../src/ai/aiconversationwindow.cpp" line="319"/>
+        <location line="+27"/>
         <source>Restore</source>
         <translation>还原</translation>
     </message>
     <message>
-        <location filename="../../src/ai/aiconversationwindow.cpp" line="367"/>
+        <location line="+50"/>
         <source>Always on top: on</source>
         <translation>置顶：开</translation>
     </message>
     <message>
-        <location filename="../../src/ai/aiconversationwindow.cpp" line="368"/>
+        <location line="+1"/>
         <source>Always on top: off</source>
         <translation>置顶：关</translation>
     </message>
     <message>
-        <location filename="../../src/ai/aiconversationwindow.cpp" line="638"/>
+        <location line="+317"/>
         <source>Enter an address, or search with Bing</source>
         <translation>输入网址，或输入内容用 Bing 搜索</translation>
     </message>
     <message>
-        <location filename="../../src/ai/aiconversationwindow.cpp" line="651"/>
+        <location line="+13"/>
         <source>Refresh</source>
         <translation>刷新</translation>
     </message>
     <message>
-        <location filename="../../src/ai/aiconversationwindow.cpp" line="709"/>
+        <location line="+58"/>
         <source>New tab</source>
         <translation>新标签页</translation>
     </message>
     <message>
-        <location filename="../../src/ai/aiconversationwindow.cpp" line="1287"/>
+        <location line="+688"/>
         <source>
 [Error] %1
 </source>
@@ -251,7 +251,7 @@
 </translation>
     </message>
     <message>
-        <location filename="../../src/ai/aiconversationwindow.cpp" line="1292"/>
+        <location line="+5"/>
         <source>
 [Cancelled]
 </source>
@@ -263,12 +263,12 @@
 <context>
     <name>AppLauncher</name>
     <message>
-        <location filename="../../src/tools/launcher/applaunchertool.cpp" line="23"/>
+        <location filename="../../src/tools/launcher/applaunchertool.cpp" line="+23"/>
         <source>App Launcher</source>
         <translation>应用启动器</translation>
     </message>
     <message>
-        <location filename="../../src/tools/launcher/applaunchertool.cpp" line="33"/>
+        <location line="+10"/>
         <source>Choose an app to open the capture</source>
         <translation>选择一个应用打开此截图</translation>
     </message>
@@ -276,35 +276,35 @@
 <context>
     <name>AppLauncherWidget</name>
     <message>
-        <location filename="../../src/tools/launcher/applauncherwidget.cpp" line="53"/>
+        <location filename="../../src/tools/launcher/applauncherwidget.cpp" line="+53"/>
         <source>Open With</source>
         <translation>用...打开</translation>
     </message>
     <message>
-        <location filename="../../src/tools/launcher/applauncherwidget.cpp" line="82"/>
+        <location line="+29"/>
         <source>Launch in terminal</source>
         <translation>在终端中启动</translation>
     </message>
     <message>
-        <location filename="../../src/tools/launcher/applauncherwidget.cpp" line="83"/>
+        <location line="+1"/>
         <source>Keep open after selection</source>
         <translation>选择后保持此窗口打开</translation>
     </message>
     <message>
-        <location filename="../../src/tools/launcher/applauncherwidget.cpp" line="123"/>
-        <location filename="../../src/tools/launcher/applauncherwidget.cpp" line="130"/>
-        <location filename="../../src/tools/launcher/applauncherwidget.cpp" line="165"/>
+        <location line="+40"/>
+        <location line="+7"/>
+        <location line="+35"/>
         <source>Error</source>
         <translation>错误</translation>
     </message>
     <message>
-        <location filename="../../src/tools/launcher/applauncherwidget.cpp" line="165"/>
+        <location line="+0"/>
         <source>Unable to launch in terminal.</source>
         <translation>无法在终端中启动。</translation>
     </message>
     <message>
-        <location filename="../../src/tools/launcher/applauncherwidget.cpp" line="123"/>
-        <location filename="../../src/tools/launcher/applauncherwidget.cpp" line="130"/>
+        <location line="-42"/>
+        <location line="+7"/>
         <source>Unable to write in</source>
         <translation>无法写入</translation>
     </message>
@@ -312,27 +312,27 @@
 <context>
     <name>ArrowTool</name>
     <message>
-        <location filename="../../src/tools/arrow/arrowtool.cpp" line="145"/>
+        <location filename="../../src/tools/arrow/arrowtool.cpp" line="+145"/>
         <source>Arrow</source>
         <translation>箭头</translation>
     </message>
     <message>
-        <location filename="../../src/tools/arrow/arrowtool.cpp" line="155"/>
+        <location line="+10"/>
         <source>Set the Arrow as the paint tool</source>
         <translation>选择箭头作为绘画工具</translation>
     </message>
     <message>
-        <location filename="../../src/tools/arrow/arrowtool.cpp" line="209"/>
+        <location line="+54"/>
         <source>Arrow style:</source>
         <translation>箭头样式：</translation>
     </message>
     <message>
-        <location filename="../../src/tools/arrow/arrowtool.cpp" line="212"/>
+        <location line="+3"/>
         <source>Default</source>
         <translation>默认</translation>
     </message>
     <message>
-        <location filename="../../src/tools/arrow/arrowtool.cpp" line="213"/>
+        <location line="+1"/>
         <source>Curved</source>
         <translation>弧形</translation>
     </message>
@@ -355,57 +355,56 @@
         <translation type="vanished">&lt;b&gt;捕获模式&lt;/b&gt;</translation>
     </message>
     <message>
-        <location filename="../../src/widgets/capturelauncher.cpp" line="32"/>
+        <location filename="../../src/widgets/capturelauncher.cpp" line="+32"/>
         <source>Rectangular Region</source>
         <translation>矩形区域</translation>
     </message>
     <message>
-        <location filename="../../src/widgets/capturelauncher.cpp" line="38"/>
+        <location line="+6"/>
         <source>Full Screen (Current Display)</source>
         <translation>全屏（当前屏幕）</translation>
     </message>
     <message>
-        <location filename="../../src/widgets/capturelauncher.cpp" line="41"/>
+        <location line="+3"/>
         <source>Full Screen</source>
         <translation>全屏</translation>
     </message>
     <message>
-        <location filename="../../src/widgets/capturelauncher.cpp" line="46"/>
         <source>Monitor %1: %2 (%3x%4)</source>
-        <translation>显示器 %1: %2 (%3x%4)</translation>
+        <translation type="vanished">显示器 %1: %2 (%3x%4)</translation>
     </message>
     <message>
         <source>Full Screen (All Monitors)</source>
         <translation type="vanished">全屏（所有显示器）</translation>
     </message>
     <message>
-        <location filename="../../src/widgets/capturelauncher.cpp" line="71"/>
+        <location line="+8"/>
         <source>No Delay</source>
         <translation>无延迟</translation>
     </message>
     <message>
-        <location filename="../../src/widgets/capturelauncher.cpp" line="90"/>
+        <location line="+19"/>
         <source> second</source>
         <translation> 秒</translation>
     </message>
     <message>
-        <location filename="../../src/widgets/capturelauncher.ui" line="94"/>
-        <location filename="../../src/widgets/capturelauncher.cpp" line="90"/>
+        <location filename="../../src/widgets/capturelauncher.ui" line="+94"/>
+        <location filename="../../src/widgets/capturelauncher.cpp" line="+0"/>
         <source> seconds</source>
         <translation> 秒</translation>
     </message>
     <message>
-        <location filename="../../src/widgets/capturelauncher.ui" line="166"/>
+        <location line="+72"/>
         <source>Take new screenshot</source>
         <translation>获取新屏幕截图</translation>
     </message>
     <message>
-        <location filename="../../src/widgets/capturelauncher.ui" line="47"/>
+        <location line="-119"/>
         <source>Area:</source>
         <translation>区域：</translation>
     </message>
     <message>
-        <location filename="../../src/widgets/capturelauncher.ui" line="14"/>
+        <location line="-33"/>
         <source>Capture Launcher</source>
         <translation>捕获启动器</translation>
     </message>
@@ -414,22 +413,22 @@
         <translation type="vanished">文本标签</translation>
     </message>
     <message>
-        <location filename="../../src/widgets/capturelauncher.ui" line="32"/>
+        <location line="+18"/>
         <source>Capture Mode</source>
         <translation>捕获模式</translation>
     </message>
     <message>
-        <location filename="../../src/widgets/capturelauncher.ui" line="64"/>
+        <location line="+32"/>
         <source>Delay:</source>
         <translation>延迟：</translation>
     </message>
     <message>
-        <location filename="../../src/widgets/capturelauncher.ui" line="71"/>
+        <location line="+7"/>
         <source>Monitor:</source>
         <translation>显示器:</translation>
     </message>
     <message>
-        <location filename="../../src/widgets/capturelauncher.ui" line="87"/>
+        <location line="+16"/>
         <source>WxH+x+y</source>
         <translation>宽x高+x+y</translation>
     </message>
@@ -442,71 +441,83 @@
         <translation type="vanished">无法捕获屏幕</translation>
     </message>
     <message>
-        <location filename="../../src/widgets/capture/capturewidget.cpp" line="569"/>
+        <location filename="../../src/widgets/capture/capturewidget.cpp" line="+600"/>
         <source>Mouse</source>
         <translation>鼠标</translation>
     </message>
     <message>
-        <location filename="../../src/widgets/capture/capturewidget.cpp" line="569"/>
+        <location line="+0"/>
         <source>Select screenshot area</source>
         <translation>选择截屏区域</translation>
     </message>
     <message>
-        <location filename="../../src/widgets/capture/capturewidget.cpp" line="583"/>
+        <location line="+14"/>
         <source>Mouse Wheel</source>
         <translation>鼠标滚轮</translation>
     </message>
     <message>
-        <location filename="../../src/widgets/capture/capturewidget.cpp" line="583"/>
+        <location line="+0"/>
         <source>Change tool size</source>
         <translation>改变工具大小</translation>
     </message>
     <message>
-        <location filename="../../src/widgets/capture/capturewidget.cpp" line="584"/>
+        <location line="+1"/>
         <source>Right Click</source>
         <translation>右键单击</translation>
     </message>
     <message>
-        <location filename="../../src/widgets/capture/capturewidget.cpp" line="584"/>
+        <location line="+0"/>
         <source>Show color picker</source>
         <translation>显示颜色选择器</translation>
     </message>
     <message>
-        <location filename="../../src/widgets/capture/capturewidget.cpp" line="586"/>
+        <location line="+2"/>
         <source>Open side panel</source>
         <translation>打开侧边栏</translation>
     </message>
     <message>
-        <location filename="../../src/widgets/capture/capturewidget.cpp" line="587"/>
+        <location line="+1"/>
         <source>Esc</source>
         <translation>Esc</translation>
     </message>
     <message>
-        <location filename="../../src/widgets/capture/capturewidget.cpp" line="587"/>
+        <location line="+0"/>
         <source>Exit</source>
         <translation>退出</translation>
     </message>
     <message>
-        <location filename="../../src/widgets/capture/capturewidget.cpp" line="671"/>
+        <location line="+56"/>
+        <source>请先框选一个区域</source>
+        <translation>请先框选一个区域</translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <source>截图保存失败</source>
+        <translation>截图保存失败</translation>
+    </message>
+    <message>
+        <location line="+1145"/>
+        <source>图绳未开启，请在 设置 → 常规 中打开图绳</source>
+        <translation>图绳未开启，请在 设置 → 常规 中打开图绳</translation>
+    </message>
+    <message>
         <source>Quit Capture</source>
-        <translation>退出截图</translation>
+        <translation type="vanished">退出截图</translation>
     </message>
     <message>
-        <location filename="../../src/widgets/capture/capturewidget.cpp" line="672"/>
         <source>Are you sure you want to quit capture?</source>
-        <translation>确定要退出截屏吗？</translation>
+        <translation type="vanished">确定要退出截屏吗？</translation>
     </message>
     <message>
-        <location filename="../../src/widgets/capture/capturewidget.cpp" line="677"/>
         <source>Do not show this again</source>
-        <translation>不再显示</translation>
+        <translation type="vanished">不再显示</translation>
     </message>
     <message>
         <source>Flameshot has lost focus. Keyboard shortcuts won&apos;t work until you click somewhere.</source>
         <translation type="vanished">火焰截图丢失了屏幕焦点。您需要点击一次屏幕才能正常使用键盘快捷键。</translation>
     </message>
     <message>
-        <location filename="../../src/widgets/capture/capturewidget.cpp" line="982"/>
+        <location line="-762"/>
         <source>Configuration error resolved. Take another screenshot to apply it.</source>
         <translation>已解决配置文件错误。再次截图即可应用更改。</translation>
     </message>
@@ -523,12 +534,12 @@ Press Space to open the side panel.</source>
 按下空格键以打开侧边面板。</translation>
     </message>
     <message>
-        <location filename="../../src/widgets/capture/capturewidget.cpp" line="1458"/>
+        <location line="+506"/>
         <source>Tool Settings</source>
         <translation>工具设置</translation>
     </message>
     <message>
-        <location filename="../../src/widgets/capture/capturewidget.cpp" line="976"/>
+        <location line="-512"/>
         <source>AIShot has lost focus. Keyboard shortcuts won&apos;t work until you click somewhere.</source>
         <translation>AIShot 已失去焦点。在任意位置点击一下，快捷键才会恢复。</translation>
     </message>
@@ -536,12 +547,12 @@ Press Space to open the side panel.</source>
 <context>
     <name>CircleCountTool</name>
     <message>
-        <location filename="../../src/tools/circlecount/circlecounttool.cpp" line="72"/>
+        <location filename="../../src/tools/circlecount/circlecounttool.cpp" line="+72"/>
         <source>Circle Counter</source>
         <translation>圆圈计数</translation>
     </message>
     <message>
-        <location filename="../../src/tools/circlecount/circlecounttool.cpp" line="90"/>
+        <location line="+18"/>
         <source>Add an autoincrementing counter bubble</source>
         <translation>添加数字自动递增的计数圆圈</translation>
     </message>
@@ -549,12 +560,12 @@ Press Space to open the side panel.</source>
 <context>
     <name>CircleTool</name>
     <message>
-        <location filename="../../src/tools/circle/circletool.cpp" line="21"/>
+        <location filename="../../src/tools/circle/circletool.cpp" line="+21"/>
         <source>Circle</source>
         <translation>圆环</translation>
     </message>
     <message>
-        <location filename="../../src/tools/circle/circletool.cpp" line="31"/>
+        <location line="+10"/>
         <source>Set the Circle as the paint tool</source>
         <translation>选择圆环作为绘画工具</translation>
     </message>
@@ -601,42 +612,42 @@ Press Space to open the side panel.</source>
 <context>
     <name>ColorGrabWidget</name>
     <message>
-        <location filename="../../src/widgets/panel/colorgrabwidget.cpp" line="56"/>
+        <location filename="../../src/widgets/panel/colorgrabwidget.cpp" line="+56"/>
         <source>Accept color</source>
         <translation>接受颜色</translation>
     </message>
     <message>
-        <location filename="../../src/widgets/panel/colorgrabwidget.cpp" line="56"/>
+        <location line="+0"/>
         <source>Enter or Left Click</source>
         <translation>回车或左键单击</translation>
     </message>
     <message>
-        <location filename="../../src/widgets/panel/colorgrabwidget.cpp" line="57"/>
+        <location line="+1"/>
         <source>Precisely select color</source>
         <translation>精确选择颜色</translation>
     </message>
     <message>
-        <location filename="../../src/widgets/panel/colorgrabwidget.cpp" line="57"/>
+        <location line="+0"/>
         <source>Hold Left Click</source>
         <translation>按住左键</translation>
     </message>
     <message>
-        <location filename="../../src/widgets/panel/colorgrabwidget.cpp" line="58"/>
+        <location line="+1"/>
         <source>Toggle magnifier</source>
         <translation>切换放大镜</translation>
     </message>
     <message>
-        <location filename="../../src/widgets/panel/colorgrabwidget.cpp" line="58"/>
+        <location line="+0"/>
         <source>Space or Right Click</source>
         <translation>空格键或右键单击</translation>
     </message>
     <message>
-        <location filename="../../src/widgets/panel/colorgrabwidget.cpp" line="59"/>
+        <location line="+1"/>
         <source>Cancel</source>
         <translation>取消</translation>
     </message>
     <message>
-        <location filename="../../src/widgets/panel/colorgrabwidget.cpp" line="59"/>
+        <location line="+0"/>
         <source>Esc</source>
         <translation>Esc</translation>
     </message>
@@ -652,68 +663,68 @@ Press Space to open the side panel.</source>
         <translation type="vanished">使用spinbox选择预设</translation>
     </message>
     <message>
-        <location filename="../../src/config/colorpickereditor.cpp" line="40"/>
+        <location filename="../../src/config/colorpickereditor.cpp" line="+40"/>
         <source>Edit Preset:</source>
         <translation>编辑预设：</translation>
     </message>
     <message>
-        <location filename="../../src/config/colorpickereditor.cpp" line="45"/>
+        <location line="+5"/>
         <source>Enter color to update preset</source>
         <translation>输入颜色以更新预设</translation>
     </message>
     <message>
-        <location filename="../../src/config/colorpickereditor.cpp" line="65"/>
+        <location line="+20"/>
         <source>Update</source>
         <translation>更新</translation>
     </message>
     <message>
-        <location filename="../../src/config/colorpickereditor.cpp" line="67"/>
+        <location line="+2"/>
         <source>Press button to update the selected preset</source>
         <translation>点击按钮以更新选中的预设</translation>
     </message>
     <message>
-        <location filename="../../src/config/colorpickereditor.cpp" line="74"/>
+        <location line="+7"/>
         <source>Delete</source>
         <translation>删除</translation>
     </message>
     <message>
-        <location filename="../../src/config/colorpickereditor.cpp" line="76"/>
+        <location line="+2"/>
         <source>Press button to delete the selected preset</source>
         <translation>按下按钮删除选定的预设</translation>
     </message>
     <message>
-        <location filename="../../src/config/colorpickereditor.cpp" line="90"/>
+        <location line="+14"/>
         <source>Add Preset:</source>
         <translation>添加预设：</translation>
     </message>
     <message>
-        <location filename="../../src/config/colorpickereditor.cpp" line="96"/>
+        <location line="+6"/>
         <source>Enter color manually or select it using the color-wheel</source>
         <translation>手动输入颜色或使用色轮选择颜色</translation>
     </message>
     <message>
-        <location filename="../../src/config/colorpickereditor.cpp" line="106"/>
+        <location line="+10"/>
         <source>Add</source>
         <translation>添加</translation>
     </message>
     <message>
-        <location filename="../../src/config/colorpickereditor.cpp" line="107"/>
+        <location line="+1"/>
         <source>Press button to add preset</source>
         <translation>按下按钮添加预设</translation>
     </message>
     <message>
-        <location filename="../../src/config/colorpickereditor.cpp" line="130"/>
-        <location filename="../../src/config/colorpickereditor.cpp" line="147"/>
+        <location line="+23"/>
+        <location line="+17"/>
         <source>Error</source>
         <translation>错误</translation>
     </message>
     <message>
-        <location filename="../../src/config/colorpickereditor.cpp" line="131"/>
+        <location line="-16"/>
         <source>Unable to add preset. Maximum limit reached.</source>
         <translation>无法添加预设。达到最大限度。</translation>
     </message>
     <message>
-        <location filename="../../src/config/colorpickereditor.cpp" line="148"/>
+        <location line="+17"/>
         <source>Unable to remove preset. Minimum limit reached.</source>
         <translation>无法删除预设。已达到最低限制。</translation>
     </message>
@@ -721,7 +732,7 @@ Press Space to open the side panel.</source>
 <context>
     <name>ConfigErrorDetails</name>
     <message>
-        <location filename="../../src/config/configerrordetails.cpp" line="19"/>
+        <location filename="../../src/config/configerrordetails.cpp" line="+19"/>
         <source>Configuration errors</source>
         <translation>配置错误</translation>
     </message>
@@ -729,40 +740,40 @@ Press Space to open the side panel.</source>
 <context>
     <name>ConfigHandler</name>
     <message>
-        <location filename="../../src/utils/confighandler.cpp" line="624"/>
+        <location filename="../../src/utils/confighandler.cpp" line="+692"/>
         <source>Unrecognized setting: &apos;%1&apos;
 </source>
         <translation>无法识别的设置：“%1”
 </translation>
     </message>
     <message>
-        <location filename="../../src/utils/confighandler.cpp" line="632"/>
+        <location line="+8"/>
         <source>Unrecognized shortcut name: &apos;%1&apos;.
 </source>
         <translation>无法识别的快捷键名称：“%1”
 </translation>
     </message>
     <message>
-        <location filename="../../src/utils/confighandler.cpp" line="675"/>
+        <location line="+43"/>
         <source>Shortcut conflict: &apos;%1&apos; and &apos;%2&apos; have the same shortcut: %3
 </source>
         <translation>快捷键冲突：“%1”和“%2”有同样的快捷键：%3
 </translation>
     </message>
     <message>
-        <location filename="../../src/utils/confighandler.cpp" line="713"/>
+        <location line="+38"/>
         <source>Bad value in &apos;%1&apos;. Expected: %2
 </source>
         <translation>“%1”使用了不正确的值，期望为：%2
 </translation>
     </message>
     <message>
-        <location filename="../../src/utils/confighandler.cpp" line="762"/>
+        <location line="+49"/>
         <source>You have successfully resolved the configuration error.</source>
         <translation>您已成功解决配置文件错误。</translation>
     </message>
     <message>
-        <location filename="../../src/utils/confighandler.cpp" line="785"/>
+        <location line="+23"/>
         <source>The configuration contains an error. Open configuration to resolve.</source>
         <translation>配置文件存在错误。请打开配置界面进行处理。</translation>
     </message>
@@ -771,7 +782,7 @@ Press Space to open the side panel.</source>
         <translation type="vanished">配置文件存在错误。已回退到使用默认配置。</translation>
     </message>
     <message>
-        <location filename="../../src/utils/confighandler.cpp" line="840"/>
+        <location line="+55"/>
         <source>Bad config key &apos;%1&apos; in ConfigHandler. Please report this as a bug.</source>
         <translation>ConfigHandler 中存在错误的配置键“%1”。请向我们报告这个问题。</translation>
     </message>
@@ -779,37 +790,37 @@ Press Space to open the side panel.</source>
 <context>
     <name>ConfigResolver</name>
     <message>
-        <location filename="../../src/config/configresolver.cpp" line="13"/>
+        <location filename="../../src/config/configresolver.cpp" line="+13"/>
         <source>Resolve configuration errors</source>
         <translation>处理配置文件错误</translation>
     </message>
     <message>
-        <location filename="../../src/config/configresolver.cpp" line="49"/>
+        <location line="+36"/>
         <source>&lt;b&gt;You must resolve all errors before continuing:&lt;/b&gt;</source>
         <translation>&lt;b&gt;您必须解决所有错误才能继续：&lt;/b&gt;</translation>
     </message>
     <message>
-        <location filename="../../src/config/configresolver.cpp" line="60"/>
+        <location line="+11"/>
         <source>Reset</source>
         <translation>重置</translation>
     </message>
     <message>
-        <location filename="../../src/config/configresolver.cpp" line="62"/>
+        <location line="+2"/>
         <source>Reset to the default value.</source>
         <translation>重置为默认值。</translation>
     </message>
     <message>
-        <location filename="../../src/config/configresolver.cpp" line="76"/>
+        <location line="+14"/>
         <source>Remove</source>
         <translation>移除</translation>
     </message>
     <message>
-        <location filename="../../src/config/configresolver.cpp" line="78"/>
+        <location line="+2"/>
         <source>Remove this setting.</source>
         <translation>移除此项设置。</translation>
     </message>
     <message>
-        <location filename="../../src/config/configresolver.cpp" line="89"/>
+        <location line="+11"/>
         <source>Some keyboard shortcuts have conflicts.
 This will NOT prevent AIShot from starting.
 Please solve them manually in the configuration file.</source>
@@ -818,17 +829,17 @@ Please solve them manually in the configuration file.</source>
 请在配置文件中手动解决这些问题。</translation>
     </message>
     <message>
-        <location filename="../../src/config/configresolver.cpp" line="111"/>
+        <location line="+22"/>
         <source>Resolve all</source>
         <translation>处理全部</translation>
     </message>
     <message>
-        <location filename="../../src/config/configresolver.cpp" line="112"/>
+        <location line="+1"/>
         <source>Resolve all listed errors.</source>
         <translation>处理全部列出的错误。</translation>
     </message>
     <message>
-        <location filename="../../src/config/configresolver.cpp" line="124"/>
+        <location line="+12"/>
         <source>Details</source>
         <translation>细节</translation>
     </message>
@@ -836,42 +847,80 @@ Please solve them manually in the configuration file.</source>
 <context>
     <name>ConfigWindow</name>
     <message>
-        <location filename="../../src/config/configwindow.cpp" line="45"/>
+        <location filename="../../src/config/configwindow.cpp" line="+62"/>
         <source>Configuration</source>
         <translation>配置</translation>
     </message>
     <message>
-        <location filename="../../src/config/configwindow.cpp" line="73"/>
+        <location line="+20"/>
         <source>Interface</source>
         <translation>界面</translation>
     </message>
     <message>
-        <location filename="../../src/config/configwindow.cpp" line="83"/>
         <source>Filename Editor</source>
-        <translation>文件名编辑器</translation>
+        <translation type="vanished">文件名编辑器</translation>
     </message>
     <message>
-        <location filename="../../src/config/configwindow.cpp" line="64"/>
+        <location line="-6"/>
         <source>General</source>
         <translation>常规</translation>
     </message>
     <message>
-        <location filename="../../src/config/configwindow.cpp" line="92"/>
+        <location line="+1"/>
+        <source>Startup, capture behaviour and the configuration file.</source>
+        <translation>启动、截图行为与配置文件。</translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <source>Colours, toolbar buttons and how dark the area outside the selection gets.</source>
+        <translation>配色、工具栏按钮，以及选区外的遮罩浓度。</translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <source>Filename</source>
+        <translation>文件名</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>How saved captures are named.</source>
+        <translation>保存截图时的命名规则。</translation>
+    </message>
+    <message>
+        <location line="+5"/>
         <source>Shortcuts</source>
         <translation>快捷键</translation>
     </message>
     <message>
-        <location filename="../../src/config/configwindow.cpp" line="138"/>
+        <location line="+1"/>
+        <source>Click a key combination on the right to record a new one.</source>
+        <translation>点右侧的键位即可重新录制。</translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <source>Which web AI receives the screenshot, and what is sent with it.</source>
+        <translation>截图发送到哪个网页版 AI，以及随图发送的内容。</translation>
+    </message>
+    <message>
+        <location line="+92"/>
+        <source>Screenshots · AI chat</source>
+        <translation>截图 · AI 问答</translation>
+    </message>
+    <message>
+        <location line="+89"/>
+        <source>&lt;b&gt;The configuration file has errors. Resolve them before continuing.&lt;/b&gt;</source>
+        <translation>&lt;b&gt;配置文件有错误，需要先解决才能继续。&lt;/b&gt;</translation>
+    </message>
+    <message>
+        <location line="+4"/>
         <source>Resolve</source>
         <translation>处理</translation>
     </message>
     <message>
-        <location filename="../../src/config/configwindow.cpp" line="142"/>
         <source>&lt;b&gt;Configuration file has errors. Resolve them before continuing.&lt;/b&gt;</source>
-        <translation>&lt;b&gt;配置文件存在错误。请在继续操作前进行处理。&lt;/b&gt;</translation>
+        <translation type="vanished">&lt;b&gt;配置文件存在错误。请在继续操作前进行处理。&lt;/b&gt;</translation>
     </message>
     <message>
-        <location filename="../../src/config/configwindow.cpp" line="101"/>
+        <location line="-186"/>
         <source>AI</source>
         <translation>AI</translation>
     </message>
@@ -938,12 +987,12 @@ Please solve them manually in the configuration file.</source>
 <context>
     <name>CopyTool</name>
     <message>
-        <location filename="../../src/tools/copy/copytool.cpp" line="24"/>
+        <location filename="../../src/tools/copy/copytool.cpp" line="+24"/>
         <source>Copy</source>
         <translation>复制</translation>
     </message>
     <message>
-        <location filename="../../src/tools/copy/copytool.cpp" line="34"/>
+        <location line="+10"/>
         <source>Copy selection to clipboard</source>
         <translation>将选区复制到剪贴板</translation>
     </message>
@@ -962,12 +1011,12 @@ Please solve them manually in the configuration file.</source>
 <context>
     <name>ExitTool</name>
     <message>
-        <location filename="../../src/tools/exit/exittool.cpp" line="24"/>
+        <location filename="../../src/tools/exit/exittool.cpp" line="+24"/>
         <source>Exit</source>
         <translation>退出</translation>
     </message>
     <message>
-        <location filename="../../src/tools/exit/exittool.cpp" line="34"/>
+        <location line="+10"/>
         <source>Leave the capture screen</source>
         <translation>离开屏幕捕获</translation>
     </message>
@@ -975,32 +1024,37 @@ Please solve them manually in the configuration file.</source>
 <context>
     <name>FileNameEditor</name>
     <message>
-        <location filename="../../src/config/filenameeditor.cpp" line="25"/>
+        <location filename="../../src/config/filenameeditor.cpp" line="+29"/>
+        <source>Name pattern</source>
+        <translation>命名规则</translation>
+    </message>
+    <message>
+        <location line="+3"/>
         <source>Edit the name of your captures:</source>
         <translation>编辑您的截图名称:</translation>
     </message>
     <message>
-        <location filename="../../src/config/filenameeditor.cpp" line="29"/>
+        <location line="+4"/>
         <source>Edit:</source>
         <translation>编辑：</translation>
     </message>
     <message>
-        <location filename="../../src/config/filenameeditor.cpp" line="31"/>
+        <location line="+2"/>
         <source>Preview:</source>
         <translation>预览:</translation>
     </message>
     <message>
-        <location filename="../../src/config/filenameeditor.cpp" line="74"/>
+        <location line="+52"/>
         <source>Save</source>
         <translation>保存</translation>
     </message>
     <message>
-        <location filename="../../src/config/filenameeditor.cpp" line="77"/>
+        <location line="+3"/>
         <source>Saves the pattern</source>
         <translation>保存样式</translation>
     </message>
     <message>
-        <location filename="../../src/config/filenameeditor.cpp" line="79"/>
+        <location line="+2"/>
         <source>Restore</source>
         <translation>恢复</translation>
     </message>
@@ -1009,17 +1063,17 @@ Please solve them manually in the configuration file.</source>
         <translation type="vanished">恢复</translation>
     </message>
     <message>
-        <location filename="../../src/config/filenameeditor.cpp" line="82"/>
+        <location line="+3"/>
         <source>Restores the saved pattern</source>
         <translation>恢复保存的样式</translation>
     </message>
     <message>
-        <location filename="../../src/config/filenameeditor.cpp" line="84"/>
+        <location line="+2"/>
         <source>Clear</source>
         <translation>清空</translation>
     </message>
     <message>
-        <location filename="../../src/config/filenameeditor.cpp" line="90"/>
+        <location line="+6"/>
         <source>Deletes the name</source>
         <translation>删除这个名字</translation>
     </message>
@@ -1027,17 +1081,17 @@ Please solve them manually in the configuration file.</source>
 <context>
     <name>Flameshot</name>
     <message>
-        <location filename="../../src/core/flameshot.cpp" line="1044"/>
+        <location filename="../../src/core/flameshot.cpp" line="+1359"/>
         <source>Error</source>
         <translation>错误</translation>
     </message>
     <message>
-        <location filename="../../src/core/flameshot.cpp" line="1044"/>
+        <location line="+0"/>
         <source>Unable to close active modal widgets</source>
         <translation>无法关闭活动模态微件</translation>
     </message>
     <message>
-        <location filename="../../src/core/flameshot.cpp" line="1612"/>
+        <location line="+598"/>
         <source>URL copied to clipboard.</source>
         <translation>链接已复制至剪贴板。</translation>
     </message>
@@ -1049,18 +1103,18 @@ Please solve them manually in the configuration file.</source>
         <translation type="vanished">新版本 %1 可用</translation>
     </message>
     <message>
-        <location filename="../../src/core/flameshotdaemon.cpp" line="275"/>
-        <location filename="../../src/core/flameshotdaemon.cpp" line="435"/>
+        <location filename="../../src/core/flameshotdaemon.cpp" line="+276"/>
+        <location line="+165"/>
         <source>You have the latest version</source>
         <translation>你正在运行最新版本</translation>
     </message>
     <message>
-        <location filename="../../src/core/flameshotdaemon.cpp" line="444"/>
+        <location line="+9"/>
         <source>Failed to get information about the latest version.</source>
         <translation>未能获取最新版本信息。</translation>
     </message>
     <message>
-        <location filename="../../src/core/flameshotdaemon.cpp" line="467"/>
+        <location line="+23"/>
         <source>Unable to connect via DBus</source>
         <translation>无法使用 DBus 连接</translation>
     </message>
@@ -1187,47 +1241,47 @@ Please solve them manually in the configuration file.</source>
 <context>
     <name>GeneralConf</name>
     <message>
-        <location filename="../../src/config/generalconf.cpp" line="210"/>
-        <location filename="../../src/config/generalconf.cpp" line="392"/>
+        <location filename="../../src/config/generalconf.cpp" line="+210"/>
+        <location line="+189"/>
         <source>Import</source>
         <translation>导入</translation>
     </message>
     <message>
-        <location filename="../../src/config/generalconf.cpp" line="216"/>
-        <location filename="../../src/config/generalconf.cpp" line="225"/>
-        <location filename="../../src/config/generalconf.cpp" line="250"/>
-        <location filename="../../src/config/generalconf.cpp" line="783"/>
+        <location line="-183"/>
+        <location line="+9"/>
+        <location line="+25"/>
+        <location line="+559"/>
         <source>Error</source>
         <translation>错误</translation>
     </message>
     <message>
-        <location filename="../../src/config/generalconf.cpp" line="216"/>
+        <location line="-593"/>
         <source>Unable to read file.</source>
         <translation>无法读取文件。</translation>
     </message>
     <message>
-        <location filename="../../src/config/generalconf.cpp" line="225"/>
-        <location filename="../../src/config/generalconf.cpp" line="250"/>
+        <location line="+9"/>
+        <location line="+25"/>
         <source>Unable to write file.</source>
         <translation>无法写入文件。</translation>
     </message>
     <message>
-        <location filename="../../src/config/generalconf.cpp" line="237"/>
+        <location line="-13"/>
         <source>Save File</source>
         <translation>保存到文件</translation>
     </message>
     <message>
-        <location filename="../../src/config/generalconf.cpp" line="259"/>
+        <location line="+22"/>
         <source>Confirm Reset</source>
         <translation>确定重置</translation>
     </message>
     <message>
-        <location filename="../../src/config/generalconf.cpp" line="260"/>
+        <location line="+1"/>
         <source>Are you sure you want to reset the configuration?</source>
         <translation>你确定你想要重置配置？</translation>
     </message>
     <message>
-        <location filename="../../src/config/generalconf.cpp" line="291"/>
+        <location line="+49"/>
         <source>Show help message</source>
         <translation>显示帮助信息</translation>
     </message>
@@ -1236,7 +1290,7 @@ Please solve them manually in the configuration file.</source>
         <translation type="vanished">在捕获之前显示帮助信息。</translation>
     </message>
     <message>
-        <location filename="../../src/config/generalconf.cpp" line="316"/>
+        <location line="+25"/>
         <source>Show the side panel button</source>
         <translation>显示侧边栏按钮</translation>
     </message>
@@ -1245,12 +1299,12 @@ Please solve them manually in the configuration file.</source>
         <translation type="vanished">在捕获模式下显示侧边栏切换按钮。</translation>
     </message>
     <message>
-        <location filename="../../src/config/generalconf.cpp" line="329"/>
+        <location line="+13"/>
         <source>Show desktop notifications</source>
         <translation>显示桌面通知</translation>
     </message>
     <message>
-        <location filename="../../src/config/generalconf.cpp" line="353"/>
+        <location line="+13"/>
         <source>Show tray icon</source>
         <translation>显示托盘图标</translation>
     </message>
@@ -1259,34 +1313,33 @@ Please solve them manually in the configuration file.</source>
         <translation type="vanished">显示任务栏图标</translation>
     </message>
     <message>
-        <location filename="../../src/config/generalconf.cpp" line="365"/>
+        <location line="+12"/>
         <source>Confirmation required to delete screenshot from the latest uploads</source>
         <translation>从最近的上传历史中删除屏幕截图需要进行确认</translation>
     </message>
     <message>
-        <location filename="../../src/config/generalconf.cpp" line="380"/>
+        <location line="+15"/>
         <source>Configuration File</source>
         <translation>配置文件</translation>
     </message>
     <message>
-        <location filename="../../src/config/generalconf.cpp" line="385"/>
+        <location line="+5"/>
         <source>Export</source>
         <translation>导出</translation>
     </message>
     <message>
-        <location filename="../../src/config/generalconf.cpp" line="399"/>
+        <location line="+14"/>
         <source>Reset</source>
         <translation>重置</translation>
     </message>
     <message>
-        <location filename="../../src/config/generalconf.cpp" line="410"/>
+        <location line="+11"/>
         <source>Automatic check for updates</source>
         <translation>自动检查更新</translation>
     </message>
     <message>
-        <location filename="../../src/config/generalconf.cpp" line="424"/>
         <source>Allow multiple flameshot GUI instances simultaneously</source>
-        <translation>允许同时运行多个 AIShot GUI 实例</translation>
+        <translation type="vanished">允许同时运行多个 AIShot GUI 实例</translation>
     </message>
     <message>
         <source>This allows you to take screenshots of flameshot itself for example.</source>
@@ -1305,17 +1358,17 @@ Please solve them manually in the configuration file.</source>
         <translation type="vanished">启动火焰截图</translation>
     </message>
     <message>
-        <location filename="../../src/config/generalconf.cpp" line="477"/>
+        <location line="+126"/>
         <source>Show welcome message on launch</source>
         <translation>启动时显示欢迎消息</translation>
     </message>
     <message>
-        <location filename="../../src/config/generalconf.cpp" line="505"/>
+        <location line="+16"/>
         <source>Use large predefined color palette</source>
         <translation>使用大型预定义调色盘</translation>
     </message>
     <message>
-        <location filename="../../src/config/generalconf.cpp" line="529"/>
+        <location line="+24"/>
         <source>Copy URL after upload</source>
         <translation>上传后复制 URL</translation>
     </message>
@@ -1324,7 +1377,7 @@ Please solve them manually in the configuration file.</source>
         <translation type="vanished">上传后复制 URL 并关闭窗口</translation>
     </message>
     <message>
-        <location filename="../../src/config/generalconf.cpp" line="541"/>
+        <location line="+12"/>
         <source>Save image after copy</source>
         <translation>复制后保存图像</translation>
     </message>
@@ -1333,42 +1386,38 @@ Please solve them manually in the configuration file.</source>
         <translation type="vanished">复制到剪贴板后保存图像文件</translation>
     </message>
     <message>
-        <location filename="../../src/config/generalconf.cpp" line="292"/>
+        <location line="-285"/>
         <source>Show the help message at the beginning in the capture mode</source>
         <translation>在捕获之前显示帮助信息</translation>
     </message>
     <message>
-        <location filename="../../src/config/generalconf.cpp" line="302"/>
         <source>Use last region for GUI mode</source>
-        <translation>在图形用户界面模式下使用最后一个区域</translation>
+        <translation type="vanished">在图形用户界面模式下使用最后一个区域</translation>
     </message>
     <message>
-        <location filename="../../src/config/generalconf.cpp" line="304"/>
         <source>Use the last region as the default selection for the next screenshot in GUI mode</source>
-        <translation>在图形界面模式下，将最后一个区域作为下次截图的默认选择</translation>
+        <translation type="vanished">在图形界面模式下，将最后一个区域作为下次截图的默认选择</translation>
     </message>
     <message>
-        <location filename="../../src/config/generalconf.cpp" line="318"/>
+        <location line="+26"/>
         <source>Show the side panel toggle button in the capture mode</source>
         <translation>在捕获模式下显示侧边栏切换按钮</translation>
     </message>
     <message>
-        <location filename="../../src/config/generalconf.cpp" line="330"/>
+        <location line="+12"/>
         <source>Enable desktop notifications</source>
         <translation>启用桌面通知</translation>
     </message>
     <message>
-        <location filename="../../src/config/generalconf.cpp" line="341"/>
         <source>Show abort notifications</source>
-        <translation>显示中断提示</translation>
+        <translation type="vanished">显示中断提示</translation>
     </message>
     <message>
-        <location filename="../../src/config/generalconf.cpp" line="342"/>
         <source>Enable abort notifications</source>
-        <translation>启用中断通知</translation>
+        <translation type="vanished">启用中断通知</translation>
     </message>
     <message>
-        <location filename="../../src/config/generalconf.cpp" line="354"/>
+        <location line="+13"/>
         <source>Show icon in the system tray</source>
         <translation>在系统托盘中显示图标</translation>
     </message>
@@ -1381,36 +1430,35 @@ Please solve them manually in the configuration file.</source>
         <translation type="vanished">Grim是一个只用于wayland的截图工具,基于screencopy protocol, 通常仅在最小化的wayland合成器中启用,如sway,hyprland等.</translation>
     </message>
     <message>
-        <location filename="../../src/config/generalconf.cpp" line="368"/>
+        <location line="+14"/>
         <source>Ask for confirmation to delete screenshot from the latest uploads</source>
         <translation>从最近的上传历史中删除屏幕截图需要进行确认</translation>
     </message>
     <message>
-        <location filename="../../src/config/generalconf.cpp" line="411"/>
+        <location line="+43"/>
         <source>Check for updates automatically</source>
         <translation>自动检查更新</translation>
     </message>
     <message>
-        <location filename="../../src/config/generalconf.cpp" line="425"/>
         <source>This allows you to take screenshots of Flameshot itself for example</source>
-        <translation>例如，这允许您截取 AIShot 本身作为屏幕截图</translation>
+        <translation type="vanished">例如，这允许您截取 AIShot 本身作为屏幕截图</translation>
     </message>
     <message>
         <source>Launch Flameshot daemon when computer is booted</source>
         <translation type="vanished">开机自启动</translation>
     </message>
     <message>
-        <location filename="../../src/config/generalconf.cpp" line="480"/>
+        <location line="+128"/>
         <source>Show the welcome message box in the middle of the screen while taking a screenshot</source>
         <translation>在截取屏幕截图时在屏幕中间显示欢迎消息框</translation>
     </message>
     <message>
-        <location filename="../../src/config/generalconf.cpp" line="507"/>
+        <location line="+15"/>
         <source>Use a large predefined color palette</source>
         <translation>使用一个大的预定义调色板</translation>
     </message>
     <message>
-        <location filename="../../src/config/generalconf.cpp" line="517"/>
+        <location line="+10"/>
         <source>Copy on double click</source>
         <translation>双击以复制</translation>
     </message>
@@ -1423,17 +1471,15 @@ Please solve them manually in the configuration file.</source>
         <translation type="vanished">上传成功后复制 URL 并关闭窗口</translation>
     </message>
     <message>
-        <location filename="../../src/config/generalconf.cpp" line="437"/>
         <source>Automatically unload from memory when it is not needed</source>
-        <translation>在不需要时自动从内存中卸载</translation>
+        <translation type="vanished">在不需要时自动从内存中卸载</translation>
     </message>
     <message>
-        <location filename="../../src/config/generalconf.cpp" line="438"/>
         <source>Automatically close daemon (background process) when it is not needed</source>
-        <translation>在不需要时自动关闭守护程序（后台进程）</translation>
+        <translation type="vanished">在不需要时自动关闭守护程序（后台进程）</translation>
     </message>
     <message>
-        <location filename="../../src/config/generalconf.cpp" line="449"/>
+        <location line="-125"/>
         <source>Launch in background at startup</source>
         <translation>在启动时在后台启动</translation>
     </message>
@@ -1442,203 +1488,275 @@ Please solve them manually in the configuration file.</source>
         <translation type="vanished">当计算机启动时启动 Flameshot 守护进程（后台进程）</translation>
     </message>
     <message>
-        <location filename="../../src/config/generalconf.cpp" line="491"/>
         <source>Ask before quit capture</source>
-        <translation>退出截图前请询问</translation>
+        <translation type="vanished">退出截图前请询问</translation>
     </message>
     <message>
-        <location filename="../../src/config/generalconf.cpp" line="494"/>
         <source>Show the confirmation prompt before ESC quit</source>
-        <translation>在退出时显示确认提示</translation>
+        <translation type="vanished">在退出时显示确认提示</translation>
     </message>
     <message>
-        <location filename="../../src/config/generalconf.cpp" line="519"/>
+        <location line="+127"/>
         <source>Enable Copy to clipboard on Double Click</source>
         <translation>在双击时启用复制到剪贴板</translation>
     </message>
     <message>
-        <location filename="../../src/config/generalconf.cpp" line="531"/>
+        <location line="+12"/>
         <source>Copy URL after uploading was successful</source>
         <translation>上传成功后复制网址</translation>
     </message>
     <message>
-        <location filename="../../src/config/generalconf.cpp" line="543"/>
+        <location line="+12"/>
         <source>After copying the screenshot, save it to a file as well</source>
         <translation>复制屏幕截图后，也将其保存到文件中</translation>
     </message>
     <message>
-        <location filename="../../src/config/generalconf.cpp" line="550"/>
+        <location line="+7"/>
         <source>Save Path</source>
         <translation>保存路径</translation>
     </message>
     <message>
-        <location filename="../../src/config/generalconf.cpp" line="566"/>
+        <location line="-91"/>
+        <location line="+107"/>
         <source>Change...</source>
         <translation>变更…</translation>
     </message>
     <message>
-        <location filename="../../src/config/generalconf.cpp" line="574"/>
+        <location line="-582"/>
+        <source>Startup and background</source>
+        <translation>启动与常驻</translation>
+    </message>
+    <message>
+        <location line="+10"/>
+        <source>Notifications and updates</source>
+        <translation>通知与更新</translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <source>Capture</source>
+        <translation>截图</translation>
+    </message>
+    <message>
+        <location line="+11"/>
+        <source>Saving and copying</source>
+        <translation>保存与复制</translation>
+    </message>
+    <message>
+        <location line="+13"/>
+        <location line="+4"/>
+        <source>Platform</source>
+        <translation>平台</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>Imgur</source>
+        <translation>Imgur</translation>
+    </message>
+    <message>
+        <location line="+208"/>
+        <location line="+8"/>
+        <source>Options</source>
+        <translation>选项</translation>
+    </message>
+    <message>
+        <location line="+19"/>
+        <source>把上一次选区设置为默认选区</source>
+        <translation>把上一次选区设置为默认选区</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>勾选后，每次按截图快捷键都会沿用上一次选好的区域，直接在上面调整</source>
+        <translation>勾选后，每次按截图快捷键都会沿用上一次选好的区域，直接在上面调整</translation>
+    </message>
+    <message>
+        <location line="+109"/>
+        <source>截图时隐藏 AI 搜界面</source>
+        <translation>截图时隐藏 AI 搜界面</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>勾选：按截图快捷键时，AI 搜索窗口先被移出屏幕，截出来的是干净桌面。
+不勾选（默认）：窗口留在原处，可以直接把 AI 页面截进去，Esc 取消时也不会关掉它。</source>
+        <translation>勾选：按截图快捷键时，AI 搜索窗口先被移出屏幕，截出来的是干净桌面。
+不勾选（默认）：窗口留在原处，可以直接把 AI 页面截进去，Esc 取消时也不会关掉它。</translation>
+    </message>
+    <message>
+        <location line="+54"/>
+        <source>图绳 (Rope)</source>
+        <translation>图绳 (Rope)</translation>
+    </message>
+    <message>
+        <location line="+7"/>
+        <source>把截图挂到屏幕顶部的图绳上</source>
+        <translation>把截图挂到屏幕顶部的图绳上</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>鼠标碰到屏幕顶部会垂下一条绳子。用截图工具栏上的 ↑ 按钮，或者把置顶的截图拖到屏幕顶部，就能挂上去。把卡片拖出可以复制到任意聊天窗口，双击复制，单击打开。</source>
+        <translation>鼠标碰到屏幕顶部会垂下一条绳子。用截图工具栏上的 ↑ 按钮，或者把置顶的截图拖到屏幕顶部，就能挂上去。把卡片拖出可以复制到任意聊天窗口，双击复制，单击打开。</translation>
+    </message>
+    <message>
+        <location line="+132"/>
         <source>Use fixed path for screenshots to save</source>
         <translation>使用固定的屏幕截图保存路径</translation>
     </message>
     <message>
-        <location filename="../../src/config/generalconf.cpp" line="586"/>
+        <location line="+12"/>
         <source>Preferred save file extension:</source>
         <translation>偏好的保存文件扩展名：</translation>
     </message>
     <message>
-        <location filename="../../src/config/generalconf.cpp" line="615"/>
+        <location line="+29"/>
         <source>Latest Uploads Max Size</source>
         <translation>之前的上传最大数量</translation>
     </message>
     <message>
-        <location filename="../../src/config/generalconf.cpp" line="637"/>
+        <location line="+22"/>
         <source>Imgur Application Client ID</source>
         <translation>Imgur 应用程序客户端 ID</translation>
     </message>
     <message>
-        <location filename="../../src/config/generalconf.cpp" line="697"/>
+        <location line="+32"/>
         <source>Use JPG format for clipboard (PNG default)</source>
         <translation>剪贴板使用 JPG 格式（默认为 PNG）</translation>
     </message>
     <message>
-        <location filename="../../src/config/generalconf.cpp" line="704"/>
+        <location line="+7"/>
         <source>Use lossy JPG format for clipboard (lossless PNG default)</source>
         <translation>对剪贴板使用有损JPG格式（默认无损PNG）</translation>
     </message>
     <message>
-        <location filename="../../src/config/generalconf.cpp" line="731"/>
+        <location line="+27"/>
         <source>Copy file path after save</source>
         <translation>保存文件后复制文件路径</translation>
     </message>
     <message>
-        <location filename="../../src/config/generalconf.cpp" line="732"/>
+        <location line="+1"/>
         <source>Copy the file path to clipboard after the file is saved</source>
         <translation>文件保存后将文件路径复制到剪贴板上</translation>
     </message>
     <message>
-        <location filename="../../src/config/generalconf.cpp" line="743"/>
+        <location line="+11"/>
         <source>Anti-aliasing image when zoom the pinned image</source>
         <translation>缩放贴图时应用反锯齿</translation>
     </message>
     <message>
-        <location filename="../../src/config/generalconf.cpp" line="745"/>
+        <location line="+2"/>
         <source>After zooming the pinned image, should the image get smoothened or stay pixelated</source>
         <translation>对贴图进行缩放后，对图像进行平滑处理还是维持像素化状态</translation>
     </message>
     <message>
-        <location filename="../../src/config/generalconf.cpp" line="756"/>
-        <location filename="../../src/config/generalconf.cpp" line="758"/>
+        <location line="+11"/>
+        <location line="+2"/>
         <source>Upload image without confirmation</source>
         <translation>上传图像无需确认</translation>
     </message>
     <message>
-        <location filename="../../src/config/generalconf.cpp" line="774"/>
+        <location line="+16"/>
         <source>Choose a Folder</source>
         <translation>选择文件夹</translation>
     </message>
     <message>
-        <location filename="../../src/config/generalconf.cpp" line="783"/>
+        <location line="+9"/>
         <source>Unable to write to directory.</source>
         <translation>无法写入目录。</translation>
     </message>
     <message>
-        <location filename="../../src/config/generalconf.cpp" line="792"/>
+        <location line="+9"/>
         <source>Show magnifier</source>
         <translation>显示放大镜</translation>
     </message>
     <message>
-        <location filename="../../src/config/generalconf.cpp" line="793"/>
+        <location line="+1"/>
         <source>Enable a magnifier while selecting the screenshot area</source>
         <translation>选择屏幕截图区域时启用放大镜</translation>
     </message>
     <message>
-        <location filename="../../src/config/generalconf.cpp" line="804"/>
+        <location line="+11"/>
         <source>Square shaped magnifier</source>
         <translation>方形放大镜</translation>
     </message>
     <message>
-        <location filename="../../src/config/generalconf.cpp" line="805"/>
+        <location line="+1"/>
         <source>Make the magnifier to be square-shaped</source>
         <translation>使放大镜呈方形</translation>
     </message>
     <message>
-        <location filename="../../src/config/generalconf.cpp" line="821"/>
+        <location line="+15"/>
         <source>Milliseconds before geometry display hides; 0 means do not hide</source>
         <translation>几何显示隐藏前的毫秒数；设为0则不隐藏</translation>
     </message>
     <message>
-        <location filename="../../src/config/generalconf.cpp" line="824"/>
+        <location line="+5"/>
         <source>Set geometry display timeout (ms)</source>
         <translation>设置几何显示时间（毫秒）</translation>
     </message>
     <message>
-        <location filename="../../src/config/generalconf.cpp" line="832"/>
         <source>Selection Geometry Display</source>
-        <translation>选取几何显示</translation>
+        <translation type="vanished">选取几何显示</translation>
     </message>
     <message>
-        <location filename="../../src/config/generalconf.cpp" line="839"/>
+        <location line="+31"/>
         <source>Display Location</source>
         <translation>显示位置</translation>
     </message>
     <message>
-        <location filename="../../src/config/generalconf.cpp" line="842"/>
+        <location line="-22"/>
         <source>None</source>
         <translation>无</translation>
     </message>
     <message>
-        <location filename="../../src/config/generalconf.cpp" line="843"/>
+        <location line="+1"/>
         <source>Top Left</source>
         <translation>左上</translation>
     </message>
     <message>
-        <location filename="../../src/config/generalconf.cpp" line="845"/>
+        <location line="+2"/>
         <source>Top Right</source>
         <translation>右上</translation>
     </message>
     <message>
-        <location filename="../../src/config/generalconf.cpp" line="847"/>
+        <location line="+2"/>
         <source>Bottom Left</source>
         <translation>左下</translation>
     </message>
     <message>
-        <location filename="../../src/config/generalconf.cpp" line="849"/>
+        <location line="+2"/>
         <source>Bottom Right</source>
         <translation>右下</translation>
     </message>
     <message>
-        <location filename="../../src/config/generalconf.cpp" line="851"/>
+        <location line="+2"/>
         <source>Center</source>
         <translation>中心</translation>
     </message>
     <message>
-        <location filename="../../src/config/generalconf.cpp" line="876"/>
+        <location line="+25"/>
         <source>Quality range of 0-100; Higher number is better quality and larger file size</source>
         <translation>质量范围为0-100；数字越大，质量越好，文件大小也越大</translation>
     </message>
     <message>
-        <location filename="../../src/config/generalconf.cpp" line="880"/>
+        <location line="+5"/>
         <source>JPEG Quality</source>
         <translation>JPEG质量</translation>
     </message>
     <message>
-        <location filename="../../src/config/generalconf.cpp" line="891"/>
+        <location line="+11"/>
         <source>Reverse arrow</source>
         <translation>反向箭头</translation>
     </message>
     <message>
-        <location filename="../../src/config/generalconf.cpp" line="892"/>
+        <location line="+1"/>
         <source>Draw the arrow head first</source>
         <translation>先画箭头</translation>
     </message>
     <message>
-        <location filename="../../src/config/generalconf.cpp" line="915"/>
+        <location line="+23"/>
         <source>Insecure Pixelate</source>
         <translation>不安全的像素化</translation>
     </message>
     <message>
-        <location filename="../../src/config/generalconf.cpp" line="917"/>
+        <location line="+2"/>
         <source>Draw the pixelation effect in an insecure but more asethetic way.</source>
         <translation>用一种不安全但更美观的方式画出像素效果。</translation>
     </message>
@@ -1655,69 +1773,78 @@ Please solve them manually in the configuration file.</source>
         <translation type="vanished">使用旧版 X11 截图方法（已弃用）</translation>
     </message>
     <message>
-        <location filename="../../src/config/generalconf.cpp" line="1021"/>
+        <location line="+81"/>
         <source>Bypass the freedesktop portal and use Qt&apos;s native X11 screen capture. Enable this if your window manager lacks xdg-desktop-portal (e.g. xmonad, i3). Only effective on X11; ignored on Wayland.</source>
         <translation>绕过 freedesktop 门户，改用 Qt 原生的 X11 屏幕捕获。如果你的窗口管理器没有 xdg-desktop-portal（例如 xmonad、i3），请启用此选项。仅在 X11 下生效，在 Wayland 上会被忽略。</translation>
     </message>
     <message>
-        <location filename="../../src/config/generalconf.cpp" line="450"/>
+        <location line="-570"/>
         <source>Launch AIShot daemon (background process) when computer is booted</source>
         <translation>开机时启动 AIShot 后台进程</translation>
     </message>
     <message>
-        <location filename="../../src/config/generalconf.cpp" line="462"/>
         <source>Take over Alt+A for AIShot</source>
-        <translation>由 AIShot 接管 Alt+A</translation>
+        <translation type="vanished">由 AIShot 接管 Alt+A</translation>
     </message>
     <message>
-        <location filename="../../src/config/generalconf.cpp" line="463"/>
         <source>Register Alt+A only when enabled. Disable it to release the shortcut for other applications.</source>
-        <translation>仅在启用时注册 Alt+A。关闭后会把该快捷键让给其他程序。</translation>
+        <translation type="vanished">仅在启用时注册 Alt+A。关闭后会把该快捷键让给其他程序。</translation>
     </message>
     <message>
-        <location filename="../../src/config/generalconf.cpp" line="470"/>
+        <location line="+12"/>
         <source>Preload AI pages at startup</source>
         <translation>启动时预加载 AI 网页</translation>
     </message>
     <message>
-        <location filename="../../src/config/generalconf.cpp" line="471"/>
+        <location line="+1"/>
         <source>Load the Doubao and DeepSeek pages in the background so AI search opens instantly. Disable it to save one WebView2 process per provider; the first AI search then waits for the page to load.</source>
         <translation>在后台先加载豆包与 DeepSeek 页面，AI 搜可以立刻打开。关闭此项可省下每个服务商一个 WebView2 进程，代价是本次启动后的第一次 AI 搜要等页面加载。</translation>
     </message>
     <message>
-        <location filename="../../src/config/generalconf.cpp" line="902"/>
+        <location line="+461"/>
         <source>Draw outline around circle counter</source>
         <translation>为圆形计数描边</translation>
     </message>
     <message>
-        <location filename="../../src/config/generalconf.cpp" line="904"/>
+        <location line="+2"/>
         <source>Draw a contrasting ring around the counter bubble so it stays visible on any background</source>
         <translation>在计数气泡外画一圈对比色描边，使其在任何背景上都清晰可见</translation>
     </message>
     <message>
-        <location filename="../../src/config/generalconf.cpp" line="972"/>
         <source>Capture active monitor in X11 and Windows (skip monitor selection)</source>
-        <translation>在 X11 和 Windows 上截取当前活动显示器（跳过显示器选择）</translation>
+        <translation type="vanished">在 X11 和 Windows 上截取当前活动显示器（跳过显示器选择）</translation>
     </message>
     <message>
-        <location filename="../../src/config/generalconf.cpp" line="975"/>
         <source>Automatically capture the monitor where the cursor is located instead of showing the monitor selection dialog. This feature is not supported on macOS and Wayland.</source>
-        <translation>自动截取光标所在的显示器，不再弹出显示器选择对话框。macOS 和 Wayland 不支持该功能。</translation>
+        <translation type="vanished">自动截取光标所在的显示器，不再弹出显示器选择对话框。macOS 和 Wayland 不支持该功能。</translation>
     </message>
     <message>
-        <location filename="../../src/config/generalconf.cpp" line="996"/>
+        <location line="+69"/>
         <source>Use native fullscreen for capture overlay</source>
         <translation>截图界面使用系统原生全屏</translation>
     </message>
     <message>
-        <location filename="../../src/config/generalconf.cpp" line="998"/>
+        <location line="+2"/>
         <source>Use macOS native fullscreen mode for the capture overlay. When disabled (default), the overlay avoids the fullscreen desktop animation.</source>
         <translation>截图界面使用 macOS 原生全屏模式。关闭（默认值）时，截图界面会避开全屏桌面的切换动画。</translation>
     </message>
     <message>
-        <location filename="../../src/config/generalconf.cpp" line="1019"/>
+        <location line="+21"/>
         <source>Use legacy X11 screenshot method</source>
         <translation>使用旧版 X11 截图方式</translation>
+    </message>
+</context>
+<context>
+    <name>HangRopeTool</name>
+    <message>
+        <location filename="../../src/tools/hangrope/hangropetool.cpp" line="+23"/>
+        <source>挂到图绳</source>
+        <translation>挂到图绳</translation>
+    </message>
+    <message>
+        <location line="+10"/>
+        <source>把这张截图缩小挂到屏幕顶部的图绳上</source>
+        <translation>把这张截图缩小挂到屏幕顶部的图绳上</translation>
     </message>
 </context>
 <context>
@@ -1765,18 +1892,18 @@ Please solve them manually in the configuration file.</source>
 <context>
     <name>ImgUploadDialog</name>
     <message>
-        <location filename="../../src/widgets/imguploaddialog.cpp" line="19"/>
+        <location filename="../../src/widgets/imguploaddialog.cpp" line="+19"/>
         <source>Upload Confirmation</source>
         <translation>上传确认</translation>
     </message>
     <message>
-        <location filename="../../src/widgets/imguploaddialog.cpp" line="23"/>
+        <location line="+4"/>
         <source>Do you want to upload this capture?</source>
         <translation>您是否想要上传该捕获图像？</translation>
     </message>
     <message>
-        <location filename="../../src/widgets/imguploaddialog.cpp" line="36"/>
-        <location filename="../../src/widgets/imguploaddialog.cpp" line="37"/>
+        <location line="+13"/>
+        <location line="+1"/>
         <source>Upload without confirmation</source>
         <translation>上传无需确认</translation>
     </message>
@@ -1815,62 +1942,62 @@ Please solve them manually in the configuration file.</source>
 <context>
     <name>ImgUploaderBase</name>
     <message>
-        <location filename="../../src/tools/imgupload/storages/imguploaderbase.cpp" line="38"/>
+        <location filename="../../src/tools/imgupload/storages/imguploaderbase.cpp" line="+38"/>
         <source>Upload image</source>
         <translation>上传图像</translation>
     </message>
     <message>
-        <location filename="../../src/tools/imgupload/storages/imguploaderbase.cpp" line="50"/>
+        <location line="+12"/>
         <source>Uploading Image</source>
         <translation>正在上传图像</translation>
     </message>
     <message>
-        <location filename="../../src/tools/imgupload/storages/imguploaderbase.cpp" line="129"/>
+        <location line="+79"/>
         <source>Copy URL</source>
         <translation>复制链接</translation>
     </message>
     <message>
-        <location filename="../../src/tools/imgupload/storages/imguploaderbase.cpp" line="130"/>
+        <location line="+1"/>
         <source>Open URL</source>
         <translation>打开链接</translation>
     </message>
     <message>
-        <location filename="../../src/tools/imgupload/storages/imguploaderbase.cpp" line="131"/>
+        <location line="+1"/>
         <source>Delete image</source>
         <translation>删除图像</translation>
     </message>
     <message>
-        <location filename="../../src/tools/imgupload/storages/imguploaderbase.cpp" line="132"/>
+        <location line="+1"/>
         <source>Image to Clipboard.</source>
         <translation>图像到剪贴板。</translation>
     </message>
     <message>
-        <location filename="../../src/tools/imgupload/storages/imguploaderbase.cpp" line="133"/>
+        <location line="+1"/>
         <source>Save image</source>
         <translation>保存图片</translation>
     </message>
     <message>
-        <location filename="../../src/tools/imgupload/storages/imguploaderbase.cpp" line="163"/>
+        <location line="+30"/>
         <source>Unable to open the URL.</source>
         <translation>无法打开链接。</translation>
     </message>
     <message>
-        <location filename="../../src/tools/imgupload/storages/imguploaderbase.cpp" line="170"/>
+        <location line="+7"/>
         <source>URL copied to clipboard.</source>
         <translation>链接已复制到剪贴板。</translation>
     </message>
     <message>
-        <location filename="../../src/tools/imgupload/storages/imguploaderbase.cpp" line="176"/>
+        <location line="+6"/>
         <source>Screenshot copied to clipboard.</source>
         <translation>截图已复制到剪贴板。</translation>
     </message>
     <message>
-        <location filename="../../src/tools/imgupload/storages/imguploaderbase.cpp" line="190"/>
+        <location line="+14"/>
         <source>Unable to save the screenshot to disk.</source>
         <translation>无法将屏幕截图保存到磁盘。</translation>
     </message>
     <message>
-        <location filename="../../src/tools/imgupload/storages/imguploaderbase.cpp" line="193"/>
+        <location line="+3"/>
         <source>Screenshot saved.</source>
         <translation>截图已保存。</translation>
     </message>
@@ -1878,12 +2005,12 @@ Please solve them manually in the configuration file.</source>
 <context>
     <name>ImgUploaderTool</name>
     <message>
-        <location filename="../../src/tools/imgupload/imguploadertool.cpp" line="23"/>
+        <location filename="../../src/tools/imgupload/imguploadertool.cpp" line="+23"/>
         <source>Image Uploader</source>
         <translation>图像上传工具</translation>
     </message>
     <message>
-        <location filename="../../src/tools/imgupload/imguploadertool.cpp" line="33"/>
+        <location line="+10"/>
         <source>Upload the selection</source>
         <translation>上传选中区域</translation>
     </message>
@@ -1915,7 +2042,7 @@ Please solve them manually in the configuration file.</source>
         <translation type="vanished">保存文件到剪贴板。</translation>
     </message>
     <message>
-        <location filename="../../src/tools/imgupload/storages/imgur/imguruploader.cpp" line="108"/>
+        <location filename="../../src/tools/imgupload/storages/imgur/imguruploader.cpp" line="+108"/>
         <source>Unable to open the URL.</source>
         <translation>无法打开此链接。</translation>
     </message>
@@ -1942,27 +2069,27 @@ Please solve them manually in the configuration file.</source>
 <context>
     <name>InfoWindow</name>
     <message>
-        <location filename="../../src/widgets/infowindow.ui" line="14"/>
+        <location filename="../../src/widgets/infowindow.ui" line="+14"/>
         <source>About</source>
         <translation>关于</translation>
     </message>
     <message>
-        <location filename="../../src/widgets/infowindow.ui" line="26"/>
+        <location line="+12"/>
         <source>Icon</source>
         <translation>图标</translation>
     </message>
     <message>
-        <location filename="../../src/widgets/infowindow.ui" line="43"/>
+        <location line="+17"/>
         <source>License</source>
         <translation>许可证</translation>
     </message>
     <message>
-        <location filename="../../src/widgets/infowindow.ui" line="56"/>
+        <location line="+13"/>
         <source>GPLv3+</source>
         <translation>GPLv3+</translation>
     </message>
     <message>
-        <location filename="../../src/widgets/infowindow.ui" line="89"/>
+        <location line="+33"/>
         <source>Version</source>
         <translation>版本</translation>
     </message>
@@ -1971,12 +2098,12 @@ Please solve them manually in the configuration file.</source>
         <translation type="vanished">Flameshot v</translation>
     </message>
     <message>
-        <location filename="../../src/widgets/infowindow.ui" line="115"/>
+        <location line="+26"/>
         <source>OS Info</source>
         <translation>操作系统信息</translation>
     </message>
     <message>
-        <location filename="../../src/widgets/infowindow.ui" line="128"/>
+        <location line="+13"/>
         <source>Copy Info</source>
         <translation>复制信息</translation>
     </message>
@@ -2053,7 +2180,7 @@ Please solve them manually in the configuration file.</source>
         <translation type="vanished">屏幕捕捉模式中的可用快捷键。</translation>
     </message>
     <message>
-        <location filename="../../src/widgets/infowindow.ui" line="102"/>
+        <location line="-26"/>
         <source>AIShot v</source>
         <translation>AIShot v</translation>
     </message>
@@ -2061,12 +2188,12 @@ Please solve them manually in the configuration file.</source>
 <context>
     <name>InvertTool</name>
     <message>
-        <location filename="../../src/tools/invert/inverttool.cpp" line="26"/>
+        <location filename="../../src/tools/invert/inverttool.cpp" line="+26"/>
         <source>Invert</source>
         <translation>反色</translation>
     </message>
     <message>
-        <location filename="../../src/tools/invert/inverttool.cpp" line="36"/>
+        <location line="+10"/>
         <source>Set Inverter as the paint tool</source>
         <translation>将反色设置为绘画工具</translation>
     </message>
@@ -2074,12 +2201,12 @@ Please solve them manually in the configuration file.</source>
 <context>
     <name>LineTool</name>
     <message>
-        <location filename="../../src/tools/line/linetool.cpp" line="23"/>
+        <location filename="../../src/tools/line/linetool.cpp" line="+23"/>
         <source>Line</source>
         <translation>直线</translation>
     </message>
     <message>
-        <location filename="../../src/tools/line/linetool.cpp" line="33"/>
+        <location line="+10"/>
         <source>Set the Line as the paint tool</source>
         <translation>将直线设置为绘画工具</translation>
     </message>
@@ -2087,12 +2214,12 @@ Please solve them manually in the configuration file.</source>
 <context>
     <name>MarkerTool</name>
     <message>
-        <location filename="../../src/tools/marker/markertool.cpp" line="24"/>
+        <location filename="../../src/tools/marker/markertool.cpp" line="+24"/>
         <source>Marker</source>
         <translation>标记</translation>
     </message>
     <message>
-        <location filename="../../src/tools/marker/markertool.cpp" line="34"/>
+        <location line="+10"/>
         <source>Set the Marker as the paint tool</source>
         <translation>将标记设置为绘画工具</translation>
     </message>
@@ -2100,14 +2227,14 @@ Please solve them manually in the configuration file.</source>
 <context>
     <name>MonitorPreview</name>
     <message>
-        <location filename="../../src/utils/monitorpreview.cpp" line="48"/>
+        <location filename="../../src/utils/monitorpreview.cpp" line="+48"/>
         <source>Monitor %1: %2
 Click to select</source>
         <translation>显示器 %1: %2
 点击以选择</translation>
     </message>
     <message>
-        <location filename="../../src/utils/monitorpreview.cpp" line="45"/>
+        <location line="-3"/>
         <source>Monitor %1: %2
 Click or press %1 to select</source>
         <translation>显示器 %1：%2
@@ -2117,12 +2244,12 @@ Click or press %1 to select</source>
 <context>
     <name>MoveTool</name>
     <message>
-        <location filename="../../src/tools/move/movetool.cpp" line="24"/>
+        <location filename="../../src/tools/move/movetool.cpp" line="+24"/>
         <source>Move</source>
         <translation>移动</translation>
     </message>
     <message>
-        <location filename="../../src/tools/move/movetool.cpp" line="34"/>
+        <location line="+10"/>
         <source>Move the selection area</source>
         <translation>移动选择区域</translation>
     </message>
@@ -2130,12 +2257,12 @@ Click or press %1 to select</source>
 <context>
     <name>PencilTool</name>
     <message>
-        <location filename="../../src/tools/pencil/penciltool.cpp" line="18"/>
+        <location filename="../../src/tools/pencil/penciltool.cpp" line="+18"/>
         <source>Pencil</source>
         <translation>铅笔</translation>
     </message>
     <message>
-        <location filename="../../src/tools/pencil/penciltool.cpp" line="28"/>
+        <location line="+10"/>
         <source>Set the Pencil as the paint tool</source>
         <translation>将铅笔设置为绘画工具</translation>
     </message>
@@ -2143,12 +2270,12 @@ Click or press %1 to select</source>
 <context>
     <name>PinTool</name>
     <message>
-        <location filename="../../src/tools/pin/pintool.cpp" line="24"/>
+        <location filename="../../src/tools/pin/pintool.cpp" line="+24"/>
         <source>Pin Tool</source>
         <translation>贴图工具</translation>
     </message>
     <message>
-        <location filename="../../src/tools/pin/pintool.cpp" line="34"/>
+        <location line="+10"/>
         <source>Pin image on the desktop</source>
         <translation>在桌面上固定图像</translation>
     </message>
@@ -2156,74 +2283,74 @@ Click or press %1 to select</source>
 <context>
     <name>PinWidget</name>
     <message>
-        <location filename="../../src/tools/pin/pinwidget.cpp" line="126"/>
+        <location filename="../../src/tools/pin/pinwidget.cpp" line="+134"/>
         <source>Pinned image</source>
         <translation>贴图</translation>
     </message>
     <message>
-        <location filename="../../src/tools/pin/pinwidget.cpp" line="215"/>
+        <location line="+89"/>
         <source>Minimize</source>
         <translation>最小化</translation>
     </message>
     <message>
-        <location filename="../../src/tools/pin/pinwidget.cpp" line="216"/>
-        <location filename="../../src/tools/pin/pinwidget.cpp" line="348"/>
+        <location line="+1"/>
+        <location line="+132"/>
         <source>Maximize</source>
         <translation>最大化</translation>
     </message>
     <message>
-        <location filename="../../src/tools/pin/pinwidget.cpp" line="270"/>
+        <location line="-78"/>
         <source>Always on top: on</source>
         <translation>置顶：开</translation>
     </message>
     <message>
-        <location filename="../../src/tools/pin/pinwidget.cpp" line="271"/>
+        <location line="+1"/>
         <source>Always on top: off</source>
         <translation>置顶：关</translation>
     </message>
     <message>
-        <location filename="../../src/tools/pin/pinwidget.cpp" line="335"/>
+        <location line="+64"/>
         <source>Restore</source>
         <translation>还原</translation>
     </message>
     <message>
-        <location filename="../../src/tools/pin/pinwidget.cpp" line="586"/>
+        <location line="+405"/>
         <source>Context menu</source>
         <translation>上下文菜单</translation>
     </message>
     <message>
-        <location filename="../../src/tools/pin/pinwidget.cpp" line="588"/>
+        <location line="+2"/>
         <source>Copy to clipboard</source>
         <translation>复制到剪贴板</translation>
     </message>
     <message>
-        <location filename="../../src/tools/pin/pinwidget.cpp" line="595"/>
+        <location line="+7"/>
         <source>Save to file</source>
         <translation>保存到文件</translation>
     </message>
     <message>
-        <location filename="../../src/tools/pin/pinwidget.cpp" line="602"/>
+        <location line="+7"/>
         <source>Rotate Right</source>
         <translation>向右旋转</translation>
     </message>
     <message>
-        <location filename="../../src/tools/pin/pinwidget.cpp" line="607"/>
+        <location line="+5"/>
         <source>Rotate Left</source>
         <translation>向左旋转</translation>
     </message>
     <message>
-        <location filename="../../src/tools/pin/pinwidget.cpp" line="612"/>
+        <location line="+5"/>
         <source>Increase Opacity</source>
         <translation>增加不透明度</translation>
     </message>
     <message>
-        <location filename="../../src/tools/pin/pinwidget.cpp" line="619"/>
+        <location line="+7"/>
         <source>Decrease Opacity</source>
         <translation>降低不透明度</translation>
     </message>
     <message>
-        <location filename="../../src/tools/pin/pinwidget.cpp" line="217"/>
-        <location filename="../../src/tools/pin/pinwidget.cpp" line="626"/>
+        <location line="-556"/>
+        <location line="+563"/>
         <source>Close</source>
         <translation>关闭</translation>
     </message>
@@ -2231,12 +2358,12 @@ Click or press %1 to select</source>
 <context>
     <name>PixelateTool</name>
     <message>
-        <location filename="../../src/tools/pixelate/pixelatetool.cpp" line="28"/>
+        <location filename="../../src/tools/pixelate/pixelatetool.cpp" line="+28"/>
         <source>Pixelate</source>
         <translation>像素化</translation>
     </message>
     <message>
-        <location filename="../../src/tools/pixelate/pixelatetool.cpp" line="38"/>
+        <location line="+10"/>
         <source>Set Pixelate as the paint tool.</source>
         <translation>将像素化设置为绘画工具。</translation>
     </message>
@@ -2270,20 +2397,20 @@ Click or press %1 to select</source>
 <context>
     <name>QObject</name>
     <message>
-        <location filename="../../src/utils/screenshotsaver.cpp" line="427"/>
+        <location filename="../../src/utils/screenshotsaver.cpp" line="+427"/>
         <source>Save Error</source>
         <translation>保存错误</translation>
     </message>
     <message>
-        <location filename="../../src/utils/screenshotsaver.cpp" line="123"/>
-        <location filename="../../src/utils/screenshotsaver.cpp" line="407"/>
+        <location line="-304"/>
+        <location line="+284"/>
         <source>Capture saved as </source>
         <translation>捕获已保存为 </translation>
     </message>
     <message>
-        <location filename="../../src/utils/screenshotsaver.cpp" line="260"/>
-        <location filename="../../src/utils/screenshotsaver.cpp" line="262"/>
-        <location filename="../../src/utils/screenshotsaver.cpp" line="328"/>
+        <location line="-147"/>
+        <location line="+2"/>
+        <location line="+66"/>
         <source>Capture saved to clipboard.</source>
         <translation>捕获已保存至剪贴板。</translation>
     </message>
@@ -2292,23 +2419,23 @@ Click or press %1 to select</source>
         <translation type="vanished">捕获已保存至剪贴板</translation>
     </message>
     <message>
-        <location filename="../../src/utils/screenshotsaver.cpp" line="246"/>
+        <location line="-82"/>
         <source>Error while saving to clipboard</source>
         <translation>保存到剪贴板时出错</translation>
     </message>
     <message>
-        <location filename="../../src/utils/screenshotsaver.cpp" line="128"/>
-        <location filename="../../src/utils/screenshotsaver.cpp" line="420"/>
+        <location line="-118"/>
+        <location line="+292"/>
         <source>Error trying to save as </source>
         <translation>尝试另存为时出错 </translation>
     </message>
     <message>
-        <location filename="../../src/utils/screenshotsaver.cpp" line="384"/>
+        <location line="-36"/>
         <source>Save screenshot</source>
         <translation>保存屏幕截图</translation>
     </message>
     <message>
-        <location filename="../../src/utils/screenshotsaver.cpp" line="416"/>
+        <location line="+32"/>
         <source>Path copied to clipboard as </source>
         <translation>路径已复制到剪贴板 </translation>
     </message>
@@ -2325,17 +2452,17 @@ Click or press %1 to select</source>
         <translation type="vanished">捕获已保存并复制到剪贴板，作为 </translation>
     </message>
     <message>
-        <location filename="../../src/main.cpp" line="361"/>
+        <location filename="../../src/main.cpp" line="+359"/>
         <source>Unable to connect via DBus</source>
         <translation>无法通过DBus进行连接</translation>
     </message>
     <message>
-        <location filename="../../src/main.cpp" line="516"/>
+        <location line="+155"/>
         <source>Powerful yet simple to use screenshot software.</source>
         <translation>强大又易用的屏幕截图软件。</translation>
     </message>
     <message>
-        <location filename="../../src/main.cpp" line="517"/>
+        <location line="+1"/>
         <source>See</source>
         <translation>参见</translation>
     </message>
@@ -2344,17 +2471,17 @@ Click or press %1 to select</source>
         <translation type="vanished">捕获整个桌面。</translation>
     </message>
     <message>
-        <location filename="../../src/main.cpp" line="523"/>
+        <location line="+6"/>
         <source>Open the capture launcher.</source>
         <translation>打开截图启动器。</translation>
     </message>
     <message>
-        <location filename="../../src/main.cpp" line="526"/>
+        <location line="+3"/>
         <source>Start a manual capture in GUI mode.</source>
         <translation>以图形界面模式进行手动截图。</translation>
     </message>
     <message>
-        <location filename="../../src/main.cpp" line="528"/>
+        <location line="+2"/>
         <source>Configure</source>
         <translation>配置</translation>
     </message>
@@ -2367,27 +2494,27 @@ Click or press %1 to select</source>
         <translation type="vanished">截图保存路径</translation>
     </message>
     <message>
-        <location filename="../../src/main.cpp" line="521"/>
+        <location line="-7"/>
         <source>Capture screenshot of all monitors at the same time.</source>
         <translation>同时截取所有显示器的屏幕截图。</translation>
     </message>
     <message>
-        <location filename="../../src/main.cpp" line="531"/>
+        <location line="+10"/>
         <source>Capture a screenshot of the specified monitor.</source>
         <translation>截取指定显示器的屏幕截图。</translation>
     </message>
     <message>
-        <location filename="../../src/main.cpp" line="536"/>
+        <location line="+5"/>
         <source>Existing directory or new file to save to</source>
         <translation>要保存的目标目录路径或新文件</translation>
     </message>
     <message>
-        <location filename="../../src/main.cpp" line="539"/>
+        <location line="+3"/>
         <source>Save the capture to the clipboard</source>
         <translation>将截图保存至剪贴板</translation>
     </message>
     <message>
-        <location filename="../../src/main.cpp" line="541"/>
+        <location line="+2"/>
         <source>Pin the capture to the screen</source>
         <translation>将捕获图像作为贴图放置在屏幕上</translation>
     </message>
@@ -2396,97 +2523,97 @@ Click or press %1 to select</source>
         <translation type="vanished">上传截图</translation>
     </message>
     <message>
-        <location filename="../../src/main.cpp" line="543"/>
+        <location line="+2"/>
         <source>Delay time in milliseconds</source>
         <translation>延迟时间，以毫秒计</translation>
     </message>
     <message>
-        <location filename="../../src/main.cpp" line="548"/>
+        <location line="+5"/>
         <source>Repeat screenshot with previously selected region</source>
         <translation>使用之前的选区重复截图</translation>
     </message>
     <message>
-        <location filename="../../src/main.cpp" line="551"/>
+        <location line="+3"/>
         <source>Screenshot region to select</source>
         <translation>要选择的屏幕区域</translation>
     </message>
     <message>
-        <location filename="../../src/main.cpp" line="554"/>
+        <location line="+3"/>
         <source>Set the filename pattern</source>
         <translation>设置文件名模式</translation>
     </message>
     <message>
-        <location filename="../../src/main.cpp" line="558"/>
+        <location line="+4"/>
         <source>Accept capture as soon as a selection is made</source>
         <translation>在选中选区后立刻接受捕获图像</translation>
     </message>
     <message>
-        <location filename="../../src/main.cpp" line="560"/>
+        <location line="+2"/>
         <source>Enable or disable the trayicon</source>
         <translation>启用或禁用托盘图标</translation>
     </message>
     <message>
-        <location filename="../../src/main.cpp" line="564"/>
+        <location line="+4"/>
         <source>Enable or disable run at startup</source>
         <translation>启用或禁用开机启动</translation>
     </message>
     <message>
-        <location filename="../../src/main.cpp" line="568"/>
+        <location line="+4"/>
         <source>Enable or disable the notifications</source>
         <translation>启用或禁用通知</translation>
     </message>
     <message>
-        <location filename="../../src/main.cpp" line="571"/>
+        <location line="+3"/>
         <source>Check the configuration for errors</source>
         <translation>检查配置文件错误</translation>
     </message>
     <message>
-        <location filename="../../src/main.cpp" line="574"/>
+        <location line="+3"/>
         <source>Show the help message in the capture mode</source>
         <translation>在捕获模式中显示帮助信息</translation>
     </message>
     <message>
-        <location filename="../../src/main.cpp" line="577"/>
+        <location line="+3"/>
         <source>Define the main UI color</source>
         <translation>定义用户界面主颜色</translation>
     </message>
     <message>
-        <location filename="../../src/main.cpp" line="581"/>
+        <location line="+4"/>
         <source>Define the contrast UI color</source>
         <translation>定义用户界面对比色</translation>
     </message>
     <message>
-        <location filename="../../src/main.cpp" line="584"/>
+        <location line="+3"/>
         <source>Print raw PNG capture</source>
         <translation>输出原始 PNG 图像</translation>
     </message>
     <message>
-        <location filename="../../src/main.cpp" line="587"/>
+        <location line="+3"/>
         <source>Print geometry of the selection in the format WxH+X+Y. Does nothing if raw is specified</source>
         <translation>使用 WxH+X+Y 的格式输出选区几何参数。如果指定了 raw 参数则什么也不做</translation>
     </message>
     <message>
-        <location filename="../../src/main.cpp" line="591"/>
+        <location line="+4"/>
         <source>Define the screen to capture (starting from 0)</source>
         <translation>定义要捕获的屏幕（从 0 开始）</translation>
     </message>
     <message>
-        <location filename="../../src/main.cpp" line="597"/>
+        <location line="+6"/>
         <source>Interactively select and edit the screenshot region</source>
         <translation>手动选择并编辑截图区域</translation>
     </message>
     <message>
-        <location filename="../../src/main.cpp" line="614"/>
+        <location line="+17"/>
         <source>Invalid delay, it must be a number greater than 0</source>
         <translation>无效的延时，必须提供大于零的数值</translation>
     </message>
     <message>
-        <location filename="../../src/main.cpp" line="617"/>
+        <location line="+3"/>
         <source>Invalid region, use &apos;WxH+X+Y&apos; or &apos;all&apos; or &apos;screen0/screen1/...&apos;.</source>
         <translation>无效的区域，请使用“WxH+X+Y”或“all”或“screen0/screen1/...”。</translation>
     </message>
     <message>
-        <location filename="../../src/main.cpp" line="630"/>
+        <location line="+13"/>
         <source>Invalid path, must be an existing directory or a new file in an existing directory</source>
         <translation>无效的路径，必须为已有目录或者已有目录中的一个新文件</translation>
     </message>
@@ -2495,17 +2622,17 @@ Click or press %1 to select</source>
         <translation type="vanished">定义要捕获的屏幕</translation>
     </message>
     <message>
-        <location filename="../../src/main.cpp" line="592"/>
+        <location line="-38"/>
         <source>default: screen containing the cursor</source>
         <translation>默认：包含鼠标指针的屏幕</translation>
     </message>
     <message>
-        <location filename="../../src/main.cpp" line="593"/>
+        <location line="+1"/>
         <source>Screen number</source>
         <translation>屏幕编号</translation>
     </message>
     <message>
-        <location filename="../../src/main.cpp" line="605"/>
+        <location line="+12"/>
         <source>Invalid color, this flag supports the following formats:
 - #RGB (each of R, G, and B is a single hex digit)
 - #RRGGBB
@@ -2526,7 +2653,7 @@ You may need to escape the &apos;#&apos; sign as in &apos;\#FFF&apos;</source>
         <translation type="vanished">无效的延迟时间，数字必须大于0</translation>
     </message>
     <message>
-        <location filename="../../src/main.cpp" line="616"/>
+        <location line="+11"/>
         <source>Invalid screen number, it must be non negative</source>
         <translation>无效的屏幕编号，编号不能为负数</translation>
     </message>
@@ -2535,27 +2662,27 @@ You may need to escape the &apos;#&apos; sign as in &apos;\#FFF&apos;</source>
         <translation type="vanished">无效的路径，必须为系统中真实存在的路径</translation>
     </message>
     <message>
-        <location filename="../../src/main.cpp" line="643"/>
+        <location line="+27"/>
         <source>Invalid value, it must be defined as &apos;true&apos; or &apos;false&apos;</source>
         <translation>无效的值，必须指定“true”或“false”</translation>
     </message>
     <message>
-        <location filename="../../src/tools/launcher/openwithprogram.cpp" line="30"/>
+        <location filename="../../src/tools/launcher/openwithprogram.cpp" line="+30"/>
         <source>Error</source>
         <translation>错误</translation>
     </message>
     <message>
-        <location filename="../../src/tools/launcher/openwithprogram.cpp" line="31"/>
+        <location line="+1"/>
         <source>Unable to write in</source>
         <translation>无法写入</translation>
     </message>
     <message>
-        <location filename="../../src/core/flameshot.cpp" line="1243"/>
+        <location filename="../../src/core/flameshot.cpp" line="-369"/>
         <source>Requested screen exceeds screen count</source>
         <translation>请求的屏幕超出了屏幕编号</translation>
     </message>
     <message>
-        <location filename="../../src/core/flameshot.cpp" line="1589"/>
+        <location line="+346"/>
         <source>Full screen screenshot pinned to screen</source>
         <translation>已将全屏截图作为贴图固定到屏幕</translation>
     </message>
@@ -2564,7 +2691,7 @@ You may need to escape the &apos;#&apos; sign as in &apos;\#FFF&apos;</source>
         <translation type="vanished">URL 已复制到剪贴板。</translation>
     </message>
     <message>
-        <location filename="../../src/cli/commandlineparser.cpp" line="54"/>
+        <location filename="../../src/cli/commandlineparser.cpp" line="+54"/>
         <source>Options</source>
         <translation>选项</translation>
     </message>
@@ -2577,22 +2704,22 @@ You may need to escape the &apos;#&apos; sign as in &apos;\#FFF&apos;</source>
         <translation type="vanished">参数</translation>
     </message>
     <message>
-        <location filename="../../src/cli/commandlineparser.cpp" line="68"/>
+        <location line="+14"/>
         <source>Subcommands</source>
         <translation>子命令</translation>
     </message>
     <message>
-        <location filename="../../src/cli/commandlineparser.cpp" line="328"/>
+        <location line="+260"/>
         <source>subcommands</source>
         <translation>子命令</translation>
     </message>
     <message>
-        <location filename="../../src/cli/commandlineparser.cpp" line="329"/>
+        <location line="+1"/>
         <source>Usage</source>
         <translation>用法</translation>
     </message>
     <message>
-        <location filename="../../src/cli/commandlineparser.cpp" line="329"/>
+        <location line="+0"/>
         <source>options</source>
         <translation>选项</translation>
     </message>
@@ -2605,7 +2732,7 @@ You may need to escape the &apos;#&apos; sign as in &apos;\#FFF&apos;</source>
         <translation type="vanished">默认情况下，火焰截图启动后将在后台运行，并在托盘显示一个图标。</translation>
     </message>
     <message>
-        <location filename="../../src/widgets/trayicon.cpp" line="84"/>
+        <location filename="../../src/widgets/trayicon.cpp" line="+82"/>
         <source>Hello, I&apos;m here! Click icon in the tray to take a screenshot or click with a right button to see more options.</source>
         <translation>我已启动并在后台运行！点击托盘图标即可进行屏幕截图，右键点击托盘图标可查看更多选项。</translation>
     </message>
@@ -2658,27 +2785,27 @@ You may need to escape the &apos;#&apos; sign as in &apos;\#FFF&apos;</source>
         <translation type="vanished">删除当前工具</translation>
     </message>
     <message>
-        <location filename="../../src/config/shortcutswidget.cpp" line="246"/>
+        <location filename="../../src/config/shortcutswidget.cpp" line="+255"/>
         <source>Quit capture</source>
         <translation>退出捕获</translation>
     </message>
     <message>
-        <location filename="../../src/config/shortcutswidget.cpp" line="262"/>
+        <location line="+18"/>
         <source>Screenshot history</source>
         <translation>屏幕截图历史</translation>
     </message>
     <message>
-        <location filename="../../src/config/shortcutswidget.cpp" line="257"/>
+        <location line="-6"/>
         <source>Capture screen</source>
         <translation>捕获屏幕</translation>
     </message>
     <message>
-        <location filename="../../src/config/shortcutswidget.cpp" line="271"/>
+        <location line="+15"/>
         <source>Show color picker</source>
         <translation>显示颜色选择器</translation>
     </message>
     <message>
-        <location filename="../../src/config/shortcutswidget.cpp" line="272"/>
+        <location line="+1"/>
         <source>Change the tool&apos;s size</source>
         <translation>更改工具大小</translation>
     </message>
@@ -2687,20 +2814,25 @@ You may need to escape the &apos;#&apos; sign as in &apos;\#FFF&apos;</source>
         <translation type="vanished">改变工具的厚度</translation>
     </message>
     <message>
-        <location filename="../../src/cli/commandlineparser.cpp" line="334"/>
+        <location filename="../../src/cli/commandlineparser.cpp" line="+5"/>
         <source>Per default runs AIShot in the background and adds a tray icon for configuration.</source>
         <translation>默认在后台运行 AIShot，并添加一个用于配置的托盘图标。</translation>
+    </message>
+    <message>
+        <location filename="../../src/rope/ropedragghost.cpp" line="+32"/>
+        <source>松手挂在绳上</source>
+        <translation>松手挂在绳上</translation>
     </message>
 </context>
 <context>
     <name>RectangleTool</name>
     <message>
-        <location filename="../../src/tools/rectangle/rectangletool.cpp" line="23"/>
+        <location filename="../../src/tools/rectangle/rectangletool.cpp" line="+23"/>
         <source>Rectangle</source>
         <translation>实心矩形</translation>
     </message>
     <message>
-        <location filename="../../src/tools/rectangle/rectangletool.cpp" line="33"/>
+        <location line="+10"/>
         <source>Set the Rectangle as the paint tool</source>
         <translation>将实心矩形设置为绘画工具</translation>
     </message>
@@ -2708,25 +2840,38 @@ You may need to escape the &apos;#&apos; sign as in &apos;\#FFF&apos;</source>
 <context>
     <name>RedoTool</name>
     <message>
-        <location filename="../../src/tools/redo/redotool.cpp" line="24"/>
+        <location filename="../../src/tools/redo/redotool.cpp" line="+24"/>
         <source>Redo</source>
         <translation>重做</translation>
     </message>
     <message>
-        <location filename="../../src/tools/redo/redotool.cpp" line="34"/>
+        <location line="+10"/>
         <source>Redo the next modification</source>
         <translation>重做上次修改</translation>
     </message>
 </context>
 <context>
+    <name>RopeWindow</name>
+    <message>
+        <location filename="../../src/rope/ropewindow.cpp" line="+657"/>
+        <source>截图接受后，图片会自动挂在这条绳子上</source>
+        <translation>截图接受后，图片会自动挂在这条绳子上</translation>
+    </message>
+    <message>
+        <location line="+156"/>
+        <source>删除</source>
+        <translation>删除</translation>
+    </message>
+</context>
+<context>
     <name>SaveTool</name>
     <message>
-        <location filename="../../src/tools/save/savetool.cpp" line="24"/>
+        <location filename="../../src/tools/save/savetool.cpp" line="+24"/>
         <source>Save</source>
         <translation>保存</translation>
     </message>
     <message>
-        <location filename="../../src/tools/save/savetool.cpp" line="34"/>
+        <location line="+10"/>
         <source>Save screenshot to a file</source>
         <translation>保存屏幕截图到文件</translation>
     </message>
@@ -2762,7 +2907,7 @@ You may need to escape the &apos;#&apos; sign as in &apos;\#FFF&apos;</source>
         <translation type="vanished">提示：请尝试设置 XDG_CURRENT_DESKTOP 环境变量。</translation>
     </message>
     <message>
-        <location filename="../../src/utils/screengrabber.cpp" line="65"/>
+        <location filename="../../src/utils/screengrabber.cpp" line="+65"/>
         <source>Could not locate the `org.freedesktop.portal.Desktop` service</source>
         <translation>无法找到 org.freedesktop.portal.Desktop 服务</translation>
     </message>
@@ -2771,105 +2916,110 @@ You may need to escape the &apos;#&apos; sign as in &apos;\#FFF&apos;</source>
         <translation type="vanished">截图服务在 30 秒后超时</translation>
     </message>
     <message>
-        <location filename="../../src/utils/screengrabber.cpp" line="176"/>
+        <location line="+111"/>
         <source>FreeDesktop portal screenshot size: %1x%2, DPR: %3</source>
         <translation>FreeDesktop 截图服务尺寸：%1x%2，DPR：%3</translation>
     </message>
     <message>
-        <location filename="../../src/utils/screengrabber.cpp" line="251"/>
+        <location line="+75"/>
         <source>Capture Active Monitor is not supported on Wayland due to Wayland security model.</source>
         <translation>由于 Wayland 的安全模型，「捕获活动显示器」功能在 Wayland 上不受支持。</translation>
     </message>
     <message>
-        <location filename="../../src/utils/screengrabber.cpp" line="269"/>
+        <location line="+18"/>
         <source>Screenshot already in progress, please wait for the current screenshot to complete</source>
         <translation>截图已在进行中，请等待当前截图完成</translation>
     </message>
     <message>
-        <location filename="../../src/utils/screengrabber.cpp" line="296"/>
+        <location line="+27"/>
         <source>Screenshot cancelled</source>
         <translation>取消截图</translation>
     </message>
     <message>
-        <location filename="../../src/utils/screengrabber.cpp" line="312"/>
-        <location filename="../../src/utils/screengrabber.cpp" line="318"/>
+        <location line="+16"/>
+        <location line="+6"/>
         <source>Unable to get current screen</source>
         <translation>无法获取当前屏幕</translation>
     </message>
     <message>
-        <location filename="../../src/utils/screengrabber.cpp" line="198"/>
-        <location filename="../../src/utils/screengrabber.cpp" line="221"/>
+        <location line="-120"/>
+        <location line="+23"/>
         <source>Unable to capture screen</source>
         <translation>无法捕获屏幕</translation>
     </message>
     <message>
-        <location filename="../../src/utils/screengrabber.cpp" line="447"/>
+        <location line="+141"/>
+        <source>Capturing the monitor under the cursor (%1, DPR %2)</source>
+        <translation>正在截取光标所在屏幕（%1，DPR %2）</translation>
+    </message>
+    <message>
+        <location line="+108"/>
         <source>=== All Screen Information ===</source>
         <translation>=== 所有屏幕信息 ===</translation>
     </message>
     <message>
-        <location filename="../../src/utils/screengrabber.cpp" line="450"/>
-        <location filename="../../src/utils/screengrabber.cpp" line="733"/>
+        <location line="+3"/>
+        <location line="+283"/>
         <source>Screen %1: %2</source>
         <translation>屏幕 %1: %2</translation>
     </message>
     <message>
-        <location filename="../../src/utils/screengrabber.cpp" line="451"/>
+        <location line="-282"/>
         <source>  Logical geometry: %1x%2+%3+%4</source>
         <translation>  逻辑尺寸：%1x%2+%3+%4</translation>
     </message>
     <message>
-        <location filename="../../src/utils/screengrabber.cpp" line="456"/>
+        <location line="+5"/>
         <source>  DPR: %1</source>
         <translation>  设备像素比：%1</translation>
     </message>
     <message>
-        <location filename="../../src/utils/screengrabber.cpp" line="670"/>
+        <location line="+214"/>
         <source>Total logical dimensions: %1x%2 (min: %3,%4)</source>
         <translation>总逻辑尺寸：%1x%2（最小：%3,%4）</translation>
     </message>
     <message>
-        <location filename="../../src/utils/screengrabber.cpp" line="675"/>
+        <location line="+5"/>
         <source>Screenshot dimensions: %1x%2</source>
         <translation>截图尺寸：%1x%2</translation>
     </message>
     <message>
-        <location filename="../../src/utils/screengrabber.cpp" line="691"/>
+        <location line="+16"/>
         <source>Screenshot scale factors: X=%1 Y=%2</source>
         <translation>截图缩放比例：X=%1 Y=%2</translation>
     </message>
     <message>
-        <location filename="../../src/utils/screengrabber.cpp" line="724"/>
+        <location line="+33"/>
         <source>Calculated crop position for mixed DPI: X=%1 Y=%2</source>
         <translation>混合 DPI 下的裁剪位置（计算值）：X=%1 Y=%2</translation>
     </message>
     <message>
-        <location filename="../../src/utils/screengrabber.cpp" line="734"/>
+        <location line="+10"/>
         <source>  Logical geometry: %1x%2+%3+%4 DPR: %5</source>
         <translation>  逻辑几何：%1x%2+%3+%4 DPR：%5</translation>
     </message>
     <message>
-        <location filename="../../src/utils/screengrabber.cpp" line="740"/>
+        <location line="+6"/>
         <source>  Crop rect in screenshot: %1x%2+%3+%4</source>
         <translation>  截图中的裁剪矩形：%1x%2+%3+%4</translation>
     </message>
     <message>
-        <location filename="../../src/utils/screengrabber.cpp" line="753"/>
+        <location line="+13"/>
         <source>Crop rect is empty, returning full screenshot</source>
         <translation>未选择裁剪区域，将使用完整截图</translation>
     </message>
     <message>
-        <location filename="../../src/utils/screengrabber.cpp" line="769"/>
+        <location line="+16"/>
         <source>Scaling screenshot to: %1 %2</source>
         <translation>正在将截图缩放至：%1 %2</translation>
     </message>
     <message>
-        <location filename="../../src/utils/screengrabber.cpp" line="150"/>
+        <location line="-642"/>
         <source>The `org.freedesktop.portal.Screenshot` request failed: %1</source>
         <translation>`org.freedesktop.portal.Screenshot` 请求失败：%1</translation>
     </message>
     <message>
-        <location filename="../../src/utils/screengrabber.cpp" line="163"/>
+        <location line="+13"/>
         <source>The xdg-desktop-portal backend did not respond If you are on wayland make sure an xdg-desktop-portal backend for your desktop is installed and properly configured.
  
 If on X11 enable Legacy X11 method in the General Settings</source>
@@ -2878,7 +3028,7 @@ If on X11 enable Legacy X11 method in the General Settings</source>
 如果使用 X11，请在“通用设置”中启用旧版 X11 方式</translation>
     </message>
     <message>
-        <location filename="../../src/utils/screengrabber.cpp" line="212"/>
+        <location line="+49"/>
         <source>Screenshot portal unavailable, using direct X11 capture</source>
         <translation>截图门户不可用，改用直接 X11 截屏</translation>
     </message>
@@ -2913,12 +3063,12 @@ If on X11 enable Legacy X11 method in the General Settings</source>
 <context>
     <name>SelectionTool</name>
     <message>
-        <location filename="../../src/tools/selection/selectiontool.cpp" line="26"/>
+        <location filename="../../src/tools/selection/selectiontool.cpp" line="+26"/>
         <source>Rectangular Selection</source>
         <translation>矩形选择</translation>
     </message>
     <message>
-        <location filename="../../src/tools/selection/selectiontool.cpp" line="36"/>
+        <location line="+10"/>
         <source>Set Selection as the paint tool</source>
         <translation>将矩形选择设置为绘画工具</translation>
     </message>
@@ -2926,44 +3076,44 @@ If on X11 enable Legacy X11 method in the General Settings</source>
 <context>
     <name>SetShortcutDialog</name>
     <message>
-        <location filename="../../src/config/setshortcutwidget.cpp" line="21"/>
+        <location filename="../../src/config/setshortcutwidget.cpp" line="+21"/>
         <source>Set Shortcut</source>
         <translation>设置快捷键</translation>
     </message>
     <message>
-        <location filename="../../src/config/setshortcutwidget.cpp" line="27"/>
+        <location line="+6"/>
         <source>Enter new shortcut to change </source>
         <translation>键入新的快捷键以进行修改 </translation>
     </message>
     <message>
-        <location filename="../../src/config/setshortcutwidget.cpp" line="62"/>
+        <location line="+35"/>
         <source>Press Esc to cancel or ⌘+Backspace to disable the keyboard shortcut.</source>
         <translation>按下 Esc 键以取消，或使用 ⌘+Backspace 来禁用键盘快捷键。</translation>
     </message>
     <message>
-        <location filename="../../src/config/setshortcutwidget.cpp" line="66"/>
+        <location line="+4"/>
         <source>Press Esc to cancel or Backspace to disable the keyboard shortcut.</source>
         <translation>按下 Esc 键以取消或按下退格键以禁用键盘快捷键。</translation>
     </message>
     <message>
-        <location filename="../../src/config/setshortcutwidget.cpp" line="72"/>
-        <location filename="../../src/config/setshortcutwidget.cpp" line="79"/>
+        <location line="+6"/>
+        <location line="+7"/>
         <source>AIShot must be restarted for changes to take effect.</source>
         <translation>AIShot 必须重新启动以使修改生效。</translation>
     </message>
     <message>
-        <location filename="../../src/config/setshortcutwidget.cpp" line="52"/>
+        <location line="-27"/>
         <source>Hold the modifier keys (Ctrl / Alt / Shift / Win) and press one more key, for example Alt and then B. The combination is registered when you release that key.</source>
         <translation>先按住修饰键（Ctrl / Alt / Shift / Win），再按一个普通键，例如先按住 Alt 再按 B；松开这个键就会记录下这个组合键。</translation>
     </message>
     <message>
-        <location filename="../../src/config/setshortcutwidget.cpp" line="75"/>
+        <location line="+23"/>
         <source>The new shortcut works immediately, no restart needed.</source>
         <translation>新快捷键立即生效，无需重启。</translation>
     </message>
     <message>
-        <location filename="../../src/config/setshortcutwidget.cpp" line="133"/>
-        <location filename="../../src/config/setshortcutwidget.cpp" line="160"/>
+        <location line="+58"/>
+        <location line="+27"/>
         <source>Waiting for a key...</source>
         <translation>等待按键……</translation>
     </message>
@@ -2971,155 +3121,155 @@ If on X11 enable Legacy X11 method in the General Settings</source>
 <context>
     <name>ShortcutsWidget</name>
     <message>
-        <location filename="../../src/config/shortcutswidget.cpp" line="33"/>
+        <location filename="../../src/config/shortcutswidget.cpp" line="-248"/>
         <source>Hot Keys</source>
         <translation>热键</translation>
     </message>
     <message>
-        <location filename="../../src/config/shortcutswidget.cpp" line="64"/>
+        <location line="+31"/>
         <source>Available shortcuts in the screen capture mode.</source>
         <translation>屏幕捕捉模式中的可用快捷键。</translation>
     </message>
     <message>
-        <location filename="../../src/config/shortcutswidget.cpp" line="75"/>
+        <location line="+12"/>
         <source>Description</source>
         <translation>描述</translation>
     </message>
     <message>
-        <location filename="../../src/config/shortcutswidget.cpp" line="75"/>
+        <location line="+0"/>
         <source>Key</source>
         <translation>键</translation>
     </message>
     <message>
-        <location filename="../../src/config/shortcutswidget.cpp" line="212"/>
+        <location line="+143"/>
         <source>Left Double-click</source>
         <translation>左键双击</translation>
     </message>
     <message>
-        <location filename="../../src/config/shortcutswidget.cpp" line="219"/>
+        <location line="+7"/>
         <source>Toggle side panel</source>
         <translation>切换侧面板</translation>
     </message>
     <message>
-        <location filename="../../src/config/shortcutswidget.cpp" line="220"/>
+        <location line="+1"/>
         <source>Grab a color from the screen</source>
         <translation>从屏幕上抓取颜色</translation>
     </message>
     <message>
-        <location filename="../../src/config/shortcutswidget.cpp" line="221"/>
+        <location line="+1"/>
         <source>Resize selection left 1px</source>
         <translation>将选区大小向左调整 1px</translation>
     </message>
     <message>
-        <location filename="../../src/config/shortcutswidget.cpp" line="222"/>
+        <location line="+1"/>
         <source>Resize selection right 1px</source>
         <translation>将选区大小向右调整 1px</translation>
     </message>
     <message>
-        <location filename="../../src/config/shortcutswidget.cpp" line="223"/>
+        <location line="+1"/>
         <source>Resize selection up 1px</source>
         <translation>将选区大小向上调整 1px</translation>
     </message>
     <message>
-        <location filename="../../src/config/shortcutswidget.cpp" line="224"/>
+        <location line="+1"/>
         <source>Resize selection down 1px</source>
         <translation>将选区大小向下调整 1px</translation>
     </message>
     <message>
-        <location filename="../../src/config/shortcutswidget.cpp" line="226"/>
+        <location line="+2"/>
         <source>Symmetrically decrease width by 2px</source>
         <translation>对称地将宽度减少2px</translation>
     </message>
     <message>
-        <location filename="../../src/config/shortcutswidget.cpp" line="228"/>
+        <location line="+2"/>
         <source>Symmetrically increase width by 2px</source>
         <translation>对称地增加宽度 2 px</translation>
     </message>
     <message>
-        <location filename="../../src/config/shortcutswidget.cpp" line="230"/>
+        <location line="+2"/>
         <source>Symmetrically increase height by 2px</source>
         <translation>对称地增加高度 2 px</translation>
     </message>
     <message>
-        <location filename="../../src/config/shortcutswidget.cpp" line="232"/>
+        <location line="+2"/>
         <source>Symmetrically decrease height by 2px</source>
         <translation>对称地减少高度 2 px</translation>
     </message>
     <message>
-        <location filename="../../src/config/shortcutswidget.cpp" line="233"/>
+        <location line="+1"/>
         <source>Select entire screen</source>
         <translation>选择整个屏幕</translation>
     </message>
     <message>
-        <location filename="../../src/config/shortcutswidget.cpp" line="234"/>
+        <location line="+1"/>
         <source>Move selection left 1px</source>
         <translation>将选区向左移动 1px</translation>
     </message>
     <message>
-        <location filename="../../src/config/shortcutswidget.cpp" line="235"/>
+        <location line="+1"/>
         <source>Move selection right 1px</source>
         <translation>将选区向右移动 1px</translation>
     </message>
     <message>
-        <location filename="../../src/config/shortcutswidget.cpp" line="236"/>
+        <location line="+1"/>
         <source>Move selection up 1px</source>
         <translation>将选区向上移动 1px</translation>
     </message>
     <message>
-        <location filename="../../src/config/shortcutswidget.cpp" line="237"/>
+        <location line="+1"/>
         <source>Move selection down 1px</source>
         <translation>将选区向下移动 1px</translation>
     </message>
     <message>
-        <location filename="../../src/config/shortcutswidget.cpp" line="238"/>
+        <location line="+1"/>
         <source>Commit text in text area</source>
         <translation>在文本区域提交文本</translation>
     </message>
     <message>
-        <location filename="../../src/config/shortcutswidget.cpp" line="240"/>
+        <location line="+2"/>
         <source>Delete selected drawn object</source>
         <translation>删除选定的绘制对象</translation>
     </message>
     <message>
-        <location filename="../../src/config/shortcutswidget.cpp" line="241"/>
+        <location line="+1"/>
         <source>Cancel current selection</source>
         <translation>取消当前选择</translation>
     </message>
     <message>
-        <location filename="../../src/config/shortcutswidget.cpp" line="306"/>
+        <location line="+67"/>
         <source>It seems, that Windows forces to open its screenshot tool when the &apos;Print Screen&apos; key is pressed. Would you like to disable this so that AIShot can use the &apos;Print Screen&apos; key?</source>
         <translation>检测到 Windows 会在按下「Print Screen」键时强制启动自带截图工具。是否禁用该设置，让 AIShot 使用此键？</translation>
     </message>
     <message>
-        <location filename="../../src/config/shortcutswidget.cpp" line="311"/>
+        <location line="+5"/>
         <source>AIShot must be restarted for changes to take effect.</source>
         <translation>AIShot 必须重新启动以使修改生效。</translation>
     </message>
     <message>
-        <location filename="../../src/config/shortcutswidget.cpp" line="316"/>
+        <location line="+5"/>
         <source>No, don&apos;t ask again</source>
         <translation>不再询问</translation>
     </message>
     <message>
-        <location filename="../../src/config/shortcutswidget.cpp" line="324"/>
-        <location filename="../../src/config/shortcutswidget.cpp" line="371"/>
-        <location filename="../../src/config/shortcutswidget.cpp" line="381"/>
+        <location line="+8"/>
+        <location line="+47"/>
+        <location line="+10"/>
         <source>The registry could not be changed!</source>
         <translation>注册表修改失败！</translation>
     </message>
     <message>
-        <location filename="../../src/config/shortcutswidget.cpp" line="355"/>
+        <location line="-26"/>
         <source>Register AIShot as MS-SCREENCLIP application (administrator privileges required)</source>
         <translation>将 AIShot 注册为 MS-SCREENCLIP 应用（需要管理员权限）</translation>
     </message>
     <message>
-        <location filename="../../src/config/shortcutswidget.cpp" line="359"/>
+        <location line="+4"/>
         <source>After registering, you can select AIShot as the default screenshot application in Windows Settings.</source>
         <translation>注册后，你可以在 Windows 设置中选择 AIShot 作为默认截图应用。</translation>
     </message>
     <message>
-        <location filename="../../src/config/shortcutswidget.cpp" line="372"/>
-        <location filename="../../src/config/shortcutswidget.cpp" line="382"/>
+        <location line="+13"/>
+        <location line="+10"/>
         <source>You may start AIShot as administrator ONCE and try again!</source>
         <translation>请以管理员身份启动 AIShot 一次，然后重试！</translation>
     </message>
@@ -3128,40 +3278,40 @@ If on X11 enable Legacy X11 method in the General Settings</source>
         <translation type="vanished">删除当前工具</translation>
     </message>
     <message>
-        <location filename="../../src/config/shortcutswidget.cpp" line="251"/>
-        <location filename="../../src/config/shortcutswidget.cpp" line="260"/>
+        <location line="-133"/>
+        <location line="+10"/>
         <source>Capture screen</source>
         <translation>捕获屏幕</translation>
     </message>
     <message>
-        <location filename="../../src/config/shortcutswidget.cpp" line="252"/>
-        <location filename="../../src/config/shortcutswidget.cpp" line="261"/>
+        <location line="-9"/>
+        <location line="+10"/>
         <source>Open AI web chat</source>
         <translation>打开 AI 网页对话</translation>
     </message>
     <message>
-        <location filename="../../src/config/shortcutswidget.cpp" line="253"/>
+        <location line="-8"/>
         <source>Screenshot history</source>
         <translation>屏幕截图历史</translation>
     </message>
     <message>
-        <location filename="../../src/config/shortcutswidget.cpp" line="243"/>
+        <location line="-11"/>
         <source>Close Active Pinned Window</source>
         <translation>关闭当前贴图窗口</translation>
     </message>
     <message>
-        <location filename="../../src/config/shortcutswidget.cpp" line="135"/>
-        <location filename="../../src/config/shortcutswidget.cpp" line="143"/>
+        <location line="-106"/>
+        <location line="+8"/>
         <source>Restore default shortcuts</source>
         <translation>恢复默认快捷键</translation>
     </message>
     <message>
-        <location filename="../../src/config/shortcutswidget.cpp" line="137"/>
+        <location line="-6"/>
         <source>Drop every custom key binding and go back to the shipped defaults.</source>
         <translation>清除所有自定义按键，回到内置的默认值。</translation>
     </message>
     <message>
-        <location filename="../../src/config/shortcutswidget.cpp" line="144"/>
+        <location line="+7"/>
         <source>Reset every shortcut to its default value?
 Custom key bindings will be lost.</source>
         <translation>把所有快捷键恢复为默认值？
@@ -3183,22 +3333,22 @@ Custom key bindings will be lost.</source>
         <translation type="vanished">按下 ESC 键以取消</translation>
     </message>
     <message>
-        <location filename="../../src/widgets/panel/sidepanelwidget.cpp" line="37"/>
+        <location filename="../../src/widgets/panel/sidepanelwidget.cpp" line="+37"/>
         <source>Active tool size: </source>
         <translation>当前工具大小: </translation>
     </message>
     <message>
-        <location filename="../../src/widgets/panel/sidepanelwidget.cpp" line="57"/>
+        <location line="+20"/>
         <source>Active Color: </source>
         <translation>当前颜色: </translation>
     </message>
     <message>
-        <location filename="../../src/widgets/panel/sidepanelwidget.cpp" line="78"/>
+        <location line="+21"/>
         <source>Grab Color</source>
         <translation>获取颜色</translation>
     </message>
     <message>
-        <location filename="../../src/widgets/panel/sidepanelwidget.cpp" line="85"/>
+        <location line="+7"/>
         <source>Display grid</source>
         <translation>显示网格</translation>
     </message>
@@ -3206,12 +3356,12 @@ Custom key bindings will be lost.</source>
 <context>
     <name>SizeDecreaseTool</name>
     <message>
-        <location filename="../../src/tools/sizedecrease/sizedecreasetool.cpp" line="38"/>
+        <location filename="../../src/tools/sizedecrease/sizedecreasetool.cpp" line="+38"/>
         <source>Decrease Tool Size</source>
         <translation>减小工具尺寸</translation>
     </message>
     <message>
-        <location filename="../../src/tools/sizedecrease/sizedecreasetool.cpp" line="48"/>
+        <location line="+10"/>
         <source>Decrease the size of the other tools</source>
         <translation>减小其它工具的尺寸</translation>
     </message>
@@ -3219,12 +3369,12 @@ Custom key bindings will be lost.</source>
 <context>
     <name>SizeIncreaseTool</name>
     <message>
-        <location filename="../../src/tools/sizeincrease/sizeincreasetool.cpp" line="38"/>
+        <location filename="../../src/tools/sizeincrease/sizeincreasetool.cpp" line="+38"/>
         <source>Increase Tool Size</source>
         <translation>增大工具尺寸</translation>
     </message>
     <message>
-        <location filename="../../src/tools/sizeincrease/sizeincreasetool.cpp" line="48"/>
+        <location line="+10"/>
         <source>Increase the size of the other tools</source>
         <translation>增大其它工具的尺寸</translation>
     </message>
@@ -3247,112 +3397,112 @@ Custom key bindings will be lost.</source>
 <context>
     <name>StrftimeChooserWidget</name>
     <message>
-        <location filename="../../src/config/strftimechooserwidget.cpp" line="44"/>
+        <location filename="../../src/config/strftimechooserwidget.cpp" line="+44"/>
         <source>Century (00-99)</source>
         <translation>世纪（00-99）</translation>
     </message>
     <message>
-        <location filename="../../src/config/strftimechooserwidget.cpp" line="45"/>
+        <location line="+1"/>
         <source>Year (00-99)</source>
         <translation>年（00-99）</translation>
     </message>
     <message>
-        <location filename="../../src/config/strftimechooserwidget.cpp" line="46"/>
+        <location line="+1"/>
         <source>Year (2000)</source>
         <translation>年（2000）</translation>
     </message>
     <message>
-        <location filename="../../src/config/strftimechooserwidget.cpp" line="49"/>
+        <location line="+3"/>
         <source>Month Name (jan)</source>
         <translation>月（1月 - 12月）</translation>
     </message>
     <message>
-        <location filename="../../src/config/strftimechooserwidget.cpp" line="50"/>
+        <location line="+1"/>
         <source>Month Name (january)</source>
         <translation>月（一月 - 十二月）</translation>
     </message>
     <message>
-        <location filename="../../src/config/strftimechooserwidget.cpp" line="52"/>
+        <location line="+2"/>
         <source>Month (01-12)</source>
         <translation>月 (01-12)</translation>
     </message>
     <message>
-        <location filename="../../src/config/strftimechooserwidget.cpp" line="53"/>
+        <location line="+1"/>
         <source>Week Day (1-7)</source>
         <translation>周内的日（1-7）</translation>
     </message>
     <message>
-        <location filename="../../src/config/strftimechooserwidget.cpp" line="54"/>
+        <location line="+1"/>
         <source>Week (01-53)</source>
         <translation>周（01-53）</translation>
     </message>
     <message>
-        <location filename="../../src/config/strftimechooserwidget.cpp" line="57"/>
+        <location line="+3"/>
         <source>Day Name (mon)</source>
         <translation>星期（一 - 七）</translation>
     </message>
     <message>
-        <location filename="../../src/config/strftimechooserwidget.cpp" line="58"/>
+        <location line="+1"/>
         <source>Day Name (monday)</source>
         <translation>星期（星期一 - 星期日）</translation>
     </message>
     <message>
-        <location filename="../../src/config/strftimechooserwidget.cpp" line="60"/>
+        <location line="+2"/>
         <source>Day (01-31)</source>
         <translation>天（01-31）</translation>
     </message>
     <message>
-        <location filename="../../src/config/strftimechooserwidget.cpp" line="61"/>
+        <location line="+1"/>
         <source>Day of Month (1-31)</source>
         <translation>一月中的某天（1-31）</translation>
     </message>
     <message>
-        <location filename="../../src/config/strftimechooserwidget.cpp" line="62"/>
+        <location line="+1"/>
         <source>Day (001-366)</source>
         <translation>天（001-366）</translation>
     </message>
     <message>
-        <location filename="../../src/config/strftimechooserwidget.cpp" line="65"/>
+        <location line="+3"/>
         <source>Time (%H-%M-%S)</source>
         <translation>时间（%H-%M-%S）</translation>
     </message>
     <message>
-        <location filename="../../src/config/strftimechooserwidget.cpp" line="66"/>
+        <location line="+1"/>
         <source>Time (%H-%M)</source>
         <translation>时间（%H-%M）</translation>
     </message>
     <message>
-        <location filename="../../src/config/strftimechooserwidget.cpp" line="68"/>
+        <location line="+2"/>
         <source>Hour (00-23)</source>
         <translation>小时（00-23）</translation>
     </message>
     <message>
-        <location filename="../../src/config/strftimechooserwidget.cpp" line="69"/>
+        <location line="+1"/>
         <source>Hour (01-12)</source>
         <translation>小时（01-12）</translation>
     </message>
     <message>
-        <location filename="../../src/config/strftimechooserwidget.cpp" line="70"/>
+        <location line="+1"/>
         <source>Minute (00-59)</source>
         <translation>分钟（00-59）</translation>
     </message>
     <message>
-        <location filename="../../src/config/strftimechooserwidget.cpp" line="71"/>
+        <location line="+1"/>
         <source>Second (00-59)</source>
         <translation>秒（00-59）</translation>
     </message>
     <message>
-        <location filename="../../src/config/strftimechooserwidget.cpp" line="74"/>
+        <location line="+3"/>
         <source>Full Date (%m/%d/%y)</source>
         <translation>完整日期（%m/%d/%y）</translation>
     </message>
     <message>
-        <location filename="../../src/config/strftimechooserwidget.cpp" line="76"/>
+        <location line="+2"/>
         <source>Full Date (%Y-%m-%d)</source>
         <translation>完整日期（%Y-%m-%d）</translation>
     </message>
     <message>
-        <location filename="../../src/config/strftimechooserwidget.cpp" line="77"/>
+        <location line="+1"/>
         <source>Full Date (%d-%m-%Y)</source>
         <translation>完整日期（% d—% m—%Y）</translation>
     </message>
@@ -3360,7 +3510,7 @@ Custom key bindings will be lost.</source>
 <context>
     <name>SystemNotification</name>
     <message>
-        <location filename="../../src/utils/systemnotification.cpp" line="43"/>
+        <location filename="../../src/utils/systemnotification.cpp" line="+43"/>
         <source>No DBus System Notification service found</source>
         <translation>未找到 DBus 系统通知服务</translation>
     </message>
@@ -3369,7 +3519,7 @@ Custom key bindings will be lost.</source>
         <translation type="vanished">火焰截图消息</translation>
     </message>
     <message>
-        <location filename="../../src/utils/systemnotification.cpp" line="51"/>
+        <location line="+8"/>
         <source>AIShot Info</source>
         <translation>AIShot 提示</translation>
     </message>
@@ -3377,37 +3527,37 @@ Custom key bindings will be lost.</source>
 <context>
     <name>TextConfig</name>
     <message>
-        <location filename="../../src/tools/text/textconfig.cpp" line="45"/>
+        <location filename="../../src/tools/text/textconfig.cpp" line="+45"/>
         <source>StrikeOut</source>
         <translation>删除线</translation>
     </message>
     <message>
-        <location filename="../../src/tools/text/textconfig.cpp" line="54"/>
+        <location line="+9"/>
         <source>Underline</source>
         <translation>下划线</translation>
     </message>
     <message>
-        <location filename="../../src/tools/text/textconfig.cpp" line="63"/>
+        <location line="+9"/>
         <source>Bold</source>
         <translation>粗体</translation>
     </message>
     <message>
-        <location filename="../../src/tools/text/textconfig.cpp" line="72"/>
+        <location line="+9"/>
         <source>Italic</source>
         <translation>斜体</translation>
     </message>
     <message>
-        <location filename="../../src/tools/text/textconfig.cpp" line="82"/>
+        <location line="+10"/>
         <source>Left Align</source>
         <translation>左对齐</translation>
     </message>
     <message>
-        <location filename="../../src/tools/text/textconfig.cpp" line="91"/>
+        <location line="+9"/>
         <source>Center Align</source>
         <translation>居中对齐</translation>
     </message>
     <message>
-        <location filename="../../src/tools/text/textconfig.cpp" line="100"/>
+        <location line="+9"/>
         <source>Right Align</source>
         <translation>右对齐</translation>
     </message>
@@ -3415,12 +3565,12 @@ Custom key bindings will be lost.</source>
 <context>
     <name>TextTool</name>
     <message>
-        <location filename="../../src/tools/text/texttool.cpp" line="73"/>
+        <location filename="../../src/tools/text/texttool.cpp" line="+73"/>
         <source>Text</source>
         <translation>文本</translation>
     </message>
     <message>
-        <location filename="../../src/tools/text/texttool.cpp" line="97"/>
+        <location line="+24"/>
         <source>Add text to your capture</source>
         <translation>在您的捕获中添加文本</translation>
     </message>
@@ -3428,72 +3578,70 @@ Custom key bindings will be lost.</source>
 <context>
     <name>TrayIcon</name>
     <message>
-        <location filename="../../src/widgets/trayicon.cpp" line="113"/>
+        <location filename="../../src/widgets/trayicon.cpp" line="+29"/>
         <source>&amp;Take Screenshot</source>
         <translation>进行截图(&amp;T)</translation>
     </message>
     <message>
-        <location filename="../../src/widgets/trayicon.cpp" line="134"/>
+        <location line="+21"/>
         <source>&amp;Open Launcher</source>
         <translation>打开启动器(&amp;O)</translation>
     </message>
     <message>
-        <location filename="../../src/widgets/trayicon.cpp" line="144"/>
+        <location line="+10"/>
         <source>&amp;Configuration</source>
         <translation>配置(&amp;C)</translation>
     </message>
     <message>
-        <location filename="../../src/widgets/trayicon.cpp" line="149"/>
+        <location line="+5"/>
         <source>&amp;Getting started</source>
         <translation>使用引导(&amp;G)</translation>
     </message>
     <message>
-        <location filename="../../src/widgets/trayicon.cpp" line="154"/>
+        <location line="+5"/>
         <source>&amp;About</source>
         <translation>关于(&amp;A)</translation>
     </message>
     <message>
-        <location filename="../../src/widgets/trayicon.cpp" line="161"/>
-        <location filename="../../src/widgets/trayicon.cpp" line="257"/>
+        <location line="+7"/>
+        <location line="+96"/>
         <source>Check for updates</source>
         <translation>检查更新</translation>
     </message>
     <message>
-        <location filename="../../src/widgets/trayicon.cpp" line="173"/>
+        <location line="-84"/>
         <source>Download version %1</source>
         <translation>下载版本 %1</translation>
     </message>
     <message>
-        <location filename="../../src/widgets/trayicon.cpp" line="270"/>
         <source>Select Screen</source>
-        <translation>选择屏幕</translation>
+        <translation type="vanished">选择屏幕</translation>
     </message>
     <message>
-        <location filename="../../src/widgets/trayicon.cpp" line="286"/>
         <source>Monitor %1: %2 (%3x%4)</source>
-        <translation>显示器 %1：%2（%3x%4）</translation>
+        <translation type="vanished">显示器 %1：%2（%3x%4）</translation>
     </message>
     <message>
         <source>New version %1 is available</source>
         <translation type="vanished">新版本 %1 可用</translation>
     </message>
     <message>
-        <location filename="../../src/widgets/trayicon.cpp" line="187"/>
+        <location line="+14"/>
         <source>&amp;Quit</source>
         <translation>退出(&amp;Q)</translation>
     </message>
     <message>
-        <location filename="../../src/widgets/trayicon.cpp" line="198"/>
+        <location line="+11"/>
         <source>&amp;Latest Uploads</source>
         <translation>最近的上传(&amp;L)</translation>
     </message>
     <message>
-        <location filename="../../src/widgets/trayicon.cpp" line="204"/>
+        <location line="+6"/>
         <source>&amp;Open Save Path</source>
         <translation>打开保存路径(&amp;O)</translation>
     </message>
     <message>
-        <location filename="../../src/widgets/trayicon.cpp" line="139"/>
+        <location line="-65"/>
         <source>Open AI &amp;Web Chat</source>
         <translation>打开 AI 网页对话(&amp;W)</translation>
     </message>
@@ -3505,48 +3653,48 @@ Custom key bindings will be lost.</source>
         <translation type="vanished">用户界面颜色编辑器</translation>
     </message>
     <message>
-        <location filename="../../src/config/uicoloreditor.cpp" line="104"/>
+        <location filename="../../src/config/uicoloreditor.cpp" line="+137"/>
         <source>Change the color moving the selectors and see the changes in the preview buttons.</source>
         <translation>移动颜色选择并在预览按钮查看。</translation>
     </message>
     <message>
-        <location filename="../../src/config/uicoloreditor.cpp" line="115"/>
+        <location line="+11"/>
         <source>Select a Button to modify it</source>
         <translation>选择一个按钮以进行修改</translation>
     </message>
     <message>
-        <location filename="../../src/config/uicoloreditor.cpp" line="125"/>
+        <location line="+10"/>
         <source>Main Color</source>
         <translation>主色</translation>
     </message>
     <message>
-        <location filename="../../src/config/uicoloreditor.cpp" line="129"/>
+        <location line="+4"/>
         <source>Click on this button to set the edition mode of the main color.</source>
         <translation>点击按钮设置主色。</translation>
     </message>
     <message>
-        <location filename="../../src/config/uicoloreditor.cpp" line="140"/>
+        <location line="+11"/>
         <source>Contrast Color</source>
         <translation>对比色</translation>
     </message>
     <message>
-        <location filename="../../src/config/uicoloreditor.cpp" line="145"/>
+        <location line="+5"/>
         <source>Click on this button to set the edition mode of the contrast color.</source>
         <translation>点击按钮设置对比色。</translation>
     </message>
     <message>
-        <location filename="../../src/config/uicoloreditor.cpp" line="169"/>
-        <location filename="../../src/config/uicoloreditor.cpp" line="196"/>
+        <location line="+24"/>
+        <location line="+27"/>
         <source>Hex for Main Color</source>
         <translation>主色十六进制值</translation>
     </message>
     <message>
-        <location filename="../../src/config/uicoloreditor.cpp" line="201"/>
+        <location line="+5"/>
         <source>Hex for Contrast Color</source>
         <translation>对比色十六进制值</translation>
     </message>
     <message>
-        <location filename="../../src/config/uicoloreditor.cpp" line="176"/>
+        <location line="+8"/>
         <source>Preset color pairs</source>
         <translation>预设配色</translation>
     </message>
@@ -3554,12 +3702,12 @@ Custom key bindings will be lost.</source>
 <context>
     <name>UndoTool</name>
     <message>
-        <location filename="../../src/tools/undo/undotool.cpp" line="24"/>
+        <location filename="../../src/tools/undo/undotool.cpp" line="+24"/>
         <source>Undo</source>
         <translation>撤销</translation>
     </message>
     <message>
-        <location filename="../../src/tools/undo/undotool.cpp" line="34"/>
+        <location line="+10"/>
         <source>Undo the last modification</source>
         <translation>撤销上次修改</translation>
     </message>
@@ -3571,22 +3719,22 @@ Custom key bindings will be lost.</source>
         <translation type="vanished">新的 Flameshot %1 版已经可用</translation>
     </message>
     <message>
-        <location filename="../../src/widgets/updatenotificationwidget.cpp" line="129"/>
+        <location filename="../../src/widgets/updatenotificationwidget.cpp" line="+129"/>
         <source>Ignore</source>
         <translation>忽略</translation>
     </message>
     <message>
-        <location filename="../../src/widgets/updatenotificationwidget.cpp" line="137"/>
+        <location line="+8"/>
         <source>Later</source>
         <translation>稍后</translation>
     </message>
     <message>
-        <location filename="../../src/widgets/updatenotificationwidget.cpp" line="145"/>
+        <location line="+8"/>
         <source>Update</source>
         <translation>更新</translation>
     </message>
     <message>
-        <location filename="../../src/widgets/updatenotificationwidget.cpp" line="71"/>
+        <location line="-74"/>
         <source>New AIShot version %1 is available</source>
         <translation>AIShot 新版本 %1 已发布</translation>
     </message>
@@ -3594,12 +3742,12 @@ Custom key bindings will be lost.</source>
 <context>
     <name>UploadHistory</name>
     <message>
-        <location filename="../../src/widgets/uploadhistory.ui" line="14"/>
+        <location filename="../../src/widgets/uploadhistory.ui" line="+14"/>
         <source>Upload History</source>
         <translation>上传历史记录</translation>
     </message>
     <message>
-        <location filename="../../src/widgets/uploadhistory.cpp" line="60"/>
+        <location filename="../../src/widgets/uploadhistory.cpp" line="+60"/>
         <source>Screenshots history is empty</source>
         <translation>屏幕截图历史为空</translation>
     </message>
@@ -3607,32 +3755,32 @@ Custom key bindings will be lost.</source>
 <context>
     <name>UploadLineItem</name>
     <message>
-        <location filename="../../src/widgets/uploadlineitem.ui" line="20"/>
+        <location filename="../../src/widgets/uploadlineitem.ui" line="+20"/>
         <source>Form</source>
         <translation>表单</translation>
     </message>
     <message>
-        <location filename="../../src/widgets/uploadlineitem.ui" line="49"/>
+        <location line="+29"/>
         <source>TextLabel</source>
         <translation>文本标签</translation>
     </message>
     <message>
-        <location filename="../../src/widgets/uploadlineitem.ui" line="82"/>
+        <location line="+33"/>
         <source>Copy URL</source>
         <translation>复制链接</translation>
     </message>
     <message>
-        <location filename="../../src/widgets/uploadlineitem.ui" line="95"/>
+        <location line="+13"/>
         <source>Open In Browser</source>
         <translation>在浏览器中打开</translation>
     </message>
     <message>
-        <location filename="../../src/widgets/uploadlineitem.cpp" line="50"/>
+        <location filename="../../src/widgets/uploadlineitem.cpp" line="+50"/>
         <source>Confirm to delete</source>
         <translation>确认进行删除</translation>
     </message>
     <message>
-        <location filename="../../src/widgets/uploadlineitem.cpp" line="51"/>
+        <location line="+1"/>
         <source>Are you sure you want to delete a screenshot from the latest uploads and server?</source>
         <translation>您确认要从最近的上传和服务器上删除该屏幕截图吗？</translation>
     </message>
@@ -3640,12 +3788,12 @@ Custom key bindings will be lost.</source>
 <context>
     <name>UtilityPanel</name>
     <message>
-        <location filename="../../src/widgets/panel/utilitypanel.cpp" line="197"/>
+        <location filename="../../src/widgets/panel/utilitypanel.cpp" line="+197"/>
         <source>Close</source>
         <translation>关闭</translation>
     </message>
     <message>
-        <location filename="../../src/widgets/panel/utilitypanel.cpp" line="207"/>
+        <location line="+10"/>
         <source>&lt;Empty&gt;</source>
         <translation>&lt;空&gt;</translation>
     </message>
@@ -3653,51 +3801,73 @@ Custom key bindings will be lost.</source>
 <context>
     <name>VisualsEditor</name>
     <message>
-        <location filename="../../src/config/visualseditor.cpp" line="44"/>
+        <location filename="../../src/config/visualseditor.cpp" line="+54"/>
         <source>Opacity of area outside selection:</source>
         <translation>选中区域之外的不透明度：</translation>
     </message>
     <message>
-        <location filename="../../src/config/visualseditor.cpp" line="73"/>
         <source>UI Color Editor</source>
-        <translation>用户界面颜色编辑器</translation>
+        <translation type="vanished">用户界面颜色编辑器</translation>
     </message>
     <message>
-        <location filename="../../src/config/visualseditor.cpp" line="79"/>
         <source>Colorpicker Editor</source>
-        <translation>拾色器编辑器</translation>
+        <translation type="vanished">拾色器编辑器</translation>
     </message>
     <message>
-        <location filename="../../src/config/visualseditor.cpp" line="84"/>
         <source>Button Selection</source>
-        <translation>按钮选择</translation>
+        <translation type="vanished">按钮选择</translation>
     </message>
     <message>
-        <location filename="../../src/config/visualseditor.cpp" line="90"/>
+        <location line="-13"/>
+        <source>Area outside the selection</source>
+        <translation>选区外的遮罩</translation>
+    </message>
+    <message>
+        <location line="+35"/>
+        <source>Colours</source>
+        <translation>配色</translation>
+    </message>
+    <message>
+        <location line="+7"/>
+        <source>Colour picker</source>
+        <translation>取色器</translation>
+    </message>
+    <message>
+        <location line="+9"/>
+        <source>Toolbar buttons</source>
+        <translation>工具栏按钮</translation>
+    </message>
+    <message>
+        <location line="+13"/>
         <source>Select All</source>
         <translation>全选</translation>
     </message>
     <message>
-        <location filename="../../src/config/visualseditor.cpp" line="109"/>
+        <location line="+19"/>
         <source>UI language</source>
         <translation>界面语言</translation>
     </message>
     <message>
-        <location filename="../../src/config/visualseditor.cpp" line="149"/>
+        <location line="+40"/>
         <source>Configuration</source>
         <translation>设置</translation>
+    </message>
+    <message>
+        <location line="+7"/>
+        <source>Language</source>
+        <translation>语言</translation>
     </message>
     <message>
         <source>Flameshot must be restarted to apply these changes!</source>
         <translation type="vanished">必须重启Flameshot后才能应用这些改动！</translation>
     </message>
     <message>
-        <location filename="../../src/config/visualseditor.cpp" line="150"/>
+        <location line="-6"/>
         <source>AIShot must be restarted to apply these changes!</source>
         <translation>需要重启 AIShot 才能应用这些更改！</translation>
     </message>
     <message>
-        <location filename="../../src/config/visualseditor.cpp" line="100"/>
+        <location line="-50"/>
         <source>Drag an entry up or down to change the order of the buttons in the capture toolbar.</source>
         <translation>按住某一行上下拖动，即可调整按钮在截图工具栏中的左右顺序。</translation>
     </message>
@@ -3705,123 +3875,124 @@ Custom key bindings will be lost.</source>
 <context>
     <name>WelcomeWizard</name>
     <message>
-        <location filename="../../src/config/welcomewizard.cpp" line="28"/>
+        <location filename="../../src/config/welcomewizard.cpp" line="+49"/>
         <source>Getting started</source>
         <translation>使用引导</translation>
     </message>
     <message>
+        <location line="+118"/>
         <source>Play the demo video</source>
         <translation>播放演示视频</translation>
     </message>
     <message>
-        <location filename="../../src/config/welcomewizard.cpp" line="44"/>
+        <location line="-99"/>
         <source>Skip</source>
         <translation>跳过</translation>
     </message>
     <message>
-        <location filename="../../src/config/welcomewizard.cpp" line="48"/>
+        <location line="+4"/>
         <source>Back</source>
         <translation>上一步</translation>
     </message>
     <message>
-        <location filename="../../src/config/welcomewizard.cpp" line="49"/>
-        <location filename="../../src/config/welcomewizard.cpp" line="260"/>
+        <location line="+1"/>
+        <location line="+356"/>
         <source>Next</source>
         <translation>下一步</translation>
     </message>
     <message>
-        <location filename="../../src/config/welcomewizard.cpp" line="76"/>
+        <location line="-318"/>
         <source>&lt;h2&gt;Welcome to AIShot&lt;/h2&gt;</source>
         <translation>&lt;h2&gt;欢迎使用 AIShot&lt;/h2&gt;</translation>
     </message>
     <message>
-        <location filename="../../src/config/welcomewizard.cpp" line="80"/>
+        <location line="+4"/>
         <source>Take a screenshot and ask an AI about it, without leaving the screen. The answer comes back in the same page you already use, so you can keep asking follow-up questions.</source>
         <translation>截个图就能问 AI，不用离开当前屏幕。回答直接出现在你熟悉的网页里，可以接着追问。</translation>
     </message>
     <message>
-        <location filename="../../src/config/welcomewizard.cpp" line="88"/>
+        <location line="+8"/>
         <source>&lt;ol&gt;&lt;li&gt;Press &lt;b&gt;%1&lt;/b&gt; and drag to select an area.&lt;/li&gt;&lt;li&gt;Click &lt;b&gt;AI 搜&lt;/b&gt; in the toolbar.&lt;/li&gt;&lt;li&gt;The screenshot is sent to DeepSeek or Doubao - keep chatting in the AIShot window.&lt;/li&gt;&lt;/ol&gt;</source>
         <translation>&lt;ol&gt;&lt;li&gt;按 &lt;b&gt;%1&lt;/b&gt; 并拖动框选区域。&lt;/li&gt;&lt;li&gt;点击工具栏上的 &lt;b&gt;AI 搜&lt;/b&gt;。&lt;/li&gt;&lt;li&gt;截图会发送到 DeepSeek 或豆包，在弹出的窗口里继续对话。&lt;/li&gt;&lt;/ol&gt;</translation>
     </message>
     <message>
-        <location filename="../../src/config/welcomewizard.cpp" line="0"/>
+        <location line="+97"/>
         <source>&lt;h2&gt;Keep a shot on the rope&lt;/h2&gt;</source>
         <translation>&lt;h2&gt;把截图挂上图绳&lt;/h2&gt;</translation>
     </message>
     <message>
-        <location filename="../../src/config/welcomewizard.cpp" line="0"/>
+        <location line="+4"/>
         <source>The rope holds your screenshots at the top of the screen, always within reach.</source>
         <translation>图绳把截图挂在屏幕顶部，随取随用。</translation>
     </message>
     <message>
-        <location filename="../../src/config/welcomewizard.cpp" line="0"/>
+        <location line="+7"/>
         <source>&lt;ol&gt;&lt;li&gt;Click &lt;b&gt;↑&lt;/b&gt; in the toolbar and the shot flies onto the rope.&lt;/li&gt;&lt;li&gt;Or pin the shot first, then drag the picture up to the rope.&lt;/li&gt;&lt;/ol&gt;</source>
         <translation>&lt;ol&gt;&lt;li&gt;点击工具栏上的 &lt;b&gt;↑&lt;/b&gt;，图片自动缩小飞上图绳。&lt;/li&gt;&lt;li&gt;或者先把图片置顶，再把图片往上拖到绳子上。&lt;/li&gt;&lt;/ol&gt;</translation>
     </message>
     <message>
-        <location filename="../../src/config/welcomewizard.cpp" line="0"/>
+        <location line="+11"/>
         <source>Enable the rope</source>
         <translation>开启图绳</translation>
     </message>
     <message>
-        <location filename="../../src/config/welcomewizard.cpp" line="112"/>
+        <location line="+44"/>
         <source>&lt;h2&gt;Which AI should get your screenshots?&lt;/h2&gt;</source>
         <translation>&lt;h2&gt;截图默认发给哪个 AI？&lt;/h2&gt;</translation>
     </message>
     <message>
-        <location filename="../../src/config/welcomewizard.cpp" line="116"/>
+        <location line="+4"/>
         <source>Screenshots are sent to this service by default. You can still switch tabs at any time, and change this later in the configuration window.</source>
         <translation>截图默认发送到这个服务。你随时可以在窗口里切换标签，之后也能在配置窗口里改。</translation>
     </message>
     <message>
-        <location filename="../../src/config/welcomewizard.cpp" line="123"/>
+        <location line="+7"/>
         <source>DeepSeek</source>
         <translation>DeepSeek</translation>
     </message>
     <message>
-        <location filename="../../src/config/welcomewizard.cpp" line="124"/>
-        <location filename="../../src/config/welcomewizard.cpp" line="226"/>
+        <location line="+1"/>
+        <location line="+97"/>
         <source>Doubao (豆包)</source>
         <translation>豆包</translation>
     </message>
     <message>
-        <location filename="../../src/config/welcomewizard.cpp" line="146"/>
+        <location line="-75"/>
         <source>&lt;h2&gt;Sign in and check your hotkey&lt;/h2&gt;</source>
         <translation>&lt;h2&gt;登录并确认快捷键&lt;/h2&gt;</translation>
     </message>
     <message>
-        <location filename="../../src/config/welcomewizard.cpp" line="150"/>
+        <location line="+4"/>
         <source>AIShot uses the official web pages, so you sign in once inside the AIShot window. The session is remembered for the next screenshots.</source>
         <translation>AIShot 使用官方网页版，在 AIShot 窗口里登录一次即可，之后的截图无需重复登录。</translation>
     </message>
     <message>
-        <location filename="../../src/config/welcomewizard.cpp" line="160"/>
+        <location line="+10"/>
         <source>You can close the AIShot window after signing in; the next screenshot reuses the same session.</source>
         <translation>登录后可以关掉 AIShot 窗口，下次截图会复用同一个登录状态。</translation>
     </message>
     <message>
-        <location filename="../../src/config/welcomewizard.cpp" line="167"/>
+        <location line="+7"/>
         <source>Capture hotkey:</source>
         <translation>截图快捷键：</translation>
     </message>
     <message>
-        <location filename="../../src/config/welcomewizard.cpp" line="169"/>
+        <location line="+2"/>
         <source>Change...</source>
         <translation>修改…</translation>
     </message>
     <message>
-        <location filename="../../src/config/welcomewizard.cpp" line="259"/>
+        <location line="+85"/>
         <source>Start using AIShot</source>
         <translation>开始使用</translation>
     </message>
     <message>
-        <location filename="../../src/config/welcomewizard.cpp" line="263"/>
+        <location line="+4"/>
         <source>Open %1 and sign in</source>
         <translation>打开 %1 并登录</translation>
     </message>
     <message>
-        <location filename="../../src/config/welcomewizard.cpp" line="274"/>
+        <location line="+11"/>
         <source>not set</source>
         <translation>未设置</translation>
     </message>
