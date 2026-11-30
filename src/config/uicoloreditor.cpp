@@ -8,11 +8,41 @@
 
 #include <QApplication>
 #include <QComboBox>
+#include <QGridLayout>
 #include <QHBoxLayout>
 #include <QLineEdit>
 #include <QMap>
+#include <QPushButton>
 #include <QSpacerItem>
 #include <QVBoxLayout>
+
+namespace {
+
+// Main colour first, contrast colour second. Nine of these come straight from
+// the user; the two ambiguous entries were resolved as noted.
+struct PresetPair
+{
+    const char* main;
+    const char* contrast;
+};
+
+// clang-format off
+const PresetPair kPresetPairs[] = {
+    { "#D63B74", "#1C1C1C" }, // rose + charcoal ("炭黑")
+    { "#8FC43B", "#5D55A1" },
+    { "#FF7045", "#00A9A9" },
+    { "#680DAE", "#F6F1E0" }, // the brief said #F6FEL0, read as a cream
+    { "#B3D7ED", "#643521" },
+    { "#555D50", "#F4C2C3" },
+    { "#FE8B43", "#1ABFD5" },
+    { "#0A0C0F", "#C88FFE" },
+    { "#E3ADBF", "#43454A" },
+    { "#000000", "#50C4D3" },
+    { "#6F3B57", "#11599D" },
+};
+// clang-format on
+
+} // namespace
 
 UIcolorEditor::UIcolorEditor(QWidget* parent)
   : QWidget(parent)
@@ -27,6 +57,7 @@ UIcolorEditor::UIcolorEditor(QWidget* parent)
 
     initHexColorInput();
     initButtons();
+    initPresetPairs();
     initColorWheel();
 
     m_vLayout->addSpacing(space);
@@ -203,3 +234,49 @@ void UIcolorEditor::changeLastButton(CaptureToolButton* b)
         b->setIcon(b->icon());
     }
 }
+
+void UIcolorEditor::initPresetPairs()
+{
+    m_vLayout->addWidget(new QLabel(tr("Preset color pairs"), this));
+
+    auto* grid = new QGridLayout();
+    grid->setContentsMargins(0, 0, 0, 0);
+    grid->setSpacing(4);
+
+    int index = 0;
+    for (const PresetPair& pair : kPresetPairs) {
+        const QString main = QString::fromLatin1(pair.main);
+        const QString contrast = QString::fromLatin1(pair.contrast);
+
+        auto* chip = new QPushButton(this);
+        chip->setFixedSize(64, 22);
+        chip->setCursor(Qt::PointingHandCursor);
+        chip->setToolTip(QStringLiteral("%1 / %2").arg(main, contrast));
+        // One button, two halves: the swatch literally is the pair that gets
+        // applied, so the user never has to map two hex codes onto two rows.
+        chip->setStyleSheet(
+          QStringLiteral(
+            "QPushButton{border:1px solid rgba(0,0,0,40);border-radius:3px;"
+            "background:qlineargradient(x1:0,y1:0,x2:1,y2:0,"
+            "stop:0 %1,stop:0.499 %1,stop:0.501 %2,stop:1 %2);}"
+            "QPushButton:hover{border:1px solid rgba(0,0,0,140);}")
+            .arg(main, contrast));
+        connect(chip, &QPushButton::clicked, this, [this, main, contrast]() {
+            ConfigHandler config;
+            config.setUiColor(QColor(main));
+            config.setContrastUiColor(QColor(contrast));
+            m_uiColor = QColor(main);
+            m_contrastColor = QColor(contrast);
+            updateComponents();
+            const QColor active = (m_lastButtonPressed == m_buttonMainColor)
+                                    ? m_uiColor
+                                    : m_contrastColor;
+            m_hexColorEdit->setText(active.name());
+        });
+
+        grid->addWidget(chip, index / 4, index % 4);
+        ++index;
+    }
+    m_vLayout->addLayout(grid);
+}
+

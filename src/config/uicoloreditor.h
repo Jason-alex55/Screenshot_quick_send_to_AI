@@ -49,4 +49,6 @@ private:
     void initColorWheel();
     void initButtons();
     void initHexColorInput();
+    // One-click two-colour presets (main colour + contrast colour).
+    void initPresetPairs();
 };

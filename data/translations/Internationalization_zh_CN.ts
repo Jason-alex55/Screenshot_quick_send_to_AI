@@ -3545,6 +3545,11 @@ Custom key bindings will be lost.</source>
         <source>Hex for Contrast Color</source>
         <translation>对比色十六进制值</translation>
     </message>
+    <message>
+        <location filename="../../src/config/uicoloreditor.cpp" line="176"/>
+        <source>Preset color pairs</source>
+        <translation>预设配色</translation>
+    </message>
 </context>
 <context>
     <name>UndoTool</name>
