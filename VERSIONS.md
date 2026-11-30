@@ -7,11 +7,15 @@
 
 | 项 | 值 |
 |---|---|
-| 内容 | M4 + 自动发送 / 提示词 / 预设配色 / 主色-对比色互用 |
-| 分支 | `aishot-m4-autosend` |
+| 版本 | **`aishot-2026-11-30`**（标签，指向 `69398b2`） |
+| 内容 | M4 + 自动发送 / 提示词 / 12 组预设配色 / 主色-对比色互用 / 默认 `#B3D7ED` + `#643521` |
+| 开发分支 | `aishot-2026-11-30-dev` |
 | 构建目录 | `build_newstage` |
-| 成品目录 | `build_final`（日常双击这里） |
+| 成品目录 | `build_final`（日常双击这里，`AIShot.exe` md5 `ff7f16fb…`） |
 | 日期 | 2026-11-30 |
+
+标签是**冻结点**：后面继续提交只动 `aishot-2026-11-30-dev`，标签始终指向 2026-11-30 这一版。
+要回到这一版：`git checkout aishot-2026-11-30`（或从标签拉新分支），重编即可，约 2 分钟。
 
 **2026-11-30 按要求清理过：** `版本存档/`、`releases/`、两个 `AIShot-便携版-*.zip` 及其解包目录、
 `build-next`、`build-m2`、`build-m0`、`build_final_newstage` 全部删除（约 1.05 GB）；
@@ -55,15 +59,16 @@ rm -rf build_newstage/_deps/*-subbuild build_newstage/_deps/*-build
 
 ## 怎么退档
 
-现在没有现成的成品快照，只能靠 git：
+只有 `aishot-2026-11-30` 一个标签，成品快照没有（目录已清空），所以退档 = 切标签 + 重编：
 
 ```bash
 cd /path/to/aishot
-git log --oneline             # 找目标提交
-git checkout <sha>            # 临时切过去（detached HEAD）
-# 用 build_newstage 重编，产物就是那个提交的行为
-git checkout aishot-m4-autosend
+git checkout aishot-2026-11-30        # 回到 2026-11-30 这一版（detached HEAD）
+# 用 build_newstage 重编，产物就是那一版的行为
+git checkout aishot-2026-11-30-dev    # 回到开发线
 ```
+
+想保住当前工作再退档，就先 `git stash` 或开个临时分支，别在 detached HEAD 上改代码。
 
 `build_newstage` 的缓存是按当前源码树配置的；切到结构差很远的旧提交时，建议照上面「重建」
 一节重新 configure 一次，免得残留的源码列表和 CMakeLists 对不上。
@@ -72,7 +77,7 @@ git checkout aishot-m4-autosend
 
 1. 编译通过、功能验证完
 2. `git add -A && git commit -m "..."`（提交信息写清改了什么）
-3. `git tag aishot-<阶段>-<日期>`
+3. `git tag -a aishot-<YYYY-MM-DD> -m "<一句话说明>"`（日期后缀，不带阶段前缀）
 4. 同步 `build_final` 的 exe 与 qm
 5. 需要给别人时再打便携包（见下）
 
