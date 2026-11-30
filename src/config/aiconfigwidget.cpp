@@ -6,6 +6,7 @@
 #include "core/flameshot.h"
 #include "utils/confighandler.h"
 
+#include <QCheckBox>
 #include <QGroupBox>
 #include <QHBoxLayout>
 #include <QLabel>
@@ -54,6 +55,18 @@ AiConfigWidget::AiConfigWidget(QWidget* parent)
 
     layout->addWidget(group);
 
+    // Sending behaviour. Off = the historical flow: the screenshot is attached
+    // and stays in the composer until the user presses the page's Send button.
+    auto* sendGroup = new QGroupBox(tr("Sending"), this);
+    auto* sendLayout = new QVBoxLayout(sendGroup);
+    m_autoSendCheck =
+      new QCheckBox(tr("Send the screenshot automatically"), sendGroup);
+    sendLayout->addWidget(m_autoSendCheck);
+    m_autoSendHint = new QLabel(sendGroup);
+    m_autoSendHint->setWordWrap(true);
+    sendLayout->addWidget(m_autoSendHint);
+    layout->addWidget(sendGroup);
+
     auto* guideButton = new QPushButton(tr("Run the getting-started guide"), this);
     layout->addWidget(guideButton);
     layout->addStretch(1);
@@ -73,6 +86,10 @@ AiConfigWidget::AiConfigWidget(QWidget* parent)
     });
     connect(guideButton, &QPushButton::clicked, this, []() {
         Flameshot::instance()->showWelcomeWizard();
+    });
+    connect(m_autoSendCheck, &QCheckBox::toggled, this, [this](bool checked) {
+        ConfigHandler().setAutoSendAiScreenshot(checked);
+        updateComponents();
     });
 
     updateComponents();
@@ -101,6 +118,16 @@ void AiConfigWidget::updateComponents()
       tr("Screenshots currently go to %1. Open the page once to sign in; "
          "later captures reuse the same session.")
         .arg(name));
+
+    const bool autoSend = ConfigHandler().autoSendAiScreenshot();
+    const QSignalBlocker blockAutoSend(m_autoSendCheck);
+    m_autoSendCheck->setChecked(autoSend);
+    m_autoSendHint->setText(
+      autoSend
+        ? tr("The screenshot is attached and sent straight away, exactly like "
+             "pressing the page's Send button yourself.")
+        : tr("The screenshot is only attached to the chat box. You press Send "
+             "in the page after adding a question."));
 }
 
 void AiConfigWidget::applyProviderChoice()

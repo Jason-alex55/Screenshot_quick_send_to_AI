@@ -18,6 +18,8 @@
 #include <QUrl>
 #include <QtGlobal>
 #include <algorithm>
+#include <functional>
+#include <memory>
 #include <windows.h>
 
 #include <WebView2.h>
@@ -400,6 +402,9 @@ void WebView2Host::injectFile(const QString& filePath)
     // that was covered by another tab is still in the hidden lifecycle state,
     // and a hidden renderer drops CDP DOM commands instead of queueing them.
     activatePage();
+    // A new capture supersedes any auto-send that is still waiting for the
+    // previous image to finish uploading.
+    ++m_autoSendTicket;
 
     // A control that was just re-shown (the user closed and re-opened the
     // conversation window) is still allocating a new composition surface.
@@ -575,6 +580,234 @@ void WebView2Host::setFileInputFiles(const QString& filePath,
       });
     m_webView->CallDevToolsProtocolMethod(
       L"DOM.setFileInputFiles", json.toStdWString().c_str(), done.Get());
+}
+
+namespace {
+
+// Reports whether the page is ready for the screenshot to be sent: a visible
+// Send control, no upload progress left, and the attachment already in the
+// composer. Kept as one script so a poll costs a single CDP round trip.
+// Deliberately selector-light: Doubao and DeepSeek put the control in wildly
+// different markup, so this matches on data-testid / aria-label / class
+// fragments, then falls back to any visible submit button.
+const char* const kSendProbeScript = R"JS(
+(function(){try{
+  function box(el){var r=el.getBoundingClientRect();
+    return (r.width>6&&r.height>6)?{x:Math.round(r.left+r.width/2),y:Math.round(r.top+r.height/2)}:null;}
+  function off(el){
+    if(!el)return true;
+    if(el.disabled)return true;
+    if((el.getAttribute('aria-disabled')||'')==='true')return true;
+    var c=(typeof el.className==='string'?el.className:'');
+    return /button-disabled|icon-button--disabled|\bis-disabled\b/i.test(c);}
+  function anyVisible(sel){var e=document.querySelectorAll(sel);
+    for(var i=0;i<e.length;i++){if(box(e[i]))return true;}return false;}
+  var att=anyVisible('img[src^="blob:"],[class*="attachment"],[class*="upload-item"],[class*="file-item"],[data-testid*="attachment"]');
+  var busy=anyVisible('[role="progressbar"],mat-progress-bar,[class*="upload-progress"],[class*="uploading"]');
+  var sels=['[data-testid*="send"]','[aria-label*="发送"]','[aria-label*="Send"]',
+            '[class*="send-btn"]','[class*="send-button"]','[class*="sendBtn"]',
+            '[class*="send_btn"]','button[type="submit"]'];
+  var btn=null;
+  for(var s=0;s<sels.length&&!btn;s++){
+    var els=document.querySelectorAll(sels[s]);
+    for(var k=els.length-1;k>=0;k--){if(box(els[k])){btn=els[k];break;}}
+  }
+  var p=btn?box(btn):null;
+  return JSON.stringify({x:p?p.x:-1,y:p?p.y:-1,dis:btn?off(btn):true,
+                         busy:busy,att:att,
+                         ed:anyVisible('[contenteditable="true"],textarea')});
+}catch(e){return JSON.stringify({x:-1,y:-1,dis:true,busy:false,att:false,ed:false});}})()
+)JS";
+
+const char* const kFocusEditorScript = R"JS(
+(function(){try{
+  var e=document.querySelector('[contenteditable="true"],textarea');
+  if(!e)return 'no-editor';
+  e.focus();
+  return 'focused';
+}catch(x){return 'err';}})()
+)JS";
+
+} // namespace
+
+void WebView2Host::evalJson(
+  const QString& script,
+  const std::function<void(const QString&)>& done)
+{
+    if (!m_webView) {
+        return;
+    }
+    const QJsonObject params = {
+        { QStringLiteral("expression"), script },
+        { QStringLiteral("returnByValue"), true }
+    };
+    const QString json =
+      QString::fromUtf8(QJsonDocument(params).toJson(QJsonDocument::Compact));
+    auto handler =
+      Callback<ICoreWebView2CallDevToolsProtocolMethodCompletedHandler>(
+        [done](HRESULT result, LPCWSTR raw) -> HRESULT {
+            if (FAILED(result) || raw == nullptr) {
+                return S_OK;
+            }
+            const QJsonDocument doc = QJsonDocument::fromJson(
+              QString::fromWCharArray(raw).toUtf8());
+            const QJsonValue value = doc.object()
+                                       .value(QStringLiteral("result"))
+                                       .toObject()
+                                       .value(QStringLiteral("value"));
+            // Every probe returns a JSON string; anything else (undefined,
+            // an exception object) is reported as empty so callers just retry.
+            done(value.isString() ? value.toString() : QString());
+            return S_OK;
+        });
+    m_webView->CallDevToolsProtocolMethod(
+      L"Runtime.evaluate", json.toStdWString().c_str(), handler.Get());
+}
+
+void WebView2Host::clickPoint(int x, int y)
+{
+    if (!m_webView) {
+        return;
+    }
+    const auto send = [this, x, y](const char* type, int buttons, int count) {
+        const QJsonObject params = {
+            { QStringLiteral("type"), QString::fromLatin1(type) },
+            { QStringLiteral("x"), x },
+            { QStringLiteral("y"), y },
+            { QStringLiteral("button"), QStringLiteral("left") },
+            { QStringLiteral("buttons"), buttons },
+            { QStringLiteral("clickCount"), count }
+        };
+        const QString json = QString::fromUtf8(
+          QJsonDocument(params).toJson(QJsonDocument::Compact));
+        m_webView->CallDevToolsProtocolMethod(
+          L"Input.dispatchMouseEvent", json.toStdWString().c_str(), nullptr);
+    };
+    send("mouseMoved", 0, 0);
+    send("mousePressed", 1, 1);
+    // Press and release in separate turns: frameworks that arm their click
+    // handler on the release need the two events to be in different tasks.
+    QTimer::singleShot(50, this, [this, x, y]() {
+        if (!m_webView) {
+            return;
+        }
+        const QJsonObject params = {
+            { QStringLiteral("type"), QStringLiteral("mouseReleased") },
+            { QStringLiteral("x"), x },
+            { QStringLiteral("y"), y },
+            { QStringLiteral("button"), QStringLiteral("left") },
+            { QStringLiteral("buttons"), 0 },
+            { QStringLiteral("clickCount"), 1 }
+        };
+        const QString json = QString::fromUtf8(
+          QJsonDocument(params).toJson(QJsonDocument::Compact));
+        m_webView->CallDevToolsProtocolMethod(
+          L"Input.dispatchMouseEvent", json.toStdWString().c_str(), nullptr);
+    });
+}
+
+void WebView2Host::autoSend()
+{
+    if (!m_webView) {
+        return;
+    }
+    const quint64 ticket = ++m_autoSendTicket;
+    AiLog::info(QStringLiteral(
+      "autoSend: waiting for the attachment to settle"));
+
+    // 24 x 500 ms = 12 s. The thumbnail appears immediately but both sites keep
+    // Send disabled until their upload finishes, and a cold page can take a
+    // couple of seconds longer than the visible progress bar suggests.
+    constexpr int kPolls = 24;
+    auto step = std::make_shared<std::function<void(int)>>();
+    auto self = step;
+    *step = [this, ticket, self](int left) {
+        if (!m_webView || ticket != m_autoSendTicket) {
+            return;
+        }
+        if (left <= 0) {
+            AiLog::warn(QStringLiteral(
+              "autoSend: gave up, the send control never became ready"));
+            return;
+        }
+        evalJson(kSendProbeScript,
+                 [this, ticket, left, self](const QString& raw) {
+                     if (!m_webView || ticket != m_autoSendTicket) {
+                         return;
+                     }
+                     const QJsonObject state =
+                       QJsonDocument::fromJson(raw.toUtf8()).object();
+                     const int x = state.value(QStringLiteral("x")).toInt(-1);
+                     const int y = state.value(QStringLiteral("y")).toInt(-1);
+                     const bool disabled =
+                       state.value(QStringLiteral("dis")).toBool(true);
+                     const bool busy =
+                       state.value(QStringLiteral("busy")).toBool(false);
+                     const bool attached =
+                       state.value(QStringLiteral("att")).toBool(false);
+                     const bool haveEditor =
+                       state.value(QStringLiteral("ed")).toBool(false);
+                     if (x >= 0 && y >= 0 && !disabled && !busy) {
+                         AiLog::info(QStringLiteral(
+                                       "autoSend: clicking send at %1,%2")
+                                       .arg(x)
+                                       .arg(y));
+                         clickPoint(x, y);
+                         return;
+                     }
+                     // Pages without a recognisable Send control still submit
+                     // on Enter. Only do this once the image is really in the
+                     // composer, never on a half-uploaded one.
+                     if (x < 0 && haveEditor && attached && !busy &&
+                         left <= kPolls - 8) {
+                         AiLog::info(QStringLiteral(
+                           "autoSend: no send control, pressing Enter"));
+                         evalJson(
+                           QString::fromLatin1(kFocusEditorScript),
+                           [this, ticket](const QString& focusResult) {
+                               if (!m_webView || ticket != m_autoSendTicket ||
+                                   focusResult != QStringLiteral("focused")) {
+                                   return;
+                               }
+                               const QJsonObject down = {
+                                   { QStringLiteral("type"),
+                                     QStringLiteral("keyDown") },
+                                   { QStringLiteral("key"),
+                                     QStringLiteral("Enter") },
+                                   { QStringLiteral("code"),
+                                     QStringLiteral("Enter") },
+                                   { QStringLiteral("windowsVirtualKeyCode"), 13 },
+                                   { QStringLiteral("nativeVirtualKeyCode"), 13 },
+                                   { QStringLiteral("text"), QStringLiteral("\r") }
+                               };
+                               const QString json = QString::fromUtf8(
+                                 QJsonDocument(down).toJson(
+                                   QJsonDocument::Compact));
+                               m_webView->CallDevToolsProtocolMethod(
+                                 L"Input.dispatchKeyEvent",
+                                 json.toStdWString().c_str(),
+                                 nullptr);
+                               QJsonObject up = down;
+                               up[QStringLiteral("type")] =
+                                 QStringLiteral("keyUp");
+                               up.remove(QStringLiteral("text"));
+                               m_webView->CallDevToolsProtocolMethod(
+                                 L"Input.dispatchKeyEvent",
+                                 QString::fromUtf8(
+                                   QJsonDocument(up).toJson(
+                                     QJsonDocument::Compact))
+                                   .toStdWString()
+                                   .c_str(),
+                                 nullptr);
+                           });
+                         return;
+                     }
+                     QTimer::singleShot(500, this, [self, left]() {
+                         (*self)(left - 1);
+                     });
+                 });
+    };
+    (*step)(kPolls);
 }
 
 void WebView2Host::resizeController()

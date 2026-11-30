@@ -8,6 +8,7 @@
 class QLabel;
 class QPushButton;
 class QRadioButton;
+class QCheckBox;
 
 // AI settings tab. The API transport was rolled back (every capture now goes
 // through the providers' own web pages), so this tab only carries what is left
@@ -30,4 +31,8 @@ private:
     QRadioButton* m_doubaoRadio = nullptr;
     QPushButton* m_signInButton = nullptr;
     QLabel* m_statusLabel = nullptr;
+    // "Send it for me": press the page's own Send control right after the
+    // screenshot is attached, instead of leaving it in the composer.
+    QCheckBox* m_autoSendCheck = nullptr;
+    QLabel* m_autoSendHint = nullptr;
 };

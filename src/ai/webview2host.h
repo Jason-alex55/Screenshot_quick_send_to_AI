@@ -6,6 +6,7 @@
 #include <QElapsedTimer>
 #include <QPixmap>
 #include <QWidget>
+#include <functional>
 
 #ifdef Q_OS_WIN
 
@@ -47,6 +48,13 @@ public:
     // browser's restriction on programmatic file input values.
     // Returns immediately; the result is delivered via fileInjected().
     void injectFile(const QString& filePath);
+
+    // Press the page's own Send button once the attached screenshot has
+    // settled (no upload progress left, button enabled). Only the user-facing
+    // "send automatically" option calls this; without it the image stays in
+    // the composer exactly as before. Falls back to focusing the composer and
+    // dispatching Enter when the page has no recognisable Send button.
+    void autoSend();
 
     // Force Chromium to re-composite the page after the host window was
     // hidden and shown again (e.g. a QTabWidget tab switch). Called before
@@ -132,6 +140,13 @@ private:
     void setFileInputFiles(const QString& filePath,
                            const QString& nodeId);
     void findAndInject(const QString& filePath, int retriesLeft);
+    // Runtime.evaluate with returnByValue, so a small probe script can report
+    // back the state of the page (used by autoSend).
+    void evalJson(const QString& script,
+                  const std::function<void(const QString&)>& done);
+    // Real (isTrusted) left click at a viewport point. Sites ignore
+    // element.click() from an injected script.
+    void clickPoint(int x, int y);
 
     QString m_userDataFolder;
     QString m_pendingUrl;
@@ -147,6 +162,8 @@ private:
     // freshly re-shown control needs a moment to allocate a new composition
     // surface; CDP DOM commands sent into that window are dropped.
     QElapsedTimer m_reshownAt;
+    // Bumped by every autoSend() so a stale poll from a superseded shot stops.
+    quint64 m_autoSendTicket = 0;
 };
 
 #else
@@ -161,6 +178,7 @@ public:
     void reload() {}
     void executeScript(const QString&) {}
     void injectFile(const QString&) {}
+    void autoSend() {}
     void forceRepaint() {}
     void activatePage() {}
     void notifyHostMoved() {}

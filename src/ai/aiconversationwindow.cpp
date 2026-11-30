@@ -40,6 +40,9 @@
 #include <QTextEdit>
 #include <QTextStream>
 #include <QTimer>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QPointer>
 #include <QToolButton>
 #include <QUrl>
 #include <QVBoxLayout>
@@ -668,8 +671,27 @@ void AiConversationWindow::attachWebViewSignals(WebTab* tab)
                 });
             });
     connect(tab->webView, &WebView2Host::fileInjected, this,
-            [this, providerId](const QString& resultJson) {
+            [this, providerId, tab](const QString& resultJson) {
                 emit webFileInjected(providerId, resultJson);
+                // "Send it for me" mode: the page's own Send control is
+                // pressed once the image has settled. Failures do nothing -
+                // the screenshot is still sitting in the composer, which is
+                // exactly the old manual behaviour.
+                const QJsonObject result =
+                  QJsonDocument::fromJson(resultJson.toUtf8()).object();
+                if (result.contains(QStringLiteral("error")) ||
+                    !ConfigHandler().autoSendAiScreenshot()) {
+                    return;
+                }
+                const QPointer<WebView2Host> host = tab->webView;
+                if (host.isNull()) {
+                    return;
+                }
+                QTimer::singleShot(400, host, [host]() {
+                    if (!host.isNull()) {
+                        host->autoSend();
+                    }
+                });
             });
 }
 

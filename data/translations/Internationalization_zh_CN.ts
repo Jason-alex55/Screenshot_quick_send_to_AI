@@ -151,6 +151,26 @@
         <source>Screenshots currently go to %1. Open the page once to sign in; later captures reuse the same session.</source>
         <translation>截图当前发送到 %1。打开页面登录一次，之后的截图会复用同一个会话。</translation>
     </message>
+    <message>
+        <location filename="../../src/config/aiconfigwidget.cpp" line="57"/>
+        <source>Sending</source>
+        <translation>发送</translation>
+    </message>
+    <message>
+        <location filename="../../src/config/aiconfigwidget.cpp" line="59"/>
+        <source>Send the screenshot automatically</source>
+        <translation>截图发给 AI 后自动发送</translation>
+    </message>
+    <message>
+        <location filename="../../src/config/aiconfigwidget.cpp" line="228"/>
+        <source>The screenshot is attached and sent straight away, exactly like pressing the page&apos;s Send button yourself.</source>
+        <translation>截图送进对话框后会立刻按下网页上的发送按钮，等同于你自己点发送。</translation>
+    </message>
+    <message>
+        <location filename="../../src/config/aiconfigwidget.cpp" line="230"/>
+        <source>The screenshot is only attached to the chat box. You press Send in the page after adding a question.</source>
+        <translation>只把截图放进对话框，不自动发送；你补充问题后再自己点发送。</translation>
+    </message>
 </context>
 <context>
     <name>AiConversationWindow</name>

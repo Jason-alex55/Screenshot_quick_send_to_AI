@@ -13,14 +13,17 @@
 | M3 | 2026-11-10 | `aishot-m3-2026-11-10` | `aishot-m3` | build-next | — | 浏览标签、贴图窗口控件、多显示器 |
 | 改名版 | 2026-11-15 | `pre-rename-2026-11-15` | `aishot-m4` | build-next | — | 界面可见文案全部改为 AIShot |
 | **M4-final** | **2026-11-24** | **`aishot-m4-2026-11-24`** | `aishot-m4` | build-next（冻结） | `版本存档/AIShot-2026-11-24-m4-final/` | 便携配置、滚动条圆角、撤销固定 100、右键取色/取消、Alt+D |
-| **newstage** | 开发中 | （未打标签） | **`aishot-newstage`** | **build_newstage** | — | 当前开发线，基于 M4-final |
+| **M4+自动发送** | 2026-11-30 | （未打标签） | **`aishot-m4-autosend`** | **build_newstage** | — | 从 M4-final 拉出。新增设置项「截图发给 AI 后自动发送」：勾选后图片进对话框即按网页发送按钮 |
+| ~~newstage~~ | 2026-11-24 | （未打标签） | `aishot-newstage` | build_newstage | — | **已弃用（2026-11-30）**。9 站点目录、设置页分组多选、上传控件兜底；多站点分支保留在 git 里，未合并进 M4 线 |
 
 ## 当前开发约定
 
-- 开发分支：`aishot-newstage`
-- 构建目录：`build_newstage`（从 M4-final 出，依赖已就位，无需联网 configure）
-- 成品目录：`build_final`（用户直接双击的地方，改完必须同步 exe 与 `translations/*.qm`）
-- `build-next` 已冻结为 M4-final 的构建目录，不再往里编译，避免和 newstage 混淆
+- 开发分支：`aishot-m4-autosend`（2026-11-30 从 `aishot-m4-2026-11-24` 拉出）
+- 构建目录：`build_newstage`（当前源码就是 M4 线，直接在这里编）
+- 成品目录：`build_final`（日常双击的地方，改完必须同步 exe 与 `translations/*.qm`）
+- `build_final_newstage`：多站点分支的成品备份，暂时留着；那条线已弃用
+- `build-next` 已冻结为 M4-final 的构建目录，不再往里编译
+- `aishot-newstage` 分支保留（9 站点目录、上传兜底），但不再往里开发
 
 编译命令：
 

@@ -99,6 +99,9 @@ static QMap<class QString, QSharedPointer<ValueHandler>>
     // Keep the AI web pages loaded from startup so "AI search" opens instantly.
     // Off means the first search per session pays for the WebView2 cold start.
     OPTION("preloadAiWeb"                ,Bool               ( true          )),
+    // Send the screenshot to the page as soon as it has been attached, instead
+    // of leaving it in the composer for the user to press Send.
+    OPTION("autoSendAiScreenshot"        ,Bool               ( false         )),
     // Kill switch for the ICoreWebView2_19 memory target. Set to false in the
     // ini to make every page behave exactly as before that feature existed.
     OPTION("trimInactiveWebMemory"       ,Bool               ( true          )),
