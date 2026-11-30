@@ -10,6 +10,7 @@
 #include <QApplication>
 #include <QIcon>
 #include <QMouseEvent>
+#include <QPainter>
 #include <QPropertyAnimation>
 #include <QToolTip>
 
@@ -77,7 +78,25 @@ void CaptureToolButton::initButton()
 
 void CaptureToolButton::updateIcon()
 {
-    setIcon(icon());
+    // The tool glyphs are pre-rendered white/black SVGs, so the stylesheet's
+    // colour never reaches them. Re-colour the opaque pixels instead: the
+    // glyph now takes the other half of the main/contrast pair.
+    const int side =
+      qMax(8, static_cast<int>(GlobalValues::buttonBaseSize() * 0.6));
+    const QPixmap base = icon().pixmap(side, side);
+    if (base.isNull()) {
+        setIcon(icon());
+    } else {
+        QPixmap tinted(base.size());
+        tinted.fill(Qt::transparent);
+        QPainter painter(&tinted);
+        painter.drawPixmap(0, 0, base);
+        painter.setCompositionMode(QPainter::CompositionMode_SourceIn);
+        painter.fillRect(tinted.rect(), foregroundColor());
+        painter.end();
+        tinted.setDevicePixelRatio(base.devicePixelRatio());
+        setIcon(QIcon(tinted));
+    }
     setIconSize(size() * 0.6);
 }
 

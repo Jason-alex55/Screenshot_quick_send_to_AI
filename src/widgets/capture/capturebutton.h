@@ -23,6 +23,13 @@ public:
 
     void setColor(const QColor& c);
 
+protected:
+    // Glyph colour for the current fill: the button is filled with either the
+    // main UI colour or the contrast colour (active tool), and the glyph takes
+    // the other half of the pair. Falls back to white/black while the colours
+    // are still unknown.
+    QColor foregroundColor() const;
+
 private:
     static QColor m_mainColor;
 

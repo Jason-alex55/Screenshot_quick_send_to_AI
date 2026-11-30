@@ -24,6 +24,11 @@ public:
 public slots:
     void updateComponents();
 
+signals:
+    // Emitted after a colour was written to the config, so other pages that
+    // preview those colours (the button list) can repaint.
+    void colorsChanged();
+
 private slots:
     void updateUIcolor();
     void updateLocalColor(const QColor);

@@ -19,6 +19,42 @@ int dragThreshold()
 {
     return qMax(QApplication::startDragDistance(), 6);
 }
+
+// Draw the icon the way the capture toolbar draws that button: a filled
+// circle in the main UI colour with the glyph in the contrast colour. The tool
+// only knows black/white glyphs, so the tint is applied here.
+QPixmap toolPreviewIcon(CaptureTool* tool,
+                        const QColor& mainColor,
+                        const QColor& glyphColor)
+{
+    constexpr int kSide = 20;
+    constexpr int kGlyph = 14;
+
+    QPixmap out(kSide * 2, kSide * 2);
+    out.setDevicePixelRatio(2.0);
+    out.fill(Qt::transparent);
+
+    QPainter painter(&out);
+    painter.setRenderHint(QPainter::Antialiasing, true);
+    painter.setPen(Qt::NoPen);
+    painter.setBrush(mainColor);
+    painter.drawEllipse(QRectF(0, 0, kSide, kSide));
+
+    const QPixmap glyph = tool->icon(mainColor, true).pixmap(kGlyph, kGlyph);
+    if (!glyph.isNull()) {
+        QPixmap tinted(glyph.size());
+        tinted.fill(Qt::transparent);
+        QPainter tintPainter(&tinted);
+        tintPainter.drawPixmap(0, 0, glyph);
+        tintPainter.setCompositionMode(QPainter::CompositionMode_SourceIn);
+        tintPainter.fillRect(tinted.rect(), glyphColor);
+        tintPainter.end();
+        painter.drawPixmap(QPointF((kSide - kGlyph) / 2.0,
+                                   (kSide - kGlyph) / 2.0),
+                           tinted);
+    }
+    return out;
+}
 } // namespace
 
 ButtonListView::ButtonListView(QWidget* parent)
@@ -52,9 +88,12 @@ QListWidgetItem* ButtonListView::createRow(CaptureTool::Type type,
     CaptureTool* tool = factory.CreateTool(type);
 
     auto* item = new QListWidgetItem();
-    // when the background is lighter than gray, it uses the white icons
-    const QColor bgColor = this->palette().color(QWidget::backgroundRole());
-    item->setIcon(tool->icon(bgColor, false));
+    // Preview the real toolbar: filled with the main colour, glyph in the
+    // contrast colour. The old code asked the tool for a monochrome glyph
+    // picked from the list background, so every row stayed black and white.
+    item->setIcon(toolPreviewIcon(tool,
+                                  ConfigHandler().uiColor(),
+                                  ConfigHandler().contrastUiColor()));
     item->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable |
                    Qt::ItemIsUserCheckable);
     item->setForeground(this->palette().color(QWidget::foregroundRole()));
@@ -84,6 +123,21 @@ QList<int> ButtonListView::currentRowOrder() const
         order << item(i)->data(Qt::UserRole).toInt();
     }
     return order;
+}
+
+void ButtonListView::refreshIcons()
+{
+    const QColor mainColor = ConfigHandler().uiColor();
+    const QColor glyphColor = ConfigHandler().contrastUiColor();
+    ToolFactory factory;
+    for (int i = 0; i < count(); ++i) {
+        auto* row = item(i);
+        const auto type = static_cast<CaptureTool::Type>(
+          row->data(Qt::UserRole).toInt());
+        CaptureTool* tool = factory.CreateTool(type);
+        row->setIcon(toolPreviewIcon(tool, mainColor, glyphColor));
+        tool->deleteLater();
+    }
 }
 
 void ButtonListView::updateActiveButtons(QListWidgetItem* item)

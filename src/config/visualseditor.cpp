@@ -24,6 +24,9 @@ VisualsEditor::VisualsEditor(QWidget* parent)
 void VisualsEditor::updateComponents()
 {
     m_buttonList->updateComponents();
+    // updateComponents only rebuilds rows when the order/ticks changed, so the
+    // colour preview of the icons needs its own refresh.
+    m_buttonList->refreshIcons();
     m_colorEditor->updateComponents();
     int opacity = ConfigHandler().contrastOpacity();
     m_opacitySlider->setMapedValue(0, opacity, 255);
@@ -86,6 +89,13 @@ void VisualsEditor::initWidgets()
     m_buttonList = new ButtonListView();
     m_layout->addWidget(boxButtons);
     listLayout->addWidget(m_buttonList);
+
+    // The rows preview the real toolbar colours, so they must follow the
+    // colour tab without waiting for the next time the dialog is opened.
+    connect(m_colorEditor,
+            &UIcolorEditor::colorsChanged,
+            m_buttonList,
+            &ButtonListView::refreshIcons);
 
     auto* setAllButtons = new QPushButton(tr("Select All"));
     connect(setAllButtons,

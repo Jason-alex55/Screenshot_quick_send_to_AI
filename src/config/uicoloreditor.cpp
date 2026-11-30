@@ -90,6 +90,7 @@ void UIcolorEditor::updateUIcolor()
     } else {
         config.setContrastUiColor(m_contrastColor);
     }
+    emit colorsChanged();
 }
 
 // updateLocalColor updates the local button
@@ -272,6 +273,7 @@ void UIcolorEditor::initPresetPairs()
                                     ? m_uiColor
                                     : m_contrastColor;
             m_hexColorEdit->setText(active.name());
+            emit colorsChanged();
         });
 
         grid->addWidget(chip, index / 4, index % 4);

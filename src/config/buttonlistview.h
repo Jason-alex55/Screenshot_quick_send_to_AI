@@ -16,6 +16,9 @@ public:
 public slots:
     void selectAll();
     void updateComponents();
+    // Repaint the row icons after the UI colours changed. updateComponents()
+    // only rebuilds rows when the order/ticks differ, so it cannot be reused.
+    void refreshIcons();
 
 private slots:
     void reverseItemCheck(QListWidgetItem*);

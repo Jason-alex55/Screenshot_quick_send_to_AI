@@ -3,6 +3,7 @@
 
 #include "capturebutton.h"
 #include "utils/colorutils.h"
+#include "utils/confighandler.h"
 #include "utils/globalvalues.h"
 
 #include <QGraphicsDropShadowEffect>
@@ -45,6 +46,24 @@ QString CaptureButton::globalStyleSheet()
     return CaptureButton(nullptr).styleSheet();
 }
 
+QColor CaptureButton::foregroundColor() const
+{
+    if (m_mainColor.isValid()) {
+        ConfigHandler config;
+        const QColor ui = config.uiColor();
+        const QColor uiContrast = config.contrastUiColor();
+        if (ui != uiContrast) {
+            if (m_mainColor == ui) {
+                return uiContrast;
+            }
+            if (m_mainColor == uiContrast) {
+                return ui;
+            }
+        }
+    }
+    return ColorUtils::colorIsDark(m_mainColor) ? Qt::white : Qt::black;
+}
+
 QString CaptureButton::styleSheet() const
 {
     QString baseSheet = "CaptureButton { border: none;"
@@ -57,8 +76,8 @@ QString CaptureButton::styleSheet() const
                         "background-color: %1; }";
     // define color when mouse is hovering
     QColor contrast = ColorUtils::contrastColor(m_mainColor);
-    // foreground color
-    QColor color = ColorUtils::colorIsDark(m_mainColor) ? Qt::white : Qt::black;
+    // foreground color: the other half of the main/contrast pair
+    QColor color = foregroundColor();
 
     return baseSheet.arg(m_mainColor.name(),
                          contrast.name(),
