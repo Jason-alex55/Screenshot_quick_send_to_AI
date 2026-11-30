@@ -679,15 +679,32 @@ void AiConversationWindow::attachWebViewSignals(WebTab* tab)
                 // exactly the old manual behaviour.
                 const QJsonObject result =
                   QJsonDocument::fromJson(resultJson.toUtf8()).object();
-                if (result.contains(QStringLiteral("error")) ||
-                    !ConfigHandler().autoSendAiScreenshot()) {
+                if (result.contains(QStringLiteral("error"))) {
                     return;
                 }
                 const QPointer<WebView2Host> host = tab->webView;
                 if (host.isNull()) {
                     return;
                 }
-                QTimer::singleShot(400, host, [host]() {
+                // The question that travels with the screenshot. Typed a beat
+                // after the injection so the site has finished attaching the
+                // image and stopped re-rendering the composer.
+                const QString prompt = ConfigHandler().aiScreenshotPrompt();
+                if (!prompt.isEmpty()) {
+                    QTimer::singleShot(250, host, [host, prompt]() {
+                        if (!host.isNull()) {
+                            host->insertPrompt(prompt);
+                        }
+                    });
+                }
+                // "Send it for me" mode: the page's own Send control is
+                // pressed once the image has settled. Failures do nothing -
+                // the screenshot is still sitting in the composer, which is
+                // exactly the old manual behaviour.
+                if (!ConfigHandler().autoSendAiScreenshot()) {
+                    return;
+                }
+                QTimer::singleShot(700, host, [host]() {
                     if (!host.isNull()) {
                         host->autoSend();
                     }

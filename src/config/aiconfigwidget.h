@@ -9,6 +9,7 @@ class QLabel;
 class QPushButton;
 class QRadioButton;
 class QCheckBox;
+class QLineEdit;
 
 // AI settings tab. The API transport was rolled back (every capture now goes
 // through the providers' own web pages), so this tab only carries what is left
@@ -35,4 +36,6 @@ private:
     // screenshot is attached, instead of leaving it in the composer.
     QCheckBox* m_autoSendCheck = nullptr;
     QLabel* m_autoSendHint = nullptr;
+    // The question typed into the chat box together with every screenshot.
+    QLineEdit* m_promptEdit = nullptr;
 };

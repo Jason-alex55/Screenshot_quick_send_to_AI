@@ -56,6 +56,12 @@ public:
     // dispatching Enter when the page has no recognisable Send button.
     void autoSend();
 
+    // Type `text` into the page's composer, i.e. the question that travels
+    // with the screenshot. Uses Input.insertText so the site's own editor
+    // (React textarea, Quill contenteditable) sees a normal insertion;
+    // assigning .value from script is ignored by both.
+    void insertPrompt(const QString& text);
+
     // Force Chromium to re-composite the page after the host window was
     // hidden and shown again (e.g. a QTabWidget tab switch). Called before
     // injecting a screenshot into a reused tab so the page is visibly alive.
@@ -179,6 +185,7 @@ public:
     void executeScript(const QString&) {}
     void injectFile(const QString&) {}
     void autoSend() {}
+    void insertPrompt(const QString&) {}
     void forceRepaint() {}
     void activatePage() {}
     void notifyHostMoved() {}

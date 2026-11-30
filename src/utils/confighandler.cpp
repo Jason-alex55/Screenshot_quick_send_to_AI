@@ -102,6 +102,9 @@ static QMap<class QString, QSharedPointer<ValueHandler>>
     // Send the screenshot to the page as soon as it has been attached, instead
     // of leaving it in the composer for the user to press Send.
     OPTION("autoSendAiScreenshot"        ,Bool               ( false         )),
+    // Text typed into the provider's chat box together with the screenshot.
+    // Usually a question ("what does this error mean"). Empty is the default.
+    OPTION("aiScreenshotPrompt"          ,String             (""             )),
     // Kill switch for the ICoreWebView2_19 memory target. Set to false in the
     // ini to make every page behave exactly as before that feature existed.
     OPTION("trimInactiveWebMemory"       ,Bool               ( true          )),

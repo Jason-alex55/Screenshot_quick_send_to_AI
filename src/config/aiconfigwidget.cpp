@@ -10,6 +10,7 @@
 #include <QGroupBox>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QLineEdit>
 #include <QPushButton>
 #include <QRadioButton>
 #include <QSignalBlocker>
@@ -59,6 +60,26 @@ AiConfigWidget::AiConfigWidget(QWidget* parent)
     // and stays in the composer until the user presses the page's Send button.
     auto* sendGroup = new QGroupBox(tr("Sending"), this);
     auto* sendLayout = new QVBoxLayout(sendGroup);
+
+    auto* promptTitle = new QLabel(tr("Question sent with the screenshot"), sendGroup);
+    promptTitle->setWordWrap(true);
+    sendLayout->addWidget(promptTitle);
+
+    m_promptEdit = new QLineEdit(sendGroup);
+    m_promptEdit->setMaxLength(500);
+    m_promptEdit->setPlaceholderText(tr("e.g. What is this error about?"));
+    sendLayout->addWidget(m_promptEdit);
+
+    // "Prompt" is jargon. Explain it in plain words right where it is typed.
+    auto* promptHint = new QLabel(
+      tr("A prompt is simply what you want the AI to do. This sentence is "
+         "typed into the chat box for you every time a screenshot is sent, "
+         "for example \"What is this error about?\" or \"Clean up this "
+         "code\". Leave it empty to send the picture on its own."),
+      sendGroup);
+    promptHint->setWordWrap(true);
+    sendLayout->addWidget(promptHint);
+
     m_autoSendCheck =
       new QCheckBox(tr("Send the screenshot automatically"), sendGroup);
     sendLayout->addWidget(m_autoSendCheck);
@@ -91,6 +112,12 @@ AiConfigWidget::AiConfigWidget(QWidget* parent)
         ConfigHandler().setAutoSendAiScreenshot(checked);
         updateComponents();
     });
+    // textEdited only fires for real user input, so updateComponents() can set
+    // the stored value back without writing it again.
+    connect(m_promptEdit, &QLineEdit::textEdited, this,
+            [this](const QString& text) {
+                ConfigHandler().setAiScreenshotPrompt(text.trimmed());
+            });
 
     updateComponents();
 }
@@ -122,6 +149,7 @@ void AiConfigWidget::updateComponents()
     const bool autoSend = ConfigHandler().autoSendAiScreenshot();
     const QSignalBlocker blockAutoSend(m_autoSendCheck);
     m_autoSendCheck->setChecked(autoSend);
+    m_promptEdit->setText(ConfigHandler().aiScreenshotPrompt());
     m_autoSendHint->setText(
       autoSend
         ? tr("The screenshot is attached and sent straight away, exactly like "

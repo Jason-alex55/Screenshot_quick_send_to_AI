@@ -118,6 +118,9 @@ public:
     // attached. Off by default: the old flow leaves the image in the composer
     // so the user can add a question before sending it.
     CONFIG_GETTER_SETTER(autoSendAiScreenshot, setAutoSendAiScreenshot, bool)
+    // Optional question/instruction typed into the chat box together with the
+    // screenshot ("prompt"). Empty = send the image on its own.
+    CONFIG_GETTER_SETTER(aiScreenshotPrompt, setAiScreenshotPrompt, QString)
     CONFIG_GETTER(trimInactiveWebMemory, bool)
     // Rope (图绳). The save path is empty by default, which means
     // <Pictures>/AIShot - resolved by RopeStore so the setting always points at

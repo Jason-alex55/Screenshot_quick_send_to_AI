@@ -706,12 +706,37 @@ void WebView2Host::clickPoint(int x, int y)
     });
 }
 
+void WebView2Host::insertPrompt(const QString& text)
+{
+    if (!m_webView || text.isEmpty()) {
+        return;
+    }
+    evalJson(QString::fromLatin1(kFocusEditorScript),
+             [this, text](const QString& focusResult) {
+                 if (!m_webView ||
+                     focusResult != QStringLiteral("focused")) {
+                     AiLog::warn(QStringLiteral(
+                       "insertPrompt: no composer to type into"));
+                     return;
+                 }
+                 const QJsonObject params = { { QStringLiteral("text"),
+                                               text } };
+                 const QString json = QString::fromUtf8(
+                   QJsonDocument(params).toJson(QJsonDocument::Compact));
+                 m_webView->CallDevToolsProtocolMethod(
+                   L"Input.insertText", json.toStdWString().c_str(), nullptr);
+                 AiLog::info(QStringLiteral("insertPrompt: %1 chars")
+                               .arg(text.size()));
+             });
+}
+
 void WebView2Host::autoSend()
 {
     if (!m_webView) {
         return;
     }
     const quint64 ticket = ++m_autoSendTicket;
+
     AiLog::info(QStringLiteral(
       "autoSend: waiting for the attachment to settle"));
 
@@ -747,7 +772,12 @@ void WebView2Host::autoSend()
                        state.value(QStringLiteral("att")).toBool(false);
                      const bool haveEditor =
                        state.value(QStringLiteral("ed")).toBool(false);
-                     if (x >= 0 && y >= 0 && !disabled && !busy) {
+                     // The prompt text alone already enables Send, so an
+                     // enabled button is not proof that the image finished
+                     // uploading. Wait for the attachment (4 s escape hatch in
+                     // case this site's thumbnail does not match the probe).
+                     const bool settled = attached || left <= kPolls - 8;
+                     if (x >= 0 && y >= 0 && !disabled && !busy && settled) {
                          AiLog::info(QStringLiteral(
                                        "autoSend: clicking send at %1,%2")
                                        .arg(x)
