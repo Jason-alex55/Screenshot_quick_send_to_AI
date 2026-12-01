@@ -6,6 +6,7 @@
 #include "utils/confighandler.h"
 
 #include <QApplication>
+#include <QHoverEvent>
 #include <QListWidgetItem>
 #include <QMouseEvent>
 #include <QPaintEvent>
@@ -73,6 +74,11 @@ ButtonListView::ButtonListView(QWidget* parent)
     setFocusPolicy(Qt::NoFocus);
     setSelectionMode(QAbstractItemView::NoSelection);
 
+    // Filled in for real by refreshIcons(); this only avoids an invalid brush
+    // if a repaint sneaks in before the first colour refresh.
+    m_hoverColor = ConfigHandler().contrastUiColor();
+    m_hoverColor.setAlpha(34);
+
     initButtonList();
     updateComponents();
     connect(
@@ -136,6 +142,12 @@ QList<int> ButtonListView::currentRowOrder() const
 void ButtonListView::refreshIcons()
 {
     const QColor mainColor = ConfigHandler().uiColor();
+    // A wash of the contrast (ink) colour, not of the main colour: the row
+    // icons are filled with the main colour and would vanish into their own
+    // tint on hover.
+    m_hoverColor = ConfigHandler().contrastUiColor();
+    m_hoverColor.setAlpha(34);
+    viewport()->update();
     const QColor glyphColor = ConfigHandler().contrastUiColor();
     ToolFactory factory;
     for (int i = 0; i < count(); ++i) {
@@ -216,6 +228,8 @@ void ButtonListView::mousePressEvent(QMouseEvent* event)
 
 void ButtonListView::mouseMoveEvent(QMouseEvent* event)
 {
+    updateHover(itemAt(event->pos()));
+
     const bool leftHeld = event->buttons() & Qt::LeftButton;
     if (!leftHeld || m_pressItem == nullptr) {
         QListWidget::mouseMoveEvent(event);
@@ -280,6 +294,9 @@ void ButtonListView::beginDrag(const QPoint& pos)
     // not copy pixels off the screen.
     clearSelection();
     setCurrentItem(nullptr);
+    // The row under the cursor becomes the floating copy, so the tint has to
+    // go before the drag overlay is painted.
+    updateHover(nullptr);
 
     m_dragPixmap = viewport()->grab(rect);
 
@@ -294,11 +311,72 @@ void ButtonListView::beginDrag(const QPoint& pos)
 void ButtonListView::paintEvent(QPaintEvent* event)
 {
     QListWidget::paintEvent(event);
-    if (!m_dragging) {
+    if (m_dragging) {
+        QPainter painter(viewport());
+        paintDragOverlay(painter);
+        return;
+    }
+    paintHover();
+}
+
+void ButtonListView::leaveEvent(QEvent* event)
+{
+    updateHover(nullptr);
+    QListWidget::leaveEvent(event);
+}
+
+bool ButtonListView::viewportEvent(QEvent* event)
+{
+    // The viewport gets hover events (WA_Hover) rather than plain mouse moves,
+    // so the row under the cursor is tracked here as well.
+    switch (event->type()) {
+        case QEvent::HoverEnter:
+        case QEvent::HoverMove: {
+            const auto* hover = static_cast<QHoverEvent*>(event);
+            updateHover(itemAt(hover->position().toPoint()));
+            break;
+        }
+        case QEvent::HoverLeave:
+        case QEvent::Leave:
+            updateHover(nullptr);
+            break;
+        default:
+            break;
+    }
+    return QListWidget::viewportEvent(event);
+}
+
+void ButtonListView::updateHover(QListWidgetItem* item)
+{
+    if (item == m_hoverItem) {
+        return;
+    }
+    const QRect oldRect =
+      m_hoverItem != nullptr ? visualItemRect(m_hoverItem) : QRect();
+    m_hoverItem = item;
+    const QRect newRect = item != nullptr ? visualItemRect(item) : QRect();
+    if (oldRect.isValid()) {
+        viewport()->update(oldRect);
+    }
+    if (newRect.isValid()) {
+        viewport()->update(newRect);
+    }
+}
+
+void ButtonListView::paintHover()
+{
+    if (m_hoverItem == nullptr) {
+        return;
+    }
+    const QRect rect = visualItemRect(m_hoverItem);
+    if (!rect.isValid()) {
         return;
     }
     QPainter painter(viewport());
-    paintDragOverlay(painter);
+    painter.setRenderHint(QPainter::Antialiasing, true);
+    painter.setPen(Qt::NoPen);
+    painter.setBrush(m_hoverColor);
+    painter.drawRoundedRect(QRectF(rect).adjusted(2, 1, -2, -2), 6, 6);
 }
 
 void ButtonListView::initViewItemOption(QStyleOptionViewItem* option) const
@@ -440,6 +518,7 @@ void ButtonListView::updateComponents()
     }
     m_pressItem = nullptr;
     m_dragMoved = false;
+    m_hoverItem = nullptr;
 
     // Deduplicated copy of the configured order.
     QList<CaptureTool::Type> configured;

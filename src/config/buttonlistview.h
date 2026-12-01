@@ -4,6 +4,7 @@
 #pragma once
 
 #include "widgets/capture/capturetoolbutton.h"
+#include <QColor>
 #include <QListWidget>
 #include <QPixmap>
 #include <QStyleOptionViewItem>
@@ -32,6 +33,8 @@ protected:
     void mousePressEvent(QMouseEvent* event) override;
     void mouseMoveEvent(QMouseEvent* event) override;
     void mouseReleaseEvent(QMouseEvent* event) override;
+    void leaveEvent(QEvent* event) override;
+    bool viewportEvent(QEvent* event) override;
 
     // Both the empty slot and the row that follows the cursor are painted here,
     // right after the list itself. An item delegate could not do it: paints that
@@ -45,6 +48,12 @@ protected:
     // into a row, and after a drop they stayed behind as leftover paint.
     void initViewItemOption(QStyleOptionViewItem* option) const override;
 
+    // Hover is drawn here rather than by the style: the list has no selection
+    // and no focus, so Qt's own hover highlight never shows up. The row under
+    // the cursor gets a soft tint in the main UI colour instead.
+    void paintHover();
+    void updateHover(QListWidgetItem* item);
+
 private:
     QList<CaptureTool::Type> m_listButtons;
 
@@ -53,6 +62,9 @@ private:
     bool m_applyingOrder = false;
 
     // Drag state for the live reordering.
+    QListWidgetItem* m_hoverItem = nullptr;
+    QColor m_hoverColor;
+
     QListWidgetItem* m_pressItem = nullptr;
     QPoint m_pressPos;
     Qt::CheckState m_pressState = Qt::Unchecked;
