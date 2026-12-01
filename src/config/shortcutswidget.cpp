@@ -282,6 +282,50 @@ void ShortcutsWidget::loadShortcuts()
                     << "" << QObject::tr("Show color picker") << "Right Click");
     m_shortcuts << (QStringList() << "" << QObject::tr("Change the tool's size")
                                   << "Mouse Wheel");
+
+    moveCoreShortcutsToTop();
+}
+
+void ShortcutsWidget::moveCoreShortcutsToTop()
+{
+    // Three bindings matter most, so they lead the table in this order:
+    // capturing the screen, opening the AI chat window, and analysing the
+    // current capture with the AI. Everything else keeps its old order.
+    const QStringList pinned = { QStringLiteral("TAKE_SCREENSHOT"),
+                                 QStringLiteral("OPEN_AI_CHAT"),
+                                 QStringLiteral("TYPE_AISEARCH") };
+
+    QVector<bool> taken(m_shortcuts.size(), false);
+    QList<QStringList> ordered;
+
+    for (const QString& id : pinned) {
+        for (int i = 0; i < m_shortcuts.size(); ++i) {
+            if (taken.at(i) || m_shortcuts.at(i).at(0) != id) {
+                continue;
+            }
+            taken[i] = true;
+            ordered << m_shortcuts.at(i);
+            if (id != QStringLiteral("TAKE_SCREENSHOT")) {
+                continue;
+            }
+            // Windows lists the read-only "Print Screen" binding as its own
+            // row, without an identifier. Keep the two together.
+            for (int j = 0; j < m_shortcuts.size(); ++j) {
+                if (!taken.at(j) && m_shortcuts.at(j).at(0).isEmpty() &&
+                    m_shortcuts.at(j).at(1) == QObject::tr("Capture screen")) {
+                    taken[j] = true;
+                    ordered << m_shortcuts.at(j);
+                }
+            }
+        }
+    }
+
+    for (int i = 0; i < m_shortcuts.size(); ++i) {
+        if (!taken.at(i)) {
+            ordered << m_shortcuts.at(i);
+        }
+    }
+    m_shortcuts = ordered;
 }
 
 void ShortcutsWidget::appendShortcut(const QString& shortcutName,
@@ -363,12 +407,14 @@ bool ShortcutsWidget::disablePrintScreenKeyForSnipping()
 void ShortcutsWidget::initMsScreenclipCheckbox()
 {
     m_registerMsScreenclip =
-      new SettingsSwitch(tr("Register AIShot as MS-SCREENCLIP application "
-                       "(administrator privileges required)"),
-                    this);
+      new SettingsSwitch(
+        tr("Register AIShot for the built-in Windows screenshot "
+           "(Ctrl+Shift+S and PrintScreen)"),
+        this);
     m_registerMsScreenclip->setToolTip(
-      tr("After registering, you can select AIShot as the default "
-         "screenshot application in Windows Settings."));
+      tr("After registering, Ctrl+Shift+S and PrintScreen open AIShot "
+         "instead of the Windows snipping tool. Administrator privileges "
+         "are required."));
     m_registerMsScreenclip->setChecked(isMsScreenclipRegistered());
     m_layout->addWidget(m_registerMsScreenclip);
 

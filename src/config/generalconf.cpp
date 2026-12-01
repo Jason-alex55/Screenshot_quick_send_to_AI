@@ -51,6 +51,10 @@ GeneralConf::GeneralConf(QWidget* parent)
     initCheckForUpdates();
 #endif
 
+#if defined(Q_OS_WIN)
+    initRope();
+#endif
+
     beginSection(tr("Capture"));
     initSaveLastRegion();
     initShowHelp();
@@ -71,9 +75,6 @@ GeneralConf::GeneralConf(QWidget* parent)
     initPredefinedColorPaletteLarge();
     initJpegQuality();
 
-#if defined(Q_OS_WIN)
-    initRope();
-#endif
 #if defined(Q_OS_MACOS)
     beginSection(tr("Platform"));
     initUseNativeFullscreen();
@@ -484,11 +485,7 @@ QString GeneralConf::ropeFolder() const
 
 void GeneralConf::initRope()
 {
-    auto* box = new QGroupBox(tr("图绳 (Rope)"), this);
-    box->setFlat(true);
-    auto* layout = new QVBoxLayout();
-    box->setLayout(layout);
-    m_layout->addWidget(box);
+    beginSection(tr("图绳"));
 
     m_ropeEnabled = new SettingsSwitch(
       tr("把截图挂到屏幕顶部的图绳上"),
@@ -497,7 +494,7 @@ void GeneralConf::initRope()
       "鼠标碰到屏幕顶部会垂下一条绳子。用截图工具栏上的 ↑ 按钮，或者把置顶"
       "的截图拖到屏幕顶部，就能挂上去。把卡片拖出可以复制到任意聊天窗口，"
       "双击复制，单击打开。"));
-    layout->addWidget(m_ropeEnabled);
+    addRow(m_ropeEnabled);
     connect(m_ropeEnabled,
             &QCheckBox::clicked,
             this,
@@ -516,7 +513,7 @@ void GeneralConf::initRope()
             &QPushButton::clicked,
             this,
             &GeneralConf::changeRopeSavePath);
-    layout->addLayout(pathLayout);
+    addRow(pathLayout);
 }
 
 void GeneralConf::ropeEnabledChanged(bool checked)

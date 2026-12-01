@@ -75,7 +75,8 @@ ConfigWindow::ConfigWindow(QWidget* parent)
             m_generalConfig);
 
     m_visuals = new VisualsEditor();
-    addPage(tr("Interface"), QStringLiteral("graphics.svg"), m_visuals);
+    addPage(tr("Customise interface"), QStringLiteral("graphics.svg"),
+            m_visuals);
 
     m_filenameEditor = new FileNameEditor();
     addPage(tr("Filename"), QStringLiteral("name_edition.svg"),

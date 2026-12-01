@@ -42,6 +42,7 @@ private:
     QList<QStringList> m_shortcuts;
 
     void loadShortcuts();
+    void moveCoreShortcutsToTop();
     void appendShortcut(const QString& shortcutName,
                         const QString& description);
 #if defined(Q_OS_WIN)

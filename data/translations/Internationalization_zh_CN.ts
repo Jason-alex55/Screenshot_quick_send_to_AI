@@ -653,22 +653,22 @@ Please solve them manually in the configuration file.</source>
 <context>
     <name>ConfigWindow</name>
     <message>
-        <location filename="../../src/config/configwindow.cpp" line="+59"/>
+        <location filename="../../src/config/configwindow.cpp" line="+61"/>
         <source>Configuration</source>
         <translation>配置</translation>
     </message>
     <message>
-        <location line="+19"/>
-        <source>Interface</source>
-        <translation>界面</translation>
-    </message>
-    <message>
-        <location line="-5"/>
+        <location line="+14"/>
         <source>General</source>
         <translation>常规</translation>
     </message>
     <message>
-        <location line="+8"/>
+        <location line="+5"/>
+        <source>Customise interface</source>
+        <translation>自定义界面</translation>
+    </message>
+    <message>
+        <location line="+4"/>
         <source>Filename</source>
         <translation>文件名</translation>
     </message>
@@ -678,7 +678,7 @@ Please solve them manually in the configuration file.</source>
         <translation>快捷键</translation>
     </message>
     <message>
-        <location line="+152"/>
+        <location line="+164"/>
         <source>&lt;b&gt;The configuration file has errors. Resolve them before continuing.&lt;/b&gt;</source>
         <translation>&lt;b&gt;配置文件有错误，需要先解决才能继续。&lt;/b&gt;</translation>
     </message>
@@ -688,7 +688,7 @@ Please solve them manually in the configuration file.</source>
         <translation>处理</translation>
     </message>
     <message>
-        <location line="-153"/>
+        <location line="-165"/>
         <source>AI</source>
         <translation>AI</translation>
     </message>
@@ -812,7 +812,7 @@ Please solve them manually in the configuration file.</source>
 <context>
     <name>GeneralConf</name>
     <message>
-        <location filename="../../src/config/generalconf.cpp" line="+210"/>
+        <location filename="../../src/config/generalconf.cpp" line="+211"/>
         <location line="+189"/>
         <source>Import</source>
         <translation>导入</translation>
@@ -821,12 +821,12 @@ Please solve them manually in the configuration file.</source>
         <location line="-183"/>
         <location line="+9"/>
         <location line="+25"/>
-        <location line="+559"/>
+        <location line="+555"/>
         <source>Error</source>
         <translation>错误</translation>
     </message>
     <message>
-        <location line="-593"/>
+        <location line="-589"/>
         <source>Unable to read file.</source>
         <translation>无法读取文件。</translation>
     </message>
@@ -897,7 +897,12 @@ Please solve them manually in the configuration file.</source>
         <translation>自动检查更新</translation>
     </message>
     <message>
-        <location line="+126"/>
+        <location line="+70"/>
+        <source>图绳</source>
+        <translation>图绳</translation>
+    </message>
+    <message>
+        <location line="+52"/>
         <source>Show welcome message on launch</source>
         <translation>启动时显示欢迎消息</translation>
     </message>
@@ -917,7 +922,7 @@ Please solve them manually in the configuration file.</source>
         <translation>复制后保存图像</translation>
     </message>
     <message>
-        <location line="-285"/>
+        <location line="-281"/>
         <source>Show the help message at the beginning in the capture mode</source>
         <translation>在捕获之前显示帮助信息</translation>
     </message>
@@ -947,7 +952,7 @@ Please solve them manually in the configuration file.</source>
         <translation>自动检查更新</translation>
     </message>
     <message>
-        <location line="+128"/>
+        <location line="+124"/>
         <source>Show the welcome message box in the middle of the screen while taking a screenshot</source>
         <translation>在截取屏幕截图时在屏幕中间显示欢迎消息框</translation>
     </message>
@@ -962,12 +967,12 @@ Please solve them manually in the configuration file.</source>
         <translation>双击以复制</translation>
     </message>
     <message>
-        <location line="-125"/>
+        <location line="-121"/>
         <source>Launch in background at startup</source>
         <translation>在启动时在后台启动</translation>
     </message>
     <message>
-        <location line="+127"/>
+        <location line="+123"/>
         <source>Enable Copy to clipboard on Double Click</source>
         <translation>在双击时启用复制到剪贴板</translation>
     </message>
@@ -993,7 +998,7 @@ Please solve them manually in the configuration file.</source>
         <translation>变更…</translation>
     </message>
     <message>
-        <location line="-582"/>
+        <location line="-579"/>
         <source>Startup and background</source>
         <translation>启动与常驻</translation>
     </message>
@@ -1003,7 +1008,7 @@ Please solve them manually in the configuration file.</source>
         <translation>通知与更新</translation>
     </message>
     <message>
-        <location line="+6"/>
+        <location line="+10"/>
         <source>Capture</source>
         <translation>截图</translation>
     </message>
@@ -1013,7 +1018,7 @@ Please solve them manually in the configuration file.</source>
         <translation>保存与复制</translation>
     </message>
     <message>
-        <location line="+13"/>
+        <location line="+10"/>
         <location line="+4"/>
         <source>Platform</source>
         <translation>平台</translation>
@@ -1052,12 +1057,7 @@ Please solve them manually in the configuration file.</source>
 不勾选（默认）：窗口留在原处，可以直接把 AI 页面截进去，Esc 取消时也不会关掉它。</translation>
     </message>
     <message>
-        <location line="+54"/>
-        <source>图绳 (Rope)</source>
-        <translation>图绳 (Rope)</translation>
-    </message>
-    <message>
-        <location line="+7"/>
+        <location line="+57"/>
         <source>把截图挂到屏幕顶部的图绳上</source>
         <translation>把截图挂到屏幕顶部的图绳上</translation>
     </message>
@@ -1233,7 +1233,7 @@ Please solve them manually in the configuration file.</source>
         <translation>绕过 freedesktop 门户，改用 Qt 原生的 X11 屏幕捕获。如果你的窗口管理器没有 xdg-desktop-portal（例如 xmonad、i3），请启用此选项。仅在 X11 下生效，在 Wayland 上会被忽略。</translation>
     </message>
     <message>
-        <location line="-572"/>
+        <location line="-568"/>
         <source>Launch AIShot daemon (background process) when computer is booted</source>
         <translation>开机时启动 AIShot 后台进程</translation>
     </message>
@@ -1248,7 +1248,7 @@ Please solve them manually in the configuration file.</source>
         <translation>在后台先加载豆包与 DeepSeek 页面，AI 搜可以立刻打开。关闭此项可省下每个服务商一个 WebView2 进程，代价是本次启动后的第一次 AI 搜要等页面加载。</translation>
     </message>
     <message>
-        <location line="+463"/>
+        <location line="+459"/>
         <source>Draw outline around circle counter</source>
         <translation>为圆形计数描边</translation>
     </message>
@@ -1905,11 +1905,12 @@ You may need to escape the &apos;#&apos; sign as in &apos;\#FFF&apos;</source>
     </message>
     <message>
         <location line="-6"/>
+        <location line="+48"/>
         <source>Capture screen</source>
         <translation>捕获屏幕</translation>
     </message>
     <message>
-        <location line="+15"/>
+        <location line="-33"/>
         <source>Show color picker</source>
         <translation>显示颜色选择器</translation>
     </message>
@@ -2282,7 +2283,7 @@ If on X11 enable Legacy X11 method in the General Settings</source>
         <translation>取消当前选择</translation>
     </message>
     <message>
-        <location line="+67"/>
+        <location line="+111"/>
         <source>It seems, that Windows forces to open its screenshot tool when the &apos;Print Screen&apos; key is pressed. Would you like to disable this so that AIShot can use the &apos;Print Screen&apos; key?</source>
         <translation>检测到 Windows 会在按下「Print Screen」键时强制启动自带截图工具。是否禁用该设置，让 AIShot 使用此键？</translation>
     </message>
@@ -2298,29 +2299,29 @@ If on X11 enable Legacy X11 method in the General Settings</source>
     </message>
     <message>
         <location line="+8"/>
-        <location line="+47"/>
+        <location line="+49"/>
         <location line="+10"/>
         <source>The registry could not be changed!</source>
         <translation>注册表修改失败！</translation>
     </message>
     <message>
-        <location line="-26"/>
-        <source>Register AIShot as MS-SCREENCLIP application (administrator privileges required)</source>
-        <translation>将 AIShot 注册为 MS-SCREENCLIP 应用（需要管理员权限）</translation>
+        <location line="-27"/>
+        <source>Register AIShot for the built-in Windows screenshot (Ctrl+Shift+S and PrintScreen)</source>
+        <translation>把 AIShot 注册为 Windows 自带截屏（Ctrl + Shift + S 和 PrintScreen）</translation>
     </message>
     <message>
         <location line="+4"/>
-        <source>After registering, you can select AIShot as the default screenshot application in Windows Settings.</source>
-        <translation>注册后，你可以在 Windows 设置中选择 AIShot 作为默认截图应用。</translation>
+        <source>After registering, Ctrl+Shift+S and PrintScreen open AIShot instead of the Windows snipping tool. Administrator privileges are required.</source>
+        <translation>注册后按 Ctrl + Shift + S 或 PrintScreen 会打开 AIShot，而不是 Windows 自带的截图工具。需要管理员权限。</translation>
     </message>
     <message>
-        <location line="+13"/>
+        <location line="+14"/>
         <location line="+10"/>
         <source>You may start AIShot as administrator ONCE and try again!</source>
         <translation>请以管理员身份启动 AIShot 一次，然后重试！</translation>
     </message>
     <message>
-        <location line="-133"/>
+        <location line="-179"/>
         <location line="+10"/>
         <source>Capture screen</source>
         <translation>捕获屏幕</translation>
@@ -2802,7 +2803,7 @@ Custom key bindings will be lost.</source>
         <translation>选区外的遮罩</translation>
     </message>
     <message>
-        <location line="+35"/>
+        <location line="+62"/>
         <source>Colours</source>
         <translation>配色</translation>
     </message>
@@ -2812,17 +2813,17 @@ Custom key bindings will be lost.</source>
         <translation>取色器</translation>
     </message>
     <message>
-        <location line="+9"/>
+        <location line="-32"/>
         <source>Toolbar buttons</source>
         <translation>工具栏按钮</translation>
     </message>
     <message>
-        <location line="+13"/>
+        <location line="+6"/>
         <source>Select All</source>
         <translation>全选</translation>
     </message>
     <message>
-        <location line="+19"/>
+        <location line="+46"/>
         <source>UI language</source>
         <translation>界面语言</translation>
     </message>
@@ -2842,7 +2843,7 @@ Custom key bindings will be lost.</source>
         <translation>需要重启 AIShot 才能应用这些更改！</translation>
     </message>
     <message>
-        <location line="-50"/>
+        <location line="-73"/>
         <source>Drag an entry up or down to change the order of the buttons in the capture toolbar.</source>
         <translation>按住某一行上下拖动，即可调整按钮在截图工具栏中的左右顺序。</translation>
     </message>

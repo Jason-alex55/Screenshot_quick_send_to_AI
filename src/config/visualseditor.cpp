@@ -73,6 +73,33 @@ void VisualsEditor::initWidgets()
 {
     initTranslations();
 
+    // Toolbar buttons comes straight after Language: the list is long, and it
+    // is what most people open this page for.
+    auto* boxButtons = new QGroupBox(tr("Toolbar buttons"), this);
+    auto* listLayout = new QVBoxLayout(boxButtons);
+    m_buttonList = new ButtonListView(boxButtons);
+    m_layout->addWidget(boxButtons);
+    listLayout->addWidget(m_buttonList);
+
+    auto* setAllButtons = new QPushButton(tr("Select All"), boxButtons);
+    setAllButtons->setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Fixed);
+    connect(setAllButtons,
+            &QPushButton::clicked,
+            m_buttonList,
+            &ButtonListView::selectAll);
+    auto* selectAllRow = new QHBoxLayout();
+    selectAllRow->addWidget(setAllButtons);
+    selectAllRow->addStretch();
+    listLayout->addLayout(selectAllRow);
+
+    // AIShot: tell the user the rows can be dragged, and that the row order is
+    // what the capture toolbar uses.
+    auto* orderHint = new QLabel(
+      tr("Drag an entry up or down to change the order of the buttons in the "
+         "capture toolbar."));
+    orderHint->setWordWrap(true);
+    listLayout->addWidget(orderHint);
+
     auto* colourBox = new QGroupBox(tr("Colours"), this);
     auto* colourLayout = new QVBoxLayout(colourBox);
     colourLayout->setContentsMargins(0, 6, 0, 0);
@@ -89,33 +116,12 @@ void VisualsEditor::initWidgets()
 
     initOpacitySlider();
 
-    auto* boxButtons = new QGroupBox(tr("Toolbar buttons"), this);
-    auto* listLayout = new QVBoxLayout(boxButtons);
-    m_buttonList = new ButtonListView(boxButtons);
-    m_layout->addWidget(boxButtons);
-    listLayout->addWidget(m_buttonList);
-
     // The rows preview the real toolbar colours, so they must follow the
     // colour tab without waiting for the next time the dialog is opened.
     connect(m_colorEditor,
             &UIcolorEditor::colorsChanged,
             m_buttonList,
             &ButtonListView::refreshIcons);
-
-    auto* setAllButtons = new QPushButton(tr("Select All"));
-    connect(setAllButtons,
-            &QPushButton::clicked,
-            m_buttonList,
-            &ButtonListView::selectAll);
-    listLayout->addWidget(setAllButtons);
-
-    // AIShot: tell the user the rows can be dragged, and that the row order is
-    // what the capture toolbar uses.
-    auto* orderHint = new QLabel(
-      tr("Drag an entry up or down to change the order of the buttons in the "
-         "capture toolbar."));
-    orderHint->setWordWrap(true);
-    listLayout->addWidget(orderHint);
 }
 
 void VisualsEditor::initTranslations()
