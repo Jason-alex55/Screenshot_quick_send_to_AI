@@ -3,7 +3,6 @@
 
 #include "capturelauncher.h"
 #include "./ui_capturelauncher.h"
-#include "config/cacheutils.h"
 #include "core/flameshot.h"
 #include "core/qguiappcurrentscreen.h"
 #include "utils/colorutils.h"
@@ -111,28 +110,9 @@ CaptureLauncher::CaptureLauncher(QDialog* parent)
     ui->setupUi(this);
     setAttribute(Qt::WA_DeleteOnClose);
     setWindowIcon(QIcon(GlobalValues::iconPath()));
-    bool ok;
 
-    ui->captureType->insertItem(
-      1, tr("Rectangular Region"), CaptureRequest::GRAPHICAL_MODE);
-
-#if defined(Q_OS_MACOS)
-    // Following to MacOS philosophy (one application cannot be displayed on
-    // more than one display)
-    ui->captureType->insertItem(
-      2, tr("Full Screen (Current Display)"), CaptureRequest::FULLSCREEN_MODE);
-#else
-    ui->captureType->insertItem(
-      2, tr("Full Screen"), CaptureRequest::FULLSCREEN_MODE);
-#endif
-
-    // AIShot: there is no monitor to pick any more. A screenshot always covers
-    // every monitor in one overlay, so the combo box is gone for good.
-    ui->monitorLabel->setVisible(false);
-    ui->monitorSelection->setVisible(false);
-
-    // Chips spell out the presets; the spin box always shows the raw value so
-    // the two never repeat the same words.
+    // One mode only: the whole desktop. There is no area picker any more, so
+    // the mode combo box and its WxH+x+y fields are gone from the .ui file.
     ui->delayTime->setSpecialValueText(QString());
     ui->launchButton->setFocus();
 
@@ -167,54 +147,10 @@ CaptureLauncher::CaptureLauncher(QDialog* parent)
             this,
             &CaptureLauncher::startCapture);
 
-    connect(ui->captureType,
-            QOverload<int>::of(&QComboBox::currentIndexChanged),
-            this,
-            [this]() {
-                auto mode = static_cast<CaptureRequest::CaptureMode>(
-                  ui->captureType->currentData().toInt());
-                if (mode == CaptureRequest::CaptureMode::GRAPHICAL_MODE) {
-                    ui->sizeLabel->show();
-                    ui->screenshotX->show();
-                    ui->screenshotY->show();
-                    ui->screenshotWidth->show();
-                    ui->screenshotHeight->show();
-                } else {
-                    ui->sizeLabel->hide();
-                    ui->screenshotX->hide();
-                    ui->screenshotY->hide();
-                    ui->screenshotWidth->hide();
-                    ui->screenshotHeight->hide();
-                }
-            });
-
-    loadLastRegion();
-    // Keep the region inputs in sync with the last accepted selection, also
-    // for captures started outside the launcher (tray icon, `flameshot gui`)
-    connect(Flameshot::instance(),
-            &Flameshot::captureTaken,
-            this,
-            &CaptureLauncher::loadLastRegion);
-
-    ui->screenshotWidth->setMaximumWidth(70);
-    ui->screenshotHeight->setMaximumWidth(70);
-    ui->screenshotX->setMaximumWidth(70);
-    ui->screenshotY->setMaximumWidth(70);
     // --- look ------------------------------------------------------------
     ui->horizontalLayout_4->setContentsMargins(18, 16, 18, 16);
     ui->verticalLayout_2->setSpacing(10);
-    ui->modeLabel->setVisible(false);
-    ui->areaLabel->setText(tr("Mode"));
-    ui->areaLabel->setProperty("role", "section");
     ui->delayLabel->setProperty("role", "section");
-    ui->sizeLabel->setProperty("role", "section");
-    ui->modeLabel->setToolTip(tr("What is captured."));
-    ui->sizeLabel->setToolTip(tr("Width, height and the X/Y offset of the "
-                                 "selection."));
-    ui->screenshotWidth->setToolTip(tr("Width"));
-    ui->screenshotHeight->setToolTip(tr("Height"));
-    ui->screenshotX->setToolTip(tr("X offset"));
-    ui->screenshotY->setToolTip(tr("Y offset"));
 
     auto* header = new QWidget(this);
     auto* headerLayout = new QHBoxLayout(header);
@@ -232,7 +168,8 @@ CaptureLauncher::CaptureLauncher(QDialog* parent)
     titles->setSpacing(0);
     auto* title = new QLabel(tr("Screenshot"), header);
     title->setProperty("role", "title");
-    auto* subtitle = new QLabel(tr("Pick the area, then take the shot."), header);
+    auto* subtitle =
+      new QLabel(tr("全屏截图，时间一到自动保存"), header);
     subtitle->setProperty("role", "sub");
     titles->addWidget(title);
     titles->addWidget(subtitle);
@@ -263,7 +200,7 @@ CaptureLauncher::CaptureLauncher(QDialog* parent)
     ui->delayTime->setFixedWidth(78);
     delayLayout->addWidget(ui->delayTime);
     delayLayout->addStretch();
-    ui->gridLayout_3->addWidget(delayBox, 3, 1);
+    ui->gridLayout_3->addWidget(delayBox, 0, 1);
     updateDelayChips(ui->delayTime->value());
 
     setStyleSheet(launcherStyleSheet());
@@ -288,21 +225,10 @@ void CaptureLauncher::startCapture()
     const int delaySeconds = ui->delayTime->value();
     auto const additionalDelayToHideUI = 600;
     auto const secondsToMilliseconds = 1000;
-    auto mode = static_cast<CaptureRequest::CaptureMode>(
-      ui->captureType->currentData().toInt());
-    const bool regionMode =
-      mode == CaptureRequest::CaptureMode::GRAPHICAL_MODE;
 
-    // Two flavours of "delayed capture":
-    //  * full screen - wait the given seconds, then grab the desktop and save
-    //    it, no editor in between;
-    //  * region - enter the overlay right away so the user can draw, and let
-    //    the overlay export the selection once the same time is up.
-    if (regionMode) {
-        // The launcher must not sit on top of the area being selected, so it
-        // leaves at once; the countdown lives in the overlay's own timer.
-        hide();
-    } else if (delaySeconds > 0) {
+    // The launcher only delays a full-screen shot: the countdown ticks on the
+    // button, then the desktop is grabbed and saved without an editor.
+    if (delaySeconds > 0) {
         m_remainingSeconds = delaySeconds;
         ui->countdownLabel->setVisible(true);
         ui->countdownLabel->setText(QString::number(m_remainingSeconds));
@@ -312,35 +238,13 @@ void CaptureLauncher::startCapture()
     }
 
     CaptureRequest req(
-      mode,
-      regionMode
-        ? additionalDelayToHideUI
-        : additionalDelayToHideUI + delaySeconds * secondsToMilliseconds);
-    if (regionMode && delaySeconds > 0) {
-        req.setAutoAcceptAfter(delaySeconds * secondsToMilliseconds);
-    }
-
-    if (mode == CaptureRequest::CaptureMode::GRAPHICAL_MODE) {
-        req.setInitialSelection(QRect(ui->screenshotX->text().toInt(),
-                                      ui->screenshotY->text().toInt(),
-                                      ui->screenshotWidth->text().toInt(),
-                                      ui->screenshotHeight->text().toInt()));
-    }
-
+      CaptureRequest::FULLSCREEN_MODE,
+      additionalDelayToHideUI + delaySeconds * secondsToMilliseconds);
     // No monitor selection: the capture always spans every screen.
     req.setSelectedMonitor(-1);
 
     connectCaptureSlots();
     Flameshot::instance()->requestCapture(req);
-}
-
-void CaptureLauncher::loadLastRegion()
-{
-    auto lastRegion = getLastRegion();
-    ui->screenshotX->setText(QString::number(lastRegion.x()));
-    ui->screenshotY->setText(QString::number(lastRegion.y()));
-    ui->screenshotWidth->setText(QString::number(lastRegion.width()));
-    ui->screenshotHeight->setText(QString::number(lastRegion.height()));
 }
 
 void CaptureLauncher::connectCaptureSlots() const
@@ -379,12 +283,7 @@ void CaptureLauncher::onCaptureTaken(QPixmap const& screenshot)
     m_countdownTimer->stop();
     ui->countdownLabel->setVisible(false);
 
-    auto mode = static_cast<CaptureRequest::CaptureMode>(
-      ui->captureType->currentData().toInt());
-
-    if (mode == CaptureRequest::FULLSCREEN_MODE) {
-        saveToFilesystemGUI(screenshot);
-    }
+    saveToFilesystemGUI(screenshot);
     ui->launchButton->setEnabled(true);
 }
 
