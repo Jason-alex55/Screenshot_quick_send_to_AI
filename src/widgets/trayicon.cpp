@@ -1,6 +1,5 @@
 #include "trayicon.h"
 #include "ai/ailogging.h"
-#include "core/capturerequest.h"
 #include "core/flameshot.h"
 #include "core/flameshotdaemon.h"
 #include "core/qguiappcurrentscreen.h"
@@ -170,35 +169,16 @@ void TrayIcon::initMenu()
     m_menu = new QMenu();
 
     // No "take screenshot" entry: a left click on the tray icon already starts
-    // a capture, and the launcher below it is the explicit way in.
+    // a capture, and the launcher below it is the explicit way in. The delay
+    // itself lives inside the launcher; hovering the entry explains that.
     m_launcherAction = new QAction(tr("Open Launcher"), this);
     connect(m_launcherAction,
             &QAction::triggered,
             Flameshot::instance(),
             &Flameshot::launcher);
-    // Hovering the launcher entry unfolds the delay choices, so a capture can
-    // be started straight from the tray without opening the dialog first.
-    auto* launcherMenu = new QMenu(m_menu);
-    launcherMenu->setStyleSheet(menuStyleSheet(false));
-
-    auto* openLauncher = new QAction(tr("Open launcher..."), launcherMenu);
-    connect(openLauncher,
-            &QAction::triggered,
-            Flameshot::instance(),
-            &Flameshot::launcher);
-    launcherMenu->addAction(openLauncher);
-    launcherMenu->addSeparator();
-    for (const int seconds : { 0, 3, 5, 10 }) {
-        auto* entry = new QAction(seconds == 0
-                                    ? tr("Capture now")
-                                    : tr("Capture in %1 seconds").arg(seconds),
-                                  launcherMenu);
-        connect(entry, &QAction::triggered, this, [this, seconds]() {
-            startDelayedCapture(seconds);
-        });
-        launcherMenu->addAction(entry);
-    }
-    m_launcherAction->setMenu(launcherMenu);
+    m_launcherAction->setToolTip(
+      tr("延迟自动截图：打开后选好秒数，时间一到自动截图"
+         "（选区模式先框选区域，再按设定时间自动截取）。"));
 
     auto* webChatAction = new QAction(tr("Open AI Web Chat"), this);
     connect(webChatAction,
@@ -262,6 +242,9 @@ void TrayIcon::initMenu()
     m_menu->setAttribute(Qt::WA_TranslucentBackground);
     m_menu->setStyleSheet(menuStyleSheet());
     m_menu->setMinimumWidth(224);
+    // Hovering "Open Launcher" explains the delay behaviour; QMenu hides
+    // action tooltips unless this is switched on.
+    m_menu->setToolTipsVisible(true);
 
     m_versionAction->setIcon(
       tintedIcon(iconDir + QStringLiteral("redo-variant.svg"),
@@ -280,22 +263,6 @@ void TrayIcon::initMenu()
     m_menu->addAction(m_versionAction);
     m_menu->addSeparator();
     m_menu->addAction(quitAction);
-}
-
-void TrayIcon::startDelayedCapture(int seconds)
-{
-    if (seconds > 0) {
-        // The capture window only appears after the delay, so say something
-        // now or the click looks like it did nothing.
-        showMessage(QStringLiteral("AIShot"),
-                    tr("Capturing in %1 seconds").arg(seconds),
-                    QSystemTrayIcon::Information,
-                    2000);
-    }
-    CaptureRequest request(CaptureRequest::GRAPHICAL_MODE,
-                           600 + seconds * 1000);
-    request.setSelectedMonitor(-1);
-    Flameshot::instance()->requestCapture(request);
 }
 
 void TrayIcon::startGuiCapture()

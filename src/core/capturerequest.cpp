@@ -78,6 +78,16 @@ void CaptureRequest::setInitialSelection(const QRect& selection)
     m_initialSelection = selection;
 }
 
+void CaptureRequest::setAutoAcceptAfter(int ms)
+{
+    m_autoAcceptAfter = ms;
+}
+
+int CaptureRequest::autoAcceptAfter() const
+{
+    return m_autoAcceptAfter;
+}
+
 void CaptureRequest::setSelectedMonitor(int monitorIndex)
 {
     m_selectedMonitor = monitorIndex;

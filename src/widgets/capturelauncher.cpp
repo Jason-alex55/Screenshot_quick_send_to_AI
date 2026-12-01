@@ -285,9 +285,24 @@ void CaptureLauncher::startCapture()
 {
     ui->launchButton->setEnabled(false);
 
-    int delaySeconds = ui->delayTime->value();
+    const int delaySeconds = ui->delayTime->value();
+    auto const additionalDelayToHideUI = 600;
+    auto const secondsToMilliseconds = 1000;
+    auto mode = static_cast<CaptureRequest::CaptureMode>(
+      ui->captureType->currentData().toInt());
+    const bool regionMode =
+      mode == CaptureRequest::CaptureMode::GRAPHICAL_MODE;
 
-    if (delaySeconds > 0) {
+    // Two flavours of "delayed capture":
+    //  * full screen - wait the given seconds, then grab the desktop and save
+    //    it, no editor in between;
+    //  * region - enter the overlay right away so the user can draw, and let
+    //    the overlay export the selection once the same time is up.
+    if (regionMode) {
+        // The launcher must not sit on top of the area being selected, so it
+        // leaves at once; the countdown lives in the overlay's own timer.
+        hide();
+    } else if (delaySeconds > 0) {
         m_remainingSeconds = delaySeconds;
         ui->countdownLabel->setVisible(true);
         ui->countdownLabel->setText(QString::number(m_remainingSeconds));
@@ -296,12 +311,14 @@ void CaptureLauncher::startCapture()
         hide();
     }
 
-    auto const additionalDelayToHideUI = 600;
-    auto const secondsToMilliseconds = 1000;
-    auto mode = static_cast<CaptureRequest::CaptureMode>(
-      ui->captureType->currentData().toInt());
     CaptureRequest req(
-      mode, additionalDelayToHideUI + delaySeconds * secondsToMilliseconds);
+      mode,
+      regionMode
+        ? additionalDelayToHideUI
+        : additionalDelayToHideUI + delaySeconds * secondsToMilliseconds);
+    if (regionMode && delaySeconds > 0) {
+        req.setAutoAcceptAfter(delaySeconds * secondsToMilliseconds);
+    }
 
     if (mode == CaptureRequest::CaptureMode::GRAPHICAL_MODE) {
         req.setInitialSelection(QRect(ui->screenshotX->text().toInt(),

@@ -1705,6 +1705,12 @@ void CaptureWidget::initSelection()
     });
     connect(m_selection, &SelectionWidget::geometrySettled, this, [this]() {
         if (m_selection->isVisibleTo(this)) {
+            // The launcher timer already ran out while the user was still
+            // drawing: take the shot now that there is something to take.
+            if (m_autoAcceptPending) {
+                acceptAutomatically();
+                return;
+            }
             if (!m_aiSelectionCommitted && !m_context.selection.isEmpty()) {
                 m_aiSelectionCommitted = true;
                 emit selectionCommitted(
@@ -1740,6 +1746,63 @@ void CaptureWidget::initSelection()
         m_context.selection = extendedRect(m_selection->geometry());
         emit m_selection->geometrySettled();
     }
+    // Launcher "delayed capture": the countdown runs from the moment the
+    // overlay appears, so region mode lets the user draw first and finishes by
+    // itself when the time is up.
+    if (m_context.request.autoAcceptAfter() > 0) {
+        startAutoAcceptTimer(m_context.request.autoAcceptAfter());
+    }
+}
+
+void CaptureWidget::startAutoAcceptTimer(int ms)
+{
+    if (ms <= 0) {
+        return;
+    }
+    if (m_autoAcceptTimer == nullptr) {
+        m_autoAcceptTimer = new QTimer(this);
+        m_autoAcceptTimer->setSingleShot(true);
+        connect(m_autoAcceptTimer,
+                &QTimer::timeout,
+                this,
+                &CaptureWidget::autoAcceptNow);
+    }
+    m_autoAcceptTimer->start(ms);
+}
+
+void CaptureWidget::autoAcceptNow()
+{
+    if (m_captureDone) {
+        return;
+    }
+    const bool hasSelection =
+      !m_context.selection.isEmpty() && m_selection &&
+      m_selection->isVisibleTo(this);
+    if (!hasSelection || m_mouseIsClicked) {
+        // Nothing selected yet, or the user is still dragging: do not steal
+        // the capture mid-gesture. The next settled selection is exported.
+        m_autoAcceptPending = true;
+        return;
+    }
+    acceptAutomatically();
+}
+
+void CaptureWidget::acceptAutomatically()
+{
+    if (m_captureDone || m_context.selection.isEmpty()) {
+        return;
+    }
+    m_autoAcceptPending = false;
+    if (m_autoAcceptTimer) {
+        m_autoAcceptTimer->stop();
+    }
+    // Same contract as the ✓ button: with no export task the shot goes to the
+    // clipboard instead of silently doing nothing.
+    if (m_context.request.tasks() == CaptureRequest::NO_TASK) {
+        m_context.request.addTask(CaptureRequest::COPY);
+    }
+    m_captureDone = true;
+    close();
 }
 
 void CaptureWidget::setState(CaptureToolButton* b)

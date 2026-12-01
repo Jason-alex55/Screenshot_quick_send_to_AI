@@ -16,7 +16,6 @@ private:
     void initMenu();
 
     void startGuiCapture();
-    void startDelayedCapture(int seconds);
 
     QMenu* m_menu;
     QAction* m_launcherAction;

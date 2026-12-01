@@ -49,6 +49,10 @@ public:
     void addSaveTask(const QString& path = QString());
     void addPinTask(const QRect& pinWindowGeometry);
     void setInitialSelection(const QRect& selection);
+    // Launcher "delayed capture": the overlay closes itself and exports the
+    // selection once this many milliseconds have passed (0 = never).
+    void setAutoAcceptAfter(int ms);
+    int autoAcceptAfter() const;
     void setSelectedMonitor(int monitorIndex);
     int selectedMonitor() const;
     bool hasSelectedMonitor() const;
@@ -62,6 +66,7 @@ private:
     QRect m_pinWindowGeometry, m_initialSelection;
     int m_selectedMonitor;
     bool m_hasSelectedMonitor;
+    int m_autoAcceptAfter{ 0 };
 
     CaptureRequest() {}
 };

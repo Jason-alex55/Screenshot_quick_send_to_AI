@@ -184,6 +184,11 @@ private:
     void initContext(bool fullscreen, const CaptureRequest& req);
     void initPanel();
     void initSelection();
+    // Launcher delayed capture: the overlay exports itself when the timer runs
+    // out. Without a selection yet, the export happens the moment one settles.
+    void startAutoAcceptTimer(int ms);
+    void autoAcceptNow();
+    void acceptAutomatically();
     void initShortcuts();
     void initButtons();
     void initHelpMessage();
@@ -234,6 +239,11 @@ private:
     QScreen* m_selectedScreen = nullptr;
     // Polls the monitor under the cursor while the overlay is idle.
     QTimer* m_screenFollowTimer = nullptr;
+    // Runs once for a launcher delayed capture (see startAutoAcceptTimer()).
+    QTimer* m_autoAcceptTimer = nullptr;
+    // The delay expired before the user had a selection: the next settled
+    // selection is exported right away.
+    bool m_autoAcceptPending = false;
     // Monitor seen on the previous tick; the restart happens only when two
     // ticks agree, so crossing the seam does not rebuild the overlay twice.
     QScreen* m_pendingFollowScreen = nullptr;
