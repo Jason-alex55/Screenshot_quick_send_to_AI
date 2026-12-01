@@ -141,10 +141,11 @@ static QMap<class QString, QSharedPointer<ValueHandler>>
     OPTION("undoLimit"                   ,BoundedInt         ( 0, 999, 100   )),
     // Interface tab
     OPTION("uiLanguage"                  ,String             ( "auto"        )),
-    // Default palette: #B3D7ED (light blue, toolbar) + #643521 (dark brown,
-    // glyphs / active tool). Picked by the user on 2026-11-30.
-    OPTION("uiColor"                     ,Color              ( {179, 215, 237} )),
-    OPTION("contrastUiColor"             ,Color              ( {100, 53, 33}  )),
+    // Default palette: #D63B74 (rose, toolbar) + #1C1C1C (charcoal, glyphs /
+    // active tool). This is the "rose + charcoal" preset the user settled on
+    // on 2026-12-01.
+    OPTION("uiColor"                     ,Color              ( {214, 59, 116} )),
+    OPTION("contrastUiColor"             ,Color              ( {28, 28, 28}   )),
     OPTION("contrastOpacity"             ,BoundedInt         ( 0, 255, 190   )),
     OPTION("buttons"                     ,ButtonList         ( {}            )),
     // Filename Editor tab
