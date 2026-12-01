@@ -653,7 +653,7 @@ Please solve them manually in the configuration file.</source>
 <context>
     <name>ConfigWindow</name>
     <message>
-        <location filename="../../src/config/configwindow.cpp" line="+61"/>
+        <location filename="../../src/config/configwindow.cpp" line="+59"/>
         <source>Configuration</source>
         <translation>配置</translation>
     </message>
@@ -678,7 +678,7 @@ Please solve them manually in the configuration file.</source>
         <translation>快捷键</translation>
     </message>
     <message>
-        <location line="+164"/>
+        <location line="+152"/>
         <source>&lt;b&gt;The configuration file has errors. Resolve them before continuing.&lt;/b&gt;</source>
         <translation>&lt;b&gt;配置文件有错误，需要先解决才能继续。&lt;/b&gt;</translation>
     </message>
@@ -688,7 +688,7 @@ Please solve them manually in the configuration file.</source>
         <translation>处理</translation>
     </message>
     <message>
-        <location line="-165"/>
+        <location line="-153"/>
         <source>AI</source>
         <translation>AI</translation>
     </message>
@@ -2590,48 +2590,33 @@ Custom key bindings will be lost.</source>
 <context>
     <name>TrayIcon</name>
     <message>
-        <location filename="../../src/widgets/trayicon.cpp" line="+29"/>
-        <source>&amp;Take Screenshot</source>
-        <translation>进行截图(&amp;T)</translation>
-    </message>
-    <message>
-        <location line="+21"/>
+        <location filename="../../src/widgets/trayicon.cpp" line="+27"/>
         <source>&amp;Open Launcher</source>
         <translation>打开启动器(&amp;O)</translation>
     </message>
     <message>
-        <location line="+10"/>
-        <source>&amp;Configuration</source>
-        <translation>配置(&amp;C)</translation>
-    </message>
-    <message>
-        <location line="+5"/>
-        <source>&amp;Getting started</source>
-        <translation>使用引导(&amp;G)</translation>
-    </message>
-    <message>
-        <location line="+5"/>
-        <source>&amp;About</source>
-        <translation>关于(&amp;A)</translation>
-    </message>
-    <message>
-        <location line="+7"/>
-        <location line="+96"/>
+        <location line="+26"/>
+        <location line="+71"/>
         <source>Check for updates</source>
         <translation>检查更新</translation>
     </message>
     <message>
-        <location line="-84"/>
+        <location line="-59"/>
         <source>Download version %1</source>
         <translation>下载版本 %1</translation>
     </message>
     <message>
-        <location line="+14"/>
+        <location line="-22"/>
         <source>&amp;Quit</source>
         <translation>退出(&amp;Q)</translation>
     </message>
     <message>
-        <location line="+11"/>
+        <location line="-6"/>
+        <source>&amp;Settings</source>
+        <translation>设置(&amp;S)</translation>
+    </message>
+    <message>
+        <location line="+44"/>
         <source>&amp;Latest Uploads</source>
         <translation>最近的上传(&amp;L)</translation>
     </message>
@@ -2641,7 +2626,7 @@ Custom key bindings will be lost.</source>
         <translation>打开保存路径(&amp;O)</translation>
     </message>
     <message>
-        <location line="-65"/>
+        <location line="-55"/>
         <source>Open AI &amp;Web Chat</source>
         <translation>打开 AI 网页对话(&amp;W)</translation>
     </message>

@@ -86,10 +86,6 @@ TrayIcon::TrayIcon(QObject* parent)
           3000);
     }
 
-    connect(ConfigHandler::getInstance(),
-            &ConfigHandler::fileChanged,
-            this,
-            [this]() { updateCaptureActionShortcut(); });
 }
 
 TrayIcon::~TrayIcon()
@@ -108,27 +104,8 @@ void TrayIcon::initMenu()
 {
     m_menu = new QMenu();
 
-    m_captureAction = new QAction(tr("&Take Screenshot"), this);
-
-    updateCaptureActionShortcut();
-
-    connect(m_captureAction, &QAction::triggered, this, [this]() {
-#if defined(Q_OS_MACOS)
-        auto currentMacOsVersion = QOperatingSystemVersion::current();
-        if (currentMacOsVersion >= QOperatingSystemVersion::MacOSBigSur) {
-            startGuiCapture();
-        } else {
-            // It seems it is not relevant for MacOS BigSur (Wait 400 ms to hide
-            // the QMenu)
-            QTimer::singleShot(400, this, [this]() { startGuiCapture(); });
-        }
-#else
-    // Wait 400 ms to hide the QMenu
-    QTimer::singleShot(400, this, [this]() {
-        startGuiCapture();
-    });
-#endif
-    });
+    // No "take screenshot" entry: a left click on the tray icon already starts
+    // a capture, and the launcher below it is the explicit way in.
     m_launcherAction = new QAction(tr("&Open Launcher"), this);
     connect(m_launcherAction,
             &QAction::triggered,
@@ -139,21 +116,20 @@ void TrayIcon::initMenu()
             &QAction::triggered,
             Flameshot::instance(),
             &Flameshot::openWebMode);
-    auto* configAction = new QAction(tr("&Configuration"), this);
+    auto* configAction = new QAction(tr("&Settings"), this);
     connect(configAction,
             &QAction::triggered,
             Flameshot::instance(),
             &Flameshot::config);
-    auto* welcomeAction = new QAction(tr("&Getting started"), this);
-    connect(welcomeAction,
-            &QAction::triggered,
-            Flameshot::instance(),
-            &Flameshot::showWelcomeWizard);
-    m_infoAction = new QAction(tr("&About"), this);
-    connect(m_infoAction,
-            &QAction::triggered,
-            Flameshot::instance(),
-            &Flameshot::info);
+
+    QAction* quitAction = new QAction(tr("&Quit"), this);
+    connect(quitAction, &QAction::triggered, qApp, []() {
+        AiLog::info(QStringLiteral("tray: quit requested"));
+        // The AI window refuses to close (it parks offscreen so WebView2
+        // survives); that refusal also swallowed the shutdown request.
+        Flameshot::instance()->prepareForQuit();
+        QCoreApplication::quit();
+    });
 
 #if !defined(DISABLE_UPDATE_CHECKER)
     m_appUpdates = new QAction(tr("Check for updates"), this);
@@ -165,7 +141,7 @@ void TrayIcon::initMenu()
     connect(FlameshotDaemon::instance(),
             &FlameshotDaemon::newVersionAvailable,
             this,
-            [this](const QVersionNumber& version) {
+            [this, quitAction](const QVersionNumber& version) {
                 if (ConfigHandler().checkForUpdates()) {
                     QString newVersion =
                       tr("Download version %1").arg(version.toString());
@@ -176,20 +152,11 @@ void TrayIcon::initMenu()
                     // visibility is modified Force menu refresh by removing and
                     // re-adding the action
                     m_menu->removeAction(m_appUpdates);
-                    m_menu->insertAction(m_infoAction, m_appUpdates);
+                    m_menu->insertAction(quitAction, m_appUpdates);
                 }
             });
     updateCheckUpdatesMenuVisibility();
 #endif
-
-    QAction* quitAction = new QAction(tr("&Quit"), this);
-    connect(quitAction, &QAction::triggered, qApp, []() {
-        AiLog::info(QStringLiteral("tray: quit requested"));
-        // The AI window refuses to close (it parks offscreen so WebView2
-        // survives); that refusal also swallowed the shutdown request.
-        Flameshot::instance()->prepareForQuit();
-        QCoreApplication::quit();
-    });
 
 #ifdef ENABLE_IMGUR
     // recent screenshots
@@ -205,7 +172,6 @@ void TrayIcon::initMenu()
             Flameshot::instance(),
             &Flameshot::openSavePath);
 
-    m_menu->addAction(m_captureAction);
     m_menu->addAction(m_launcherAction);
     m_menu->addSeparator();
     m_menu->addAction(webChatAction);
@@ -216,26 +182,11 @@ void TrayIcon::initMenu()
     m_menu->addAction(openSavePathAction);
     m_menu->addSeparator();
     m_menu->addAction(configAction);
-    m_menu->addAction(welcomeAction);
-    m_menu->addSeparator();
 #if !defined(DISABLE_UPDATE_CHECKER)
     m_menu->addAction(m_appUpdates);
 #endif
-    m_menu->addAction(m_infoAction);
     m_menu->addSeparator();
     m_menu->addAction(quitAction);
-}
-
-void TrayIcon::updateCaptureActionShortcut()
-{
-#if defined(Q_OS_MACOS)
-    if (!m_captureAction) {
-        return;
-    }
-
-    QString shortcut = ConfigHandler().shortcut("TAKE_SCREENSHOT");
-    m_captureAction->setShortcut(QKeySequence(shortcut));
-#endif
 }
 
 #if !defined(DISABLE_UPDATE_CHECKER)
