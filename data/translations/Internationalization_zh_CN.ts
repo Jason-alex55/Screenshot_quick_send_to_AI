@@ -1889,7 +1889,7 @@ You may need to escape the &apos;#&apos; sign as in &apos;\#FFF&apos;</source>
         <translation>选项</translation>
     </message>
     <message>
-        <location filename="../../src/widgets/trayicon.cpp" line="+82"/>
+        <location filename="../../src/widgets/trayicon.cpp" line="+160"/>
         <source>Hello, I&apos;m here! Click icon in the tray to take a screenshot or click with a right button to see more options.</source>
         <translation>我已启动并在后台运行！点击托盘图标即可进行屏幕截图，右键点击托盘图标可查看更多选项。</translation>
     </message>
@@ -2590,45 +2590,39 @@ Custom key bindings will be lost.</source>
 <context>
     <name>TrayIcon</name>
     <message>
-        <location filename="../../src/widgets/trayicon.cpp" line="+27"/>
-        <source>&amp;Open Launcher</source>
-        <translation>打开启动器(&amp;O)</translation>
+        <location filename="../../src/widgets/trayicon.cpp" line="+20"/>
+        <source>Open Launcher</source>
+        <translation>打开启动器</translation>
     </message>
     <message>
-        <location line="+26"/>
-        <location line="+71"/>
+        <location line="+5"/>
+        <source>Open AI Web Chat</source>
+        <translation>打开 AI 网页对话</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>Settings</source>
+        <translation>设置</translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <source>Quit</source>
+        <translation>退出</translation>
+    </message>
+    <message>
+        <location line="+11"/>
         <source>Check for updates</source>
         <translation>检查更新</translation>
     </message>
     <message>
-        <location line="-59"/>
-        <source>Download version %1</source>
-        <translation>下载版本 %1</translation>
-    </message>
-    <message>
-        <location line="-22"/>
-        <source>&amp;Quit</source>
-        <translation>退出(&amp;Q)</translation>
-    </message>
-    <message>
-        <location line="-6"/>
-        <source>&amp;Settings</source>
-        <translation>设置(&amp;S)</translation>
-    </message>
-    <message>
-        <location line="+44"/>
-        <source>&amp;Latest Uploads</source>
-        <translation>最近的上传(&amp;L)</translation>
+        <location line="+9"/>
+        <source>Latest Uploads</source>
+        <translation>最近的上传</translation>
     </message>
     <message>
         <location line="+6"/>
-        <source>&amp;Open Save Path</source>
-        <translation>打开保存路径(&amp;O)</translation>
-    </message>
-    <message>
-        <location line="-55"/>
-        <source>Open AI &amp;Web Chat</source>
-        <translation>打开 AI 网页对话(&amp;W)</translation>
+        <source>Open Save Path</source>
+        <translation>打开保存路径</translation>
     </message>
 </context>
 <context>

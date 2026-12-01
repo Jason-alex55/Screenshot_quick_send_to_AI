@@ -6,18 +6,84 @@
 #include "core/qguiappcurrentscreen.h"
 #include "utils/confighandler.h"
 #include "utils/globalvalues.h"
+#include "utils/pathinfo.h"
 
 #include <QApplication>
 #include <QGuiApplication>
+#include <QMessageBox>
 #include <QMenu>
+#include <QPainter>
+#include <QPixmap>
 #include <QScreen>
 #include <QTimer>
 #include <QUrl>
-#include <QVersionNumber>
 
 #if defined(Q_OS_MACOS)
 #include <QOperatingSystemVersion>
 #endif
+
+namespace {
+
+// Material icons ship as black/white SVGs, so the colour is applied here: the
+// menu needs a muted red for Quit and neutral grey for everything else.
+QIcon tintedIcon(const QString& file, const QColor& color)
+{
+    const QPixmap source =
+      QIcon(file).pixmap(QSize(16, 16), QIcon::Normal, QIcon::Off);
+    QPixmap tinted(source.size());
+    tinted.setDevicePixelRatio(source.devicePixelRatio());
+    tinted.fill(Qt::transparent);
+    QPainter painter(&tinted);
+    painter.drawPixmap(0, 0, source);
+    painter.setCompositionMode(QPainter::CompositionMode_SourceIn);
+    painter.fillRect(tinted.rect(), color);
+    painter.end();
+    return QIcon(tinted);
+}
+
+// Rounded, icon-led menu painted with the app's own palette: the hover wash is
+// the contrast colour at ~8%, the same rule the toolbar button list uses.
+QString menuStyleSheet()
+{
+    ConfigHandler config;
+    const QColor contrast = config.contrastUiColor();
+    const QString hover = QStringLiteral("rgba(%1, %2, %3, 22)")
+                            .arg(contrast.red())
+                            .arg(contrast.green())
+                            .arg(contrast.blue());
+    return QStringLiteral(R"(
+QMenu {
+    background: #ffffff;
+    border: 1px solid #e3e5ea;
+    border-radius: 10px;
+    padding: 6px;
+}
+QMenu::item {
+    padding: 7px 30px 7px 38px;
+    margin: 1px 3px;
+    border-radius: 6px;
+    color: #2a2f37;
+}
+QMenu::item:selected {
+    background: %1;
+    color: #16181d;
+}
+QMenu::item:disabled {
+    color: #a7adb6;
+}
+QMenu::separator {
+    height: 1px;
+    background: #e6e8ee;
+    margin: 5px 12px;
+}
+QMenu::icon {
+    left: 13px;
+}
+)")
+      .arg(hover);
+}
+
+} // namespace
 
 TrayIcon::TrayIcon(QObject* parent)
   : QSystemTrayIcon(parent)
@@ -76,6 +142,7 @@ TrayIcon::TrayIcon(QObject* parent)
 
     show(); // TODO needed?
 
+
     if (ConfigHandler().showStartupLaunchMessage()) {
         showMessage(
           "AIShot",
@@ -93,36 +160,29 @@ TrayIcon::~TrayIcon()
     delete m_menu;
 }
 
-#if !defined(DISABLE_UPDATE_CHECKER)
-QAction* TrayIcon::appUpdates()
-{
-    return m_appUpdates;
-}
-#endif
-
 void TrayIcon::initMenu()
 {
     m_menu = new QMenu();
 
     // No "take screenshot" entry: a left click on the tray icon already starts
     // a capture, and the launcher below it is the explicit way in.
-    m_launcherAction = new QAction(tr("&Open Launcher"), this);
+    m_launcherAction = new QAction(tr("Open Launcher"), this);
     connect(m_launcherAction,
             &QAction::triggered,
             Flameshot::instance(),
             &Flameshot::launcher);
-    auto* webChatAction = new QAction(tr("Open AI &Web Chat"), this);
+    auto* webChatAction = new QAction(tr("Open AI Web Chat"), this);
     connect(webChatAction,
             &QAction::triggered,
             Flameshot::instance(),
             &Flameshot::openWebMode);
-    auto* configAction = new QAction(tr("&Settings"), this);
+    auto* configAction = new QAction(tr("Settings"), this);
     connect(configAction,
             &QAction::triggered,
             Flameshot::instance(),
             &Flameshot::config);
 
-    QAction* quitAction = new QAction(tr("&Quit"), this);
+    QAction* quitAction = new QAction(tr("Quit"), this);
     connect(quitAction, &QAction::triggered, qApp, []() {
         AiLog::info(QStringLiteral("tray: quit requested"));
         // The AI window refuses to close (it parks offscreen so WebView2
@@ -131,82 +191,67 @@ void TrayIcon::initMenu()
         QCoreApplication::quit();
     });
 
-#if !defined(DISABLE_UPDATE_CHECKER)
-    m_appUpdates = new QAction(tr("Check for updates"), this);
-    connect(m_appUpdates,
-            &QAction::triggered,
-            FlameshotDaemon::instance(),
-            &FlameshotDaemon::checkForUpdates);
-
-    connect(FlameshotDaemon::instance(),
-            &FlameshotDaemon::newVersionAvailable,
-            this,
-            [this, quitAction](const QVersionNumber& version) {
-                if (ConfigHandler().checkForUpdates()) {
-                    QString newVersion =
-                      tr("Download version %1").arg(version.toString());
-                    m_appUpdates->setText(newVersion);
-                    m_appUpdates->setVisible(true);
-
-                    // hack to work around menu not updating when the text /
-                    // visibility is modified Force menu refresh by removing and
-                    // re-adding the action
-                    m_menu->removeAction(m_appUpdates);
-                    m_menu->insertAction(quitAction, m_appUpdates);
-                }
-            });
-    updateCheckUpdatesMenuVisibility();
-#endif
+    // Informational: this build has no update checker, so the entry simply
+    // reports the version that is running.
+    m_versionAction = new QAction(tr("Check for updates"), this);
+    connect(m_versionAction, &QAction::triggered, this, []() {
+        QMessageBox::information(nullptr,
+                                 QStringLiteral("AIShot"),
+                                 GlobalValues::versionInfo());
+    });
 
 #ifdef ENABLE_IMGUR
     // recent screenshots
-    QAction* recentAction = new QAction(tr("&Latest Uploads"), this);
+    QAction* recentAction = new QAction(tr("Latest Uploads"), this);
     connect(recentAction,
             &QAction::triggered,
             Flameshot::instance(),
             &Flameshot::history);
 #endif
-    auto* openSavePathAction = new QAction(tr("&Open Save Path"), this);
+    auto* openSavePathAction = new QAction(tr("Open Save Path"), this);
     connect(openSavePathAction,
             &QAction::triggered,
             Flameshot::instance(),
             &Flameshot::openSavePath);
 
+    const QString iconDir = PathInfo::blackIconPath();
+    m_launcherAction->setIcon(tintedIcon(iconDir + QStringLiteral("apps.svg"),
+                                         QColor(QStringLiteral("#4b525c"))));
+    webChatAction->setIcon(tintedIcon(iconDir + QStringLiteral("auto-awesome.svg"),
+                                      QColor(QStringLiteral("#4b525c"))));
+    openSavePathAction->setIcon(tintedIcon(iconDir + QStringLiteral("filepath.svg"),
+                                           QColor(QStringLiteral("#4b525c"))));
+    configAction->setIcon(tintedIcon(iconDir + QStringLiteral("config.svg"),
+                                     QColor(QStringLiteral("#4b525c"))));
+    quitAction->setIcon(tintedIcon(iconDir + QStringLiteral("exit-to-app.svg"),
+                                   QColor(QStringLiteral("#b4453a"))));
+
+    // Rounded panel: the stylesheet paints the rounded rectangle, the window
+    // itself has to be translucent for the corners to actually be seen.
+    m_menu->setWindowFlags(m_menu->windowFlags() | Qt::FramelessWindowHint |
+                           Qt::NoDropShadowWindowHint);
+    m_menu->setAttribute(Qt::WA_TranslucentBackground);
+    m_menu->setStyleSheet(menuStyleSheet());
+    m_menu->setMinimumWidth(224);
+
+    m_versionAction->setIcon(
+      tintedIcon(iconDir + QStringLiteral("redo-variant.svg"),
+                 QColor(QStringLiteral("#4b525c"))));
+
+    // Two rules, three groups: the things you do while working, the settings
+    // pair, then Quit on its own.
     m_menu->addAction(m_launcherAction);
-    m_menu->addSeparator();
     m_menu->addAction(webChatAction);
-    m_menu->addSeparator();
 #ifdef ENABLE_IMGUR
     m_menu->addAction(recentAction);
 #endif
     m_menu->addAction(openSavePathAction);
     m_menu->addSeparator();
     m_menu->addAction(configAction);
-#if !defined(DISABLE_UPDATE_CHECKER)
-    m_menu->addAction(m_appUpdates);
-#endif
+    m_menu->addAction(m_versionAction);
     m_menu->addSeparator();
     m_menu->addAction(quitAction);
 }
-
-#if !defined(DISABLE_UPDATE_CHECKER)
-void TrayIcon::updateCheckUpdatesMenuVisibility()
-{
-    if (m_appUpdates == nullptr) {
-        return;
-    }
-
-    bool autoCheckEnabled = ConfigHandler().checkForUpdates();
-    if (autoCheckEnabled) {
-        // When auto-check is enabled, hide the menu item initially
-        // It will be shown when a new version is available via a callback
-        m_appUpdates->setVisible(false);
-    } else {
-        m_appUpdates->setVisible(true);
-        m_appUpdates->setText(tr("Check for updates"));
-    }
-}
-#endif
 
 void TrayIcon::startGuiCapture()
 {
