@@ -62,8 +62,16 @@ ButtonListView::ButtonListView(QWidget* parent)
 {
     setMouseTracking(true);
     setFlow(QListWidget::TopToBottom);
-    setSelectionMode(QAbstractItemView::SingleSelection);
     setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
+
+    // Rows are only ever ticked or dragged; nothing here is keyboard driven.
+    // A focused item view automatically makes its first row current, and the
+    // style then paints a focus ring around it (a pink box filled with the
+    // system highlight colour on this machine). Keeping the list out of the
+    // focus chain, and keeping clicks from making a row current, removes both
+    // halves of that box.
+    setFocusPolicy(Qt::NoFocus);
+    setSelectionMode(QAbstractItemView::NoSelection);
 
     initButtonList();
     updateComponents();
