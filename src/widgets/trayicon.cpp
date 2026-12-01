@@ -23,7 +23,39 @@
 #include <QOperatingSystemVersion>
 #endif
 
+#if defined(Q_OS_WIN)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+
 namespace {
+
+#if defined(Q_OS_WIN)
+// The tray menu has to become the foreground window, exactly like a native
+// TrackPopupMenu owner: only then do the shell's tray flyout and the menu lose
+// the foreground together, and only then does a click outside dismiss both.
+// A plain SetForegroundWindow() is often refused while another process owns
+// the foreground, so the input queues are attached first.
+void forceForegroundWindow(HWND hwnd)
+{
+    if (hwnd == nullptr || ::GetForegroundWindow() == hwnd) {
+        return;
+    }
+    const HWND foreground = ::GetForegroundWindow();
+    const DWORD foregroundThread =
+      foreground != nullptr ? ::GetWindowThreadProcessId(foreground, nullptr) : 0;
+    const DWORD thisThread = ::GetCurrentThreadId();
+    if (foregroundThread != 0 && foregroundThread != thisThread) {
+        ::AttachThreadInput(thisThread, foregroundThread, TRUE);
+        ::SetForegroundWindow(hwnd);
+        ::AttachThreadInput(thisThread, foregroundThread, FALSE);
+    } else {
+        ::SetForegroundWindow(hwnd);
+    }
+}
+#endif
 
 // Material icons ship as black/white SVGs, so the colour is applied here: the
 // menu needs a muted red for Quit and neutral grey for everything else.
@@ -105,11 +137,9 @@ TrayIcon::TrayIcon(QObject* parent)
         setContextMenu(m_menu);
     }
 #else
-    // Standard popup, owned by the tray icon: this is what makes the menu and
-    // the shell's tray flyout collapse together when the user clicks anywhere
-    // else. The rounded look is done with a window mask instead of a
-    // translucent frameless window, which would break exactly that behaviour.
-    setContextMenu(m_menu);
+    // Shown by hand instead of setContextMenu(): the menu is still a plain
+    // popup window, but it has to be pushed to the foreground the way a native
+    // tray menu is (see showMenu()).
 #endif
     QIcon icon =
       QIcon::fromTheme("flameshot-tray", QIcon(GlobalValues::trayIconPath()));
@@ -140,6 +170,8 @@ TrayIcon::TrayIcon(QObject* parent)
     connect(this, &TrayIcon::activated, this, [this](ActivationReason r) {
         if (r == Trigger) {
             startGuiCapture();
+        } else if (r == Context) {
+            showMenu();
         }
     });
 #endif
@@ -267,6 +299,23 @@ void TrayIcon::initMenu()
     m_menu->addAction(m_versionAction);
     m_menu->addSeparator();
     m_menu->addAction(quitAction);
+}
+
+void TrayIcon::showMenu()
+{
+    m_menu->popup(QCursor::pos());
+#ifdef Q_OS_WIN
+    // A native tray menu takes the foreground; a Qt popup does not. Doing it
+    // here makes the shell's tray flyout collapse the moment the menu appears,
+    // which is what every other tray application looks like. The window is a
+    // plain popup (rounded corners are cut with a mask), so this is the same
+    // window the default code path would have shown.
+    const auto hwnd = reinterpret_cast<HWND>(m_menu->winId());
+    forceForegroundWindow(hwnd);
+    // Classic companion call: without it the first click outside is swallowed
+    // instead of dismissing the menu.
+    ::PostMessageW(hwnd, WM_NULL, 0, 0);
+#endif
 }
 
 bool TrayIcon::eventFilter(QObject* watched, QEvent* event)

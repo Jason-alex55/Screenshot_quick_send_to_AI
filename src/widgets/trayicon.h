@@ -21,6 +21,9 @@ private:
     void initMenu();
 
     void startGuiCapture();
+    // Pops the menu up and, on Windows, gives it the foreground like a native
+    // tray menu does (see trayicon.cpp).
+    void showMenu();
 
     QMenu* m_menu;
     QAction* m_launcherAction;
