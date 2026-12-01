@@ -21,6 +21,13 @@
 #include <QOperatingSystemVersion>
 #endif
 
+#if defined(Q_OS_WIN)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+
 namespace {
 
 // Material icons ship as black/white SVGs, so the colour is applied here: the
@@ -103,7 +110,9 @@ TrayIcon::TrayIcon(QObject* parent)
         setContextMenu(m_menu);
     }
 #else
-    setContextMenu(m_menu);
+    // No setContextMenu() here: the menu is popped up by hand in showMenu(),
+    // so Windows can be told to give it the foreground first. Without that the
+    // menu never closes when another window is clicked.
 #endif
     QIcon icon =
       QIcon::fromTheme("flameshot-tray", QIcon(GlobalValues::trayIconPath()));
@@ -134,8 +143,24 @@ TrayIcon::TrayIcon(QObject* parent)
     connect(this, &TrayIcon::activated, this, [this](ActivationReason r) {
         if (r == Trigger) {
             startGuiCapture();
+        } else if (r == Context) {
+            showMenu();
         }
     });
+#endif
+
+#ifdef Q_OS_WIN
+    // Safety net: whatever the popup did with the foreground, an application
+    // that drops out of the active state must not leave the menu behind.
+    connect(qApp,
+            &QGuiApplication::applicationStateChanged,
+            this,
+            [this](Qt::ApplicationState state) {
+                if (state == Qt::ApplicationInactive && m_menu &&
+                    m_menu->isVisible()) {
+                    m_menu->hide();
+                }
+            });
 #endif
 
 #ifdef Q_OS_WIN
@@ -262,6 +287,22 @@ void TrayIcon::initMenu()
     m_menu->addAction(m_versionAction);
     m_menu->addSeparator();
     m_menu->addAction(quitAction);
+}
+
+void TrayIcon::showMenu()
+{
+    const QPoint pos = QCursor::pos();
+    m_menu->popup(pos);
+#ifdef Q_OS_WIN
+    // A Win32 popup only dismisses itself on "click elsewhere" once its own
+    // window holds the foreground: otherwise the click goes to the other
+    // window with no activation change and Qt never learns about it. The
+    // window has to be visible first, so this runs after popup(). WM_NULL is
+    // the classic companion call that keeps the first outside click alive.
+    const auto menuId = reinterpret_cast<HWND>(m_menu->winId());
+    ::SetForegroundWindow(menuId);
+    ::PostMessage(menuId, WM_NULL, 0, 0);
+#endif
 }
 
 void TrayIcon::startGuiCapture()
