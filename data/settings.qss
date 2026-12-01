@@ -39,15 +39,7 @@
     font-weight: 600;
 }
 
-#settingsBrandSub {
-    color: %NAV_SUB%;
-    font-size: 8pt;
-}
 
-#settingsFoot {
-    color: %NAV_SUB%;
-    font-size: 8pt;
-}
 
 #pageTitle {
     color: #16181d;
@@ -55,10 +47,6 @@
     font-weight: 600;
 }
 
-#pageSub {
-    color: #8b929c;
-    font-size: 9.5pt;
-}
 
 QScrollArea#pageScroll {
     background: transparent;

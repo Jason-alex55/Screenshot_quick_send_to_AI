@@ -71,35 +71,21 @@ ConfigWindow::ConfigWindow(QWidget* parent)
 
     m_generalConfig = new GeneralConf();
     addPage(tr("General"),
-            tr("Startup, capture behaviour and the configuration file."),
             QStringLiteral("config.svg"),
             m_generalConfig);
 
     m_visuals = new VisualsEditor();
-    addPage(tr("Interface"),
-            tr("Colours, toolbar buttons and how dark the area outside the "
-               "selection gets."),
-            QStringLiteral("graphics.svg"),
-            m_visuals);
+    addPage(tr("Interface"), QStringLiteral("graphics.svg"), m_visuals);
 
     m_filenameEditor = new FileNameEditor();
-    addPage(tr("Filename"),
-            tr("How saved captures are named."),
-            QStringLiteral("name_edition.svg"),
+    addPage(tr("Filename"), QStringLiteral("name_edition.svg"),
             m_filenameEditor);
 
     m_shortcuts = new ShortcutsWidget();
-    addPage(tr("Shortcuts"),
-            tr("Click a key combination on the right to record a new one."),
-            QStringLiteral("shortcut.svg"),
-            m_shortcuts);
+    addPage(tr("Shortcuts"), QStringLiteral("shortcut.svg"), m_shortcuts);
 
     m_aiConfig = new AiConfigWidget();
-    addPage(tr("AI"),
-            tr("Which web AI receives the screenshot, and what is sent with "
-               "it."),
-            QStringLiteral("auto-awesome.svg"),
-            m_aiConfig);
+    addPage(tr("AI"), QStringLiteral("auto-awesome.svg"), m_aiConfig);
 
     connect(this,
             &ConfigWindow::updateChildren,
@@ -173,10 +159,7 @@ QWidget* ConfigWindow::buildSidebar()
     textColumn->setSpacing(0);
     auto* name = new QLabel(QStringLiteral("AIShot"), brand);
     name->setObjectName(QStringLiteral("settingsBrand"));
-    auto* tagline = new QLabel(tr("Screenshots · AI chat"), brand);
-    tagline->setObjectName(QStringLiteral("settingsBrandSub"));
     textColumn->addWidget(name);
-    textColumn->addWidget(tagline);
     brandLayout->addLayout(textColumn);
     brandLayout->addStretch();
     layout->addWidget(brand);
@@ -189,16 +172,10 @@ QWidget* ConfigWindow::buildSidebar()
     layout->addLayout(m_navLayout);
     layout->addStretch();
 
-    auto* footer = new QLabel(QStringLiteral("2026-11-30"), side);
-    footer->setObjectName(QStringLiteral("settingsFoot"));
-    footer->setContentsMargins(8, 0, 0, 0);
-    layout->addWidget(footer);
-
     return side;
 }
 
 int ConfigWindow::addPage(const QString& title,
-                          const QString& subtitle,
                           const QString& iconName,
                           QWidget* content)
 {
@@ -210,11 +187,6 @@ int ConfigWindow::addPage(const QString& title,
     auto* titleLabel = new QLabel(title, page);
     titleLabel->setObjectName(QStringLiteral("pageTitle"));
     pageLayout->addWidget(titleLabel);
-
-    auto* subtitleLabel = new QLabel(subtitle, page);
-    subtitleLabel->setObjectName(QStringLiteral("pageSub"));
-    subtitleLabel->setWordWrap(true);
-    pageLayout->addWidget(subtitleLabel);
     pageLayout->addSpacing(8);
 
     auto* scroll = new QScrollArea(page);

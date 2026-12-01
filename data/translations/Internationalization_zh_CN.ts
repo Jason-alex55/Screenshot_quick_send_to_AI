@@ -15,25 +15,6 @@
     </message>
 </context>
 <context>
-    <name>AbstractWidgetList</name>
-    <message>
-        <source>Add New</source>
-        <translation type="vanished">新增</translation>
-    </message>
-    <message>
-        <source>Move Up</source>
-        <translation type="vanished">上移</translation>
-    </message>
-    <message>
-        <source>Move Down</source>
-        <translation type="vanished">下移</translation>
-    </message>
-    <message>
-        <source>Remove</source>
-        <translation type="vanished">移除</translation>
-    </message>
-</context>
-<context>
     <name>AcceptTool</name>
     <message>
         <location filename="../../src/tools/accept/accepttool.cpp" line="+31"/>
@@ -48,70 +29,6 @@
 </context>
 <context>
     <name>AiConfigWidget</name>
-    <message>
-        <source>&lt;b&gt;AI Chat (API)&lt;/b&gt; — send screenshots to any OpenAI-compatible service by API key. Enable it to add the &quot;AI Chat&quot; tab.</source>
-        <translation type="vanished">&lt;b&gt;AI 对话（API）&lt;/b&gt; — 用 API Key 把截图发送给任何兼容 OpenAI 的服务。启用后会新增“AI 对话”标签页。</translation>
-    </message>
-    <message>
-        <source>Enable AI Chat (API) transport</source>
-        <translation type="vanished">启用 AI 对话（API）通道</translation>
-    </message>
-    <message>
-        <source>sk-...</source>
-        <translation type="vanished">sk-...</translation>
-    </message>
-    <message>
-        <source>API Key:</source>
-        <translation type="vanished">API Key：</translation>
-    </message>
-    <message>
-        <source>https://api.deepseek.com (no trailing /chat/completions)</source>
-        <translation type="vanished">https://api.deepseek.com（不要带 /chat/completions）</translation>
-    </message>
-    <message>
-        <source>Base URL:</source>
-        <translation type="vanished">接口地址：</translation>
-    </message>
-    <message>
-        <source>deepseek-flash</source>
-        <translation type="vanished">deepseek-flash</translation>
-    </message>
-    <message>
-        <source>Model:</source>
-        <translation type="vanished">模型：</translation>
-    </message>
-    <message>
-        <source>&lt;b&gt;Web providers&lt;/b&gt; — sign in to use the DeepSeek / Doubao web chat. These are used when their tab is the leftmost tab.</source>
-        <translation type="vanished">&lt;b&gt;网页服务&lt;/b&gt; — 登录后即可使用 DeepSeek / 豆包网页版对话。仅当对应标签页排在最左侧时，才会作为默认发送目标。</translation>
-    </message>
-    <message>
-        <source>Sign in to DeepSeek</source>
-        <translation type="vanished">登录 DeepSeek</translation>
-    </message>
-    <message>
-        <source>Sign in to Doubao (豆包)</source>
-        <translation type="vanished">登录豆包</translation>
-    </message>
-    <message>
-        <source>AI Chat is disabled. Enable it to add the &quot;AI Chat&quot; tab and use the API transport. (Restart AIShot to apply the tab change.)</source>
-        <translation type="vanished">AI 对话已禁用。启用后会新增“AI 对话”标签页并使用 API 通道。（需重启 AIShot 才能应用标签变化。）</translation>
-    </message>
-    <message>
-        <source>API transport is configured. Drag the &quot;AI Chat&quot; tab to the leftmost position to use it as the default send target.</source>
-        <translation type="vanished">API 通道已配置。把“AI 对话”标签页拖到最左侧，即可作为默认发送目标。</translation>
-    </message>
-    <message>
-        <source>No API key set yet. Enter an API key above to enable the &quot;AI Chat&quot; (API) transport.</source>
-        <translation type="vanished">尚未设置 API Key。在上方填入 API Key 即可启用“AI 对话”（API）通道。</translation>
-    </message>
-    <message>
-        <source>API key is too long (max 512 characters). Not saved.</source>
-        <translation type="vanished">API Key 过长（最多 512 个字符），未保存。</translation>
-    </message>
-    <message>
-        <source>Base URL must be a plain HTTPS endpoint without user info or query, e.g. https://api.deepseek.com. Not saved.</source>
-        <translation type="vanished">接口地址必须是纯 HTTPS 端点，不能包含用户信息或查询参数，例如 https://api.deepseek.com。未保存。</translation>
-    </message>
     <message>
         <location filename="../../src/config/aiconfigwidget.cpp" line="+33"/>
         <source>&lt;b&gt;AI service&lt;/b&gt; — every screenshot is sent to the service selected below. AIShot uses the official web pages, so you sign in once and the session is reused for the following captures.</source>
@@ -338,22 +255,7 @@
     </message>
 </context>
 <context>
-    <name>BlurTool</name>
-    <message>
-        <source>Blur</source>
-        <translation type="vanished">模糊</translation>
-    </message>
-    <message>
-        <source>Set Blur as the paint tool</source>
-        <translation type="vanished">选择模糊作为绘画工具</translation>
-    </message>
-</context>
-<context>
     <name>CaptureLauncher</name>
-    <message>
-        <source>&lt;b&gt;Capture Mode&lt;/b&gt;</source>
-        <translation type="vanished">&lt;b&gt;捕获模式&lt;/b&gt;</translation>
-    </message>
     <message>
         <location filename="../../src/widgets/capturelauncher.cpp" line="+32"/>
         <source>Rectangular Region</source>
@@ -368,14 +270,6 @@
         <location line="+3"/>
         <source>Full Screen</source>
         <translation>全屏</translation>
-    </message>
-    <message>
-        <source>Monitor %1: %2 (%3x%4)</source>
-        <translation type="vanished">显示器 %1: %2 (%3x%4)</translation>
-    </message>
-    <message>
-        <source>Full Screen (All Monitors)</source>
-        <translation type="vanished">全屏（所有显示器）</translation>
     </message>
     <message>
         <location line="+8"/>
@@ -409,10 +303,6 @@
         <translation>捕获启动器</translation>
     </message>
     <message>
-        <source>TextLabel</source>
-        <translation type="vanished">文本标签</translation>
-    </message>
-    <message>
         <location line="+18"/>
         <source>Capture Mode</source>
         <translation>捕获模式</translation>
@@ -435,11 +325,6 @@
 </context>
 <context>
     <name>CaptureWidget</name>
-    <message>
-        <source>Unable to capture screen</source>
-        <translatorcomment>无法捕获屏幕</translatorcomment>
-        <translation type="vanished">无法捕获屏幕</translation>
-    </message>
     <message>
         <location filename="../../src/widgets/capture/capturewidget.cpp" line="+600"/>
         <source>Mouse</source>
@@ -501,37 +386,9 @@
         <translation>图绳未开启，请在 设置 → 常规 中打开图绳</translation>
     </message>
     <message>
-        <source>Quit Capture</source>
-        <translation type="vanished">退出截图</translation>
-    </message>
-    <message>
-        <source>Are you sure you want to quit capture?</source>
-        <translation type="vanished">确定要退出截屏吗？</translation>
-    </message>
-    <message>
-        <source>Do not show this again</source>
-        <translation type="vanished">不再显示</translation>
-    </message>
-    <message>
-        <source>Flameshot has lost focus. Keyboard shortcuts won&apos;t work until you click somewhere.</source>
-        <translation type="vanished">火焰截图丢失了屏幕焦点。您需要点击一次屏幕才能正常使用键盘快捷键。</translation>
-    </message>
-    <message>
         <location line="-762"/>
         <source>Configuration error resolved. Take another screenshot to apply it.</source>
         <translation>已解决配置文件错误。再次截图即可应用更改。</translation>
-    </message>
-    <message>
-        <source>Select an area with the mouse, or press Esc to exit.
-Press Enter to capture the screen.
-Press Right Click to show the color picker.
-Use the Mouse Wheel to change the thickness of your tool.
-Press Space to open the side panel.</source>
-        <translation type="vanished">用鼠标选择一个区域,或按 Esc 退出。
-按 Enter 键捕捉屏幕。
-按住鼠标右键显示颜色选择器。
-使用鼠标滚轮来改变绘画工具的宽度。
-按下空格键以打开侧边面板。</translation>
     </message>
     <message>
         <location line="+506"/>
@@ -568,45 +425,6 @@ Press Space to open the side panel.</source>
         <location line="+10"/>
         <source>Set the Circle as the paint tool</source>
         <translation>选择圆环作为绘画工具</translation>
-    </message>
-</context>
-<context>
-    <name>ColorDialog</name>
-    <message>
-        <source>Select Color</source>
-        <translation type="vanished">选择颜色</translation>
-    </message>
-    <message>
-        <source>Saturation</source>
-        <translation type="vanished">饱和度</translation>
-    </message>
-    <message>
-        <source>Hue</source>
-        <translation type="vanished">色相</translation>
-    </message>
-    <message>
-        <source>Hex</source>
-        <translation type="vanished">Hex</translation>
-    </message>
-    <message>
-        <source>Blue</source>
-        <translation type="vanished">蓝</translation>
-    </message>
-    <message>
-        <source>Value</source>
-        <translation type="vanished">值</translation>
-    </message>
-    <message>
-        <source>Green</source>
-        <translation type="vanished">绿</translation>
-    </message>
-    <message>
-        <source>Alpha</source>
-        <translation type="vanished">透明</translation>
-    </message>
-    <message>
-        <source>Red</source>
-        <translation type="vanished">红</translation>
     </message>
 </context>
 <context>
@@ -654,14 +472,6 @@ Press Space to open the side panel.</source>
 </context>
 <context>
     <name>ColorPickerEditor</name>
-    <message>
-        <source>Select Preset:</source>
-        <translation type="vanished">选择预设：</translation>
-    </message>
-    <message>
-        <source>Select preset using the spinbox</source>
-        <translation type="vanished">使用spinbox选择预设</translation>
-    </message>
     <message>
         <location filename="../../src/config/colorpickereditor.cpp" line="+40"/>
         <source>Edit Preset:</source>
@@ -778,10 +588,6 @@ Press Space to open the side panel.</source>
         <translation>配置文件存在错误。请打开配置界面进行处理。</translation>
     </message>
     <message>
-        <source>The configuration contains an error. Falling back to default.</source>
-        <translation type="vanished">配置文件存在错误。已回退到使用默认配置。</translation>
-    </message>
-    <message>
         <location line="+55"/>
         <source>Bad config key &apos;%1&apos; in ConfigHandler. Please report this as a bug.</source>
         <translation>ConfigHandler 中存在错误的配置键“%1”。请向我们报告这个问题。</translation>
@@ -847,66 +653,32 @@ Please solve them manually in the configuration file.</source>
 <context>
     <name>ConfigWindow</name>
     <message>
-        <location filename="../../src/config/configwindow.cpp" line="+62"/>
+        <location filename="../../src/config/configwindow.cpp" line="+59"/>
         <source>Configuration</source>
         <translation>配置</translation>
     </message>
     <message>
-        <location line="+20"/>
+        <location line="+19"/>
         <source>Interface</source>
         <translation>界面</translation>
     </message>
     <message>
-        <source>Filename Editor</source>
-        <translation type="vanished">文件名编辑器</translation>
-    </message>
-    <message>
-        <location line="-6"/>
+        <location line="-5"/>
         <source>General</source>
         <translation>常规</translation>
     </message>
     <message>
-        <location line="+1"/>
-        <source>Startup, capture behaviour and the configuration file.</source>
-        <translation>启动、截图行为与配置文件。</translation>
-    </message>
-    <message>
-        <location line="+6"/>
-        <source>Colours, toolbar buttons and how dark the area outside the selection gets.</source>
-        <translation>配色、工具栏按钮，以及选区外的遮罩浓度。</translation>
-    </message>
-    <message>
-        <location line="+6"/>
+        <location line="+8"/>
         <source>Filename</source>
         <translation>文件名</translation>
     </message>
     <message>
-        <location line="+1"/>
-        <source>How saved captures are named.</source>
-        <translation>保存截图时的命名规则。</translation>
-    </message>
-    <message>
-        <location line="+5"/>
+        <location line="+4"/>
         <source>Shortcuts</source>
         <translation>快捷键</translation>
     </message>
     <message>
-        <location line="+1"/>
-        <source>Click a key combination on the right to record a new one.</source>
-        <translation>点右侧的键位即可重新录制。</translation>
-    </message>
-    <message>
-        <location line="+6"/>
-        <source>Which web AI receives the screenshot, and what is sent with it.</source>
-        <translation>截图发送到哪个网页版 AI，以及随图发送的内容。</translation>
-    </message>
-    <message>
-        <location line="+92"/>
-        <source>Screenshots · AI chat</source>
-        <translation>截图 · AI 问答</translation>
-    </message>
-    <message>
-        <location line="+89"/>
+        <location line="+152"/>
         <source>&lt;b&gt;The configuration file has errors. Resolve them before continuing.&lt;/b&gt;</source>
         <translation>&lt;b&gt;配置文件有错误，需要先解决才能继续。&lt;/b&gt;</translation>
     </message>
@@ -916,72 +688,9 @@ Please solve them manually in the configuration file.</source>
         <translation>处理</translation>
     </message>
     <message>
-        <source>&lt;b&gt;Configuration file has errors. Resolve them before continuing.&lt;/b&gt;</source>
-        <translation type="vanished">&lt;b&gt;配置文件存在错误。请在继续操作前进行处理。&lt;/b&gt;</translation>
-    </message>
-    <message>
-        <location line="-186"/>
+        <location line="-153"/>
         <source>AI</source>
         <translation>AI</translation>
-    </message>
-</context>
-<context>
-    <name>Controller</name>
-    <message>
-        <source>New version %1 is available</source>
-        <translation type="vanished">新版本 %1 已经可用</translation>
-    </message>
-    <message>
-        <source>You have the latest version</source>
-        <translation type="vanished">您正在运行最新版本</translation>
-    </message>
-    <message>
-        <source>Failed to get information about the latest version.</source>
-        <translation type="vanished">获取最新版本信息时失败。</translation>
-    </message>
-    <message>
-        <source>Error</source>
-        <translation type="vanished">错误</translation>
-    </message>
-    <message>
-        <source>Unable to close active modal widgets</source>
-        <translation type="vanished">无法关闭活动模态组件</translation>
-    </message>
-    <message>
-        <source>&amp;Take Screenshot</source>
-        <translation type="vanished">进行截图(&amp;T)</translation>
-    </message>
-    <message>
-        <source>&amp;Open Launcher</source>
-        <translation type="vanished">打开启动器(&amp;O)</translation>
-    </message>
-    <message>
-        <source>&amp;Configuration</source>
-        <translation type="vanished">配置(&amp;C)</translation>
-    </message>
-    <message>
-        <source>&amp;About</source>
-        <translation type="vanished">关于(&amp;A)</translation>
-    </message>
-    <message>
-        <source>Check for updates</source>
-        <translation type="vanished">检查更新</translation>
-    </message>
-    <message>
-        <source>&amp;Latest Uploads</source>
-        <translation type="vanished">最近的上传(&amp;L)</translation>
-    </message>
-    <message>
-        <source>URL copied to clipboard.</source>
-        <translation type="vanished">链接已复制到剪贴板。</translation>
-    </message>
-    <message>
-        <source>&amp;Information</source>
-        <translation type="vanished">信息(&amp;I)</translation>
-    </message>
-    <message>
-        <source>&amp;Quit</source>
-        <translation type="vanished">退出(&amp;Q)</translation>
     </message>
 </context>
 <context>
@@ -995,17 +704,6 @@ Please solve them manually in the configuration file.</source>
         <location line="+10"/>
         <source>Copy selection to clipboard</source>
         <translation>将选区复制到剪贴板</translation>
-    </message>
-    <message>
-        <source>Copy the selection into the clipboard</source>
-        <translation type="vanished">复制选择到剪贴板</translation>
-    </message>
-</context>
-<context>
-    <name>DBusUtils</name>
-    <message>
-        <source>Unable to connect via DBus</source>
-        <translation type="vanished">无法通过 DBus 进行连接</translation>
     </message>
 </context>
 <context>
@@ -1059,10 +757,6 @@ Please solve them manually in the configuration file.</source>
         <translation>恢复</translation>
     </message>
     <message>
-        <source>Reset</source>
-        <translation type="vanished">恢复</translation>
-    </message>
-    <message>
         <location line="+3"/>
         <source>Restores the saved pattern</source>
         <translation>恢复保存的样式</translation>
@@ -1099,10 +793,6 @@ Please solve them manually in the configuration file.</source>
 <context>
     <name>FlameshotDaemon</name>
     <message>
-        <source>New version %1 is available</source>
-        <translation type="vanished">新版本 %1 可用</translation>
-    </message>
-    <message>
         <location filename="../../src/core/flameshotdaemon.cpp" line="+276"/>
         <location line="+165"/>
         <source>You have the latest version</source>
@@ -1117,125 +807,6 @@ Please solve them manually in the configuration file.</source>
         <location line="+23"/>
         <source>Unable to connect via DBus</source>
         <translation>无法使用 DBus 连接</translation>
-    </message>
-</context>
-<context>
-    <name>GeneneralConf</name>
-    <message>
-        <source>Show help message</source>
-        <translation type="vanished">显示帮助文档</translation>
-    </message>
-    <message>
-        <source>Show the help message at the beginning in the capture mode.</source>
-        <translation type="vanished">在捕获之前显示帮助信息。</translation>
-    </message>
-    <message>
-        <source>Show desktop notifications</source>
-        <translation type="vanished">显示桌面通知</translation>
-    </message>
-    <message>
-        <source>Show tray icon</source>
-        <translation type="vanished">显示托盘图标</translation>
-    </message>
-    <message>
-        <source>Show the systemtray icon</source>
-        <translation type="vanished">显示任务栏图标</translation>
-    </message>
-    <message>
-        <source>Import</source>
-        <translation type="vanished">导入</translation>
-    </message>
-    <message>
-        <source>Error</source>
-        <translation type="vanished">错误</translation>
-    </message>
-    <message>
-        <source>Unable to read file.</source>
-        <translation type="vanished">无法读取文件。</translation>
-    </message>
-    <message>
-        <source>Unable to write file.</source>
-        <translation type="vanished">无法写入文件。</translation>
-    </message>
-    <message>
-        <source>Save File</source>
-        <translation type="vanished">保存到文件</translation>
-    </message>
-    <message>
-        <source>Confirm Reset</source>
-        <translation type="vanished">确定重置</translation>
-    </message>
-    <message>
-        <source>Are you sure you want to reset the configuration?</source>
-        <translation type="vanished">你确定你想要重置配置？</translation>
-    </message>
-    <message>
-        <source>Show the side panel button</source>
-        <translation type="vanished">显示侧边栏按钮</translation>
-    </message>
-    <message>
-        <source>Show the side panel toggle button in the capture mode.</source>
-        <translation type="vanished">在捕获模式下显示侧边栏切换按钮。</translation>
-    </message>
-    <message>
-        <source>Configuration File</source>
-        <translation type="vanished">配置文件</translation>
-    </message>
-    <message>
-        <source>Export</source>
-        <translation type="vanished">导出</translation>
-    </message>
-    <message>
-        <source>Reset</source>
-        <translation type="vanished">重置</translation>
-    </message>
-    <message>
-        <source>Launch at startup</source>
-        <translation type="vanished">开机时启动</translation>
-    </message>
-    <message>
-        <source>Launch Flameshot</source>
-        <translation type="vanished">启动 Flameshot</translation>
-    </message>
-    <message>
-        <source>Close after capture</source>
-        <translation type="vanished">捕获后关闭</translation>
-    </message>
-    <message>
-        <source>Close after taking a screenshot</source>
-        <translation type="vanished">获取屏幕截图后关闭</translation>
-    </message>
-    <message>
-        <source>Copy URL after upload</source>
-        <translation type="vanished">上传后复制 URL</translation>
-    </message>
-    <message>
-        <source>Copy URL and close window after upload</source>
-        <translation type="vanished">上传后复制 URL 并关闭窗口</translation>
-    </message>
-    <message>
-        <source>Save image after copy</source>
-        <translation type="vanished">复制后保存图像</translation>
-    </message>
-    <message>
-        <source>Save image file after copying it</source>
-        <translation type="vanished">复制到剪贴板后保存图像文件</translation>
-    </message>
-    <message>
-        <source>Save Path</source>
-        <translation type="vanished">保存路径</translation>
-    </message>
-    <message>
-        <source>Change...</source>
-        <translation type="vanished">变更…</translation>
-    </message>
-    <message>
-        <source>Choose a Folder</source>
-        <translation type="vanished">选择文件夹</translation>
-    </message>
-    <message>
-        <source>Unable to write to directory.</source>
-        <translation type="vanished">无法写入目录。</translation>
     </message>
 </context>
 <context>
@@ -1286,17 +857,9 @@ Please solve them manually in the configuration file.</source>
         <translation>显示帮助信息</translation>
     </message>
     <message>
-        <source>Show the help message at the beginning in the capture mode.</source>
-        <translation type="vanished">在捕获之前显示帮助信息。</translation>
-    </message>
-    <message>
         <location line="+25"/>
         <source>Show the side panel button</source>
         <translation>显示侧边栏按钮</translation>
-    </message>
-    <message>
-        <source>Show the side panel toggle button in the capture mode.</source>
-        <translation type="vanished">在捕获模式下显示侧边栏切换按钮。</translation>
     </message>
     <message>
         <location line="+13"/>
@@ -1307,10 +870,6 @@ Please solve them manually in the configuration file.</source>
         <location line="+13"/>
         <source>Show tray icon</source>
         <translation>显示托盘图标</translation>
-    </message>
-    <message>
-        <source>Show the systemtray icon</source>
-        <translation type="vanished">显示任务栏图标</translation>
     </message>
     <message>
         <location line="+12"/>
@@ -1338,26 +897,6 @@ Please solve them manually in the configuration file.</source>
         <translation>自动检查更新</translation>
     </message>
     <message>
-        <source>Allow multiple flameshot GUI instances simultaneously</source>
-        <translation type="vanished">允许同时运行多个 AIShot GUI 实例</translation>
-    </message>
-    <message>
-        <source>This allows you to take screenshots of flameshot itself for example.</source>
-        <translation type="vanished">这样能允许您获取火焰截图自身的截图。</translation>
-    </message>
-    <message>
-        <source>Automatically close daemon when it is not needed</source>
-        <translation type="vanished">不需要时自动关闭守护程序</translation>
-    </message>
-    <message>
-        <source>Launch at startup</source>
-        <translation type="vanished">开机时启动</translation>
-    </message>
-    <message>
-        <source>Launch Flameshot</source>
-        <translation type="vanished">启动火焰截图</translation>
-    </message>
-    <message>
         <location line="+126"/>
         <source>Show welcome message on launch</source>
         <translation>启动时显示欢迎消息</translation>
@@ -1373,30 +912,14 @@ Please solve them manually in the configuration file.</source>
         <translation>上传后复制 URL</translation>
     </message>
     <message>
-        <source>Copy URL and close window after upload</source>
-        <translation type="vanished">上传后复制 URL 并关闭窗口</translation>
-    </message>
-    <message>
         <location line="+12"/>
         <source>Save image after copy</source>
         <translation>复制后保存图像</translation>
     </message>
     <message>
-        <source>Save image file after copying it</source>
-        <translation type="vanished">复制到剪贴板后保存图像文件</translation>
-    </message>
-    <message>
         <location line="-285"/>
         <source>Show the help message at the beginning in the capture mode</source>
         <translation>在捕获之前显示帮助信息</translation>
-    </message>
-    <message>
-        <source>Use last region for GUI mode</source>
-        <translation type="vanished">在图形用户界面模式下使用最后一个区域</translation>
-    </message>
-    <message>
-        <source>Use the last region as the default selection for the next screenshot in GUI mode</source>
-        <translation type="vanished">在图形界面模式下，将最后一个区域作为下次截图的默认选择</translation>
     </message>
     <message>
         <location line="+26"/>
@@ -1409,25 +932,9 @@ Please solve them manually in the configuration file.</source>
         <translation>启用桌面通知</translation>
     </message>
     <message>
-        <source>Show abort notifications</source>
-        <translation type="vanished">显示中断提示</translation>
-    </message>
-    <message>
-        <source>Enable abort notifications</source>
-        <translation type="vanished">启用中断通知</translation>
-    </message>
-    <message>
         <location line="+13"/>
         <source>Show icon in the system tray</source>
         <translation>在系统托盘中显示图标</translation>
-    </message>
-    <message>
-        <source>Use grim to capture screenshots</source>
-        <translation type="vanished">用grim 截图</translation>
-    </message>
-    <message>
-        <source>Grim is a wayland only utility to capture screens based on the screencopy protocol. Generally only enable on minimal wayland window managers like sway, hyprland, etc.</source>
-        <translation type="vanished">Grim是一个只用于wayland的截图工具,基于screencopy protocol, 通常仅在最小化的wayland合成器中启用,如sway,hyprland等.</translation>
     </message>
     <message>
         <location line="+14"/>
@@ -1438,14 +945,6 @@ Please solve them manually in the configuration file.</source>
         <location line="+43"/>
         <source>Check for updates automatically</source>
         <translation>自动检查更新</translation>
-    </message>
-    <message>
-        <source>This allows you to take screenshots of Flameshot itself for example</source>
-        <translation type="vanished">例如，这允许您截取 AIShot 本身作为屏幕截图</translation>
-    </message>
-    <message>
-        <source>Launch Flameshot daemon when computer is booted</source>
-        <translation type="vanished">开机自启动</translation>
     </message>
     <message>
         <location line="+128"/>
@@ -1463,37 +962,9 @@ Please solve them manually in the configuration file.</source>
         <translation>双击以复制</translation>
     </message>
     <message>
-        <source>Enable Copy on Double Click</source>
-        <translation type="vanished">启用双击时复制</translation>
-    </message>
-    <message>
-        <source>Copy URL and close window after uploading was successful</source>
-        <translation type="vanished">上传成功后复制 URL 并关闭窗口</translation>
-    </message>
-    <message>
-        <source>Automatically unload from memory when it is not needed</source>
-        <translation type="vanished">在不需要时自动从内存中卸载</translation>
-    </message>
-    <message>
-        <source>Automatically close daemon (background process) when it is not needed</source>
-        <translation type="vanished">在不需要时自动关闭守护程序（后台进程）</translation>
-    </message>
-    <message>
         <location line="-125"/>
         <source>Launch in background at startup</source>
         <translation>在启动时在后台启动</translation>
-    </message>
-    <message>
-        <source>Launch Flameshot daemon (background process) when computer is booted</source>
-        <translation type="vanished">当计算机启动时启动 Flameshot 守护进程（后台进程）</translation>
-    </message>
-    <message>
-        <source>Ask before quit capture</source>
-        <translation type="vanished">退出截图前请询问</translation>
-    </message>
-    <message>
-        <source>Show the confirmation prompt before ESC quit</source>
-        <translation type="vanished">在退出时显示确认提示</translation>
     </message>
     <message>
         <location line="+127"/>
@@ -1687,21 +1158,17 @@ Please solve them manually in the configuration file.</source>
         <translation>几何显示隐藏前的毫秒数；设为0则不隐藏</translation>
     </message>
     <message>
-        <location line="+5"/>
+        <location line="+4"/>
         <source>Set geometry display timeout (ms)</source>
         <translation>设置几何显示时间（毫秒）</translation>
     </message>
     <message>
-        <source>Selection Geometry Display</source>
-        <translation type="vanished">选取几何显示</translation>
-    </message>
-    <message>
-        <location line="+31"/>
+        <location line="+33"/>
         <source>Display Location</source>
         <translation>显示位置</translation>
     </message>
     <message>
-        <location line="-22"/>
+        <location line="-23"/>
         <source>None</source>
         <translation>无</translation>
     </message>
@@ -1731,7 +1198,7 @@ Please solve them manually in the configuration file.</source>
         <translation>中心</translation>
     </message>
     <message>
-        <location line="+25"/>
+        <location line="+27"/>
         <source>Quality range of 0-100; Higher number is better quality and larger file size</source>
         <translation>质量范围为0-100；数字越大，质量越好，文件大小也越大</translation>
     </message>
@@ -1761,34 +1228,14 @@ Please solve them manually in the configuration file.</source>
         <translation>用一种不安全但更美观的方式画出像素效果。</translation>
     </message>
     <message>
-        <source>Capture active monitor (skip monitor selection)</source>
-        <translation type="vanished">捕获当前显示器（跳过选择）</translation>
-    </message>
-    <message>
-        <source>Automatically capture the monitor where the cursor is located instead of showing the monitor selection dialog. This feature is not supported on Wayland.</source>
-        <translation type="vanished">自动捕获鼠标所在显示器，跳过显示器选择对话框。此功能在 Wayland 上不支持。</translation>
-    </message>
-    <message>
-        <source>Use legacy X11 screenshot method (deprecated)</source>
-        <translation type="vanished">使用旧版 X11 截图方法（已弃用）</translation>
-    </message>
-    <message>
         <location line="+81"/>
         <source>Bypass the freedesktop portal and use Qt&apos;s native X11 screen capture. Enable this if your window manager lacks xdg-desktop-portal (e.g. xmonad, i3). Only effective on X11; ignored on Wayland.</source>
         <translation>绕过 freedesktop 门户，改用 Qt 原生的 X11 屏幕捕获。如果你的窗口管理器没有 xdg-desktop-portal（例如 xmonad、i3），请启用此选项。仅在 X11 下生效，在 Wayland 上会被忽略。</translation>
     </message>
     <message>
-        <location line="-570"/>
+        <location line="-572"/>
         <source>Launch AIShot daemon (background process) when computer is booted</source>
         <translation>开机时启动 AIShot 后台进程</translation>
-    </message>
-    <message>
-        <source>Take over Alt+A for AIShot</source>
-        <translation type="vanished">由 AIShot 接管 Alt+A</translation>
-    </message>
-    <message>
-        <source>Register Alt+A only when enabled. Disable it to release the shortcut for other applications.</source>
-        <translation type="vanished">仅在启用时注册 Alt+A。关闭后会把该快捷键让给其他程序。</translation>
     </message>
     <message>
         <location line="+12"/>
@@ -1801,7 +1248,7 @@ Please solve them manually in the configuration file.</source>
         <translation>在后台先加载豆包与 DeepSeek 页面，AI 搜可以立刻打开。关闭此项可省下每个服务商一个 WebView2 进程，代价是本次启动后的第一次 AI 搜要等页面加载。</translation>
     </message>
     <message>
-        <location line="+461"/>
+        <location line="+463"/>
         <source>Draw outline around circle counter</source>
         <translation>为圆形计数描边</translation>
     </message>
@@ -1809,14 +1256,6 @@ Please solve them manually in the configuration file.</source>
         <location line="+2"/>
         <source>Draw a contrasting ring around the counter bubble so it stays visible on any background</source>
         <translation>在计数气泡外画一圈对比色描边，使其在任何背景上都清晰可见</translation>
-    </message>
-    <message>
-        <source>Capture active monitor in X11 and Windows (skip monitor selection)</source>
-        <translation type="vanished">在 X11 和 Windows 上截取当前活动显示器（跳过显示器选择）</translation>
-    </message>
-    <message>
-        <source>Automatically capture the monitor where the cursor is located instead of showing the monitor selection dialog. This feature is not supported on macOS and Wayland.</source>
-        <translation type="vanished">自动截取光标所在的显示器，不再弹出显示器选择对话框。macOS 和 Wayland 不支持该功能。</translation>
     </message>
     <message>
         <location line="+69"/>
@@ -1848,48 +1287,6 @@ Please solve them manually in the configuration file.</source>
     </message>
 </context>
 <context>
-    <name>HistoryWidget</name>
-    <message>
-        <source>Latest Uploads</source>
-        <translation type="vanished">最近的上传</translation>
-    </message>
-    <message>
-        <source>Screenshots history is empty</source>
-        <translation type="vanished">屏幕截图历史为空</translation>
-    </message>
-    <message>
-        <source>Copy URL</source>
-        <translation type="vanished">复制链接</translation>
-    </message>
-    <message>
-        <source>URL copied to clipboard.</source>
-        <translation type="vanished">链接已复制到剪贴板。</translation>
-    </message>
-    <message>
-        <source>Open in browser</source>
-        <translation type="vanished">在浏览器中打开</translation>
-    </message>
-    <message>
-        <source>Confirm to delete</source>
-        <translation type="vanished">确认进行删除</translation>
-    </message>
-    <message>
-        <source>Are you sure you want to delete a screenshot from the latest uploads and server?</source>
-        <translation type="vanished">您确认要从最近的上传历史和服务器上删除该屏幕截图吗？</translation>
-    </message>
-</context>
-<context>
-    <name>ImgS3Uploader</name>
-    <message>
-        <source>Uploading Image</source>
-        <translation type="obsolete">正在上传</translation>
-    </message>
-    <message>
-        <source>Error</source>
-        <translation type="obsolete">错误</translation>
-    </message>
-</context>
-<context>
     <name>ImgUploadDialog</name>
     <message>
         <location filename="../../src/widgets/imguploaddialog.cpp" line="+19"/>
@@ -1906,37 +1303,6 @@ Please solve them manually in the configuration file.</source>
         <location line="+1"/>
         <source>Upload without confirmation</source>
         <translation>上传无需确认</translation>
-    </message>
-</context>
-<context>
-    <name>ImgUploader</name>
-    <message>
-        <source>Uploading Image</source>
-        <translation type="obsolete">正在上传</translation>
-    </message>
-    <message>
-        <source>Unable to open the URL.</source>
-        <translation type="obsolete">无法打开此链接。</translation>
-    </message>
-    <message>
-        <source>Screenshot copied to clipboard.</source>
-        <translation type="obsolete">截图复制到剪贴板。</translation>
-    </message>
-    <message>
-        <source>Copy URL</source>
-        <translation type="obsolete">复制链接</translation>
-    </message>
-    <message>
-        <source>Open URL</source>
-        <translation type="obsolete">打开链接</translation>
-    </message>
-    <message>
-        <source>Delete image</source>
-        <translation type="obsolete">删除图像</translation>
-    </message>
-    <message>
-        <source>Image to Clipboard.</source>
-        <translation type="obsolete">保存文件到剪贴板。</translation>
     </message>
 </context>
 <context>
@@ -2018,52 +1384,9 @@ Please solve them manually in the configuration file.</source>
 <context>
     <name>ImgurUploader</name>
     <message>
-        <source>Upload to Imgur</source>
-        <translation type="vanished">上传到Imgur</translation>
-    </message>
-    <message>
-        <source>Uploading Image</source>
-        <translation type="vanished">正在上传</translation>
-    </message>
-    <message>
-        <source>Copy URL</source>
-        <translation type="vanished">复制链接</translation>
-    </message>
-    <message>
-        <source>Open URL</source>
-        <translation type="vanished">打开链接</translation>
-    </message>
-    <message>
-        <source>Delete image</source>
-        <translation type="vanished">删除图像</translation>
-    </message>
-    <message>
-        <source>Image to Clipboard.</source>
-        <translation type="vanished">保存文件到剪贴板。</translation>
-    </message>
-    <message>
         <location filename="../../src/tools/imgupload/storages/imgur/imguruploader.cpp" line="+108"/>
         <source>Unable to open the URL.</source>
         <translation>无法打开此链接。</translation>
-    </message>
-    <message>
-        <source>URL copied to clipboard.</source>
-        <translation type="vanished">复制链接到剪贴板。</translation>
-    </message>
-    <message>
-        <source>Screenshot copied to clipboard.</source>
-        <translation type="vanished">截图复制到剪贴板。</translation>
-    </message>
-</context>
-<context>
-    <name>ImgurUploaderTool</name>
-    <message>
-        <source>Image Uploader</source>
-        <translation type="vanished">上传图片</translation>
-    </message>
-    <message>
-        <source>Upload the selection to Imgur</source>
-        <translation type="vanished">上传选择到 Imgur</translation>
     </message>
 </context>
 <context>
@@ -2094,10 +1417,6 @@ Please solve them manually in the configuration file.</source>
         <translation>版本</translation>
     </message>
     <message>
-        <source>Flameshot v</source>
-        <translation type="vanished">Flameshot v</translation>
-    </message>
-    <message>
         <location line="+26"/>
         <source>OS Info</source>
         <translation>操作系统信息</translation>
@@ -2106,78 +1425,6 @@ Please solve them manually in the configuration file.</source>
         <location line="+13"/>
         <source>Copy Info</source>
         <translation>复制信息</translation>
-    </message>
-    <message>
-        <source>SPACEBAR</source>
-        <translation type="vanished">空格</translation>
-    </message>
-    <message>
-        <source>Right Click</source>
-        <translation type="vanished">右键</translation>
-    </message>
-    <message>
-        <source>Mouse Wheel</source>
-        <translation type="vanished">鼠标滑轮</translation>
-    </message>
-    <message>
-        <source>Move selection 1px</source>
-        <translation type="vanished">移动选择 1 px</translation>
-    </message>
-    <message>
-        <source>Resize selection 1px</source>
-        <translation type="vanished">调整选择大小 1 px</translation>
-    </message>
-    <message>
-        <source>Quit capture</source>
-        <translation type="vanished">退出捕获</translation>
-    </message>
-    <message>
-        <source>Copy to clipboard</source>
-        <translation type="vanished">复制到剪贴板</translation>
-    </message>
-    <message>
-        <source>Save selection as a file</source>
-        <translation type="vanished">将选择保存为文件</translation>
-    </message>
-    <message>
-        <source>Undo the last modification</source>
-        <translation type="vanished">撤消上次修改</translation>
-    </message>
-    <message>
-        <source>Toggle visibility of sidebar with options of the selected tool</source>
-        <translation type="vanished">切换侧边栏可见性</translation>
-    </message>
-    <message>
-        <source>Show color picker</source>
-        <translation type="vanished">显示颜色选择器</translation>
-    </message>
-    <message>
-        <source>Change the tool&apos;s thickness</source>
-        <translation type="vanished">改变工具的厚度</translation>
-    </message>
-    <message>
-        <source>Key</source>
-        <translation type="vanished">键</translation>
-    </message>
-    <message>
-        <source>Description</source>
-        <translation type="vanished">描述</translation>
-    </message>
-    <message>
-        <source>&lt;u&gt;&lt;b&gt;License&lt;/b&gt;&lt;/u&gt;</source>
-        <translation type="vanished">&lt;u&gt;&lt;b&gt;许可证&lt;/b&gt;&lt;/u&gt;</translation>
-    </message>
-    <message>
-        <source>&lt;u&gt;&lt;b&gt;Version&lt;/b&gt;&lt;/u&gt;</source>
-        <translation type="vanished">&lt;u&gt;&lt;b&gt;版本&lt;/b&gt;&lt;/u&gt;</translation>
-    </message>
-    <message>
-        <source>&lt;u&gt;&lt;b&gt;Shortcuts&lt;/b&gt;&lt;/u&gt;</source>
-        <translation type="vanished">&lt;u&gt;&lt;b&gt;快捷键&lt;/b&gt;&lt;/u&gt;</translation>
-    </message>
-    <message>
-        <source>Available shortcuts in the screen capture mode.</source>
-        <translation type="vanished">屏幕捕捉模式中的可用快捷键。</translation>
     </message>
     <message>
         <location line="-26"/>
@@ -2367,32 +1614,6 @@ Click or press %1 to select</source>
         <source>Set Pixelate as the paint tool.</source>
         <translation>将像素化设置为绘画工具。</translation>
     </message>
-    <message>
-        <source>Set Pixelate as the paint tool</source>
-        <translation type="vanished">将像素化设置为绘画工具</translation>
-    </message>
-</context>
-<context>
-    <name>PrimaryInstanceWidget</name>
-    <message>
-        <source>Primary instance</source>
-        <translation type="vanished">主实例</translation>
-    </message>
-    <message>
-        <source>&lt;b&gt;Primary instance.&lt;/b&gt; Messages received from secondaries:</source>
-        <translation type="vanished">&lt;b&gt;主实例。&lt;/b&gt;从次级实例收到的消息：</translation>
-    </message>
-</context>
-<context>
-    <name>QHotkey</name>
-    <message>
-        <source>Failed to register %1. Error: %2</source>
-        <translation type="vanished">注册 %1 失败。错误：%2</translation>
-    </message>
-    <message>
-        <source>Failed to unregister %1. Error: %2</source>
-        <translation type="vanished">取消注册 %1 失败。错误：%2</translation>
-    </message>
 </context>
 <context>
     <name>QObject</name>
@@ -2413,10 +1634,6 @@ Click or press %1 to select</source>
         <location line="+66"/>
         <source>Capture saved to clipboard.</source>
         <translation>捕获已保存至剪贴板。</translation>
-    </message>
-    <message>
-        <source>Capture saved to clipboard</source>
-        <translation type="vanished">捕获已保存至剪贴板</translation>
     </message>
     <message>
         <location line="-82"/>
@@ -2440,18 +1657,6 @@ Click or press %1 to select</source>
         <translation>路径已复制到剪贴板 </translation>
     </message>
     <message>
-        <source>Saving canceled</source>
-        <translation type="vanished">已取消保存</translation>
-    </message>
-    <message>
-        <source>Save canceled</source>
-        <translation type="vanished">已取消保存</translation>
-    </message>
-    <message>
-        <source>Capture is saved and copied to the clipboard as </source>
-        <translation type="vanished">捕获已保存并复制到剪贴板，作为 </translation>
-    </message>
-    <message>
         <location filename="../../src/main.cpp" line="+359"/>
         <source>Unable to connect via DBus</source>
         <translation>无法通过DBus进行连接</translation>
@@ -2467,10 +1672,6 @@ Click or press %1 to select</source>
         <translation>参见</translation>
     </message>
     <message>
-        <source>Capture the entire desktop.</source>
-        <translation type="vanished">捕获整个桌面。</translation>
-    </message>
-    <message>
         <location line="+6"/>
         <source>Open the capture launcher.</source>
         <translation>打开截图启动器。</translation>
@@ -2484,14 +1685,6 @@ Click or press %1 to select</source>
         <location line="+2"/>
         <source>Configure</source>
         <translation>配置</translation>
-    </message>
-    <message>
-        <source>Capture a single screen.</source>
-        <translation type="vanished">捕获单个屏幕。</translation>
-    </message>
-    <message>
-        <source>Path where the capture will be saved</source>
-        <translation type="vanished">截图保存路径</translation>
     </message>
     <message>
         <location line="-7"/>
@@ -2517,10 +1710,6 @@ Click or press %1 to select</source>
         <location line="+2"/>
         <source>Pin the capture to the screen</source>
         <translation>将捕获图像作为贴图放置在屏幕上</translation>
-    </message>
-    <message>
-        <source>Upload screenshot</source>
-        <translation type="vanished">上传截图</translation>
     </message>
     <message>
         <location line="+2"/>
@@ -2618,10 +1807,6 @@ Click or press %1 to select</source>
         <translation>无效的路径，必须为已有目录或者已有目录中的一个新文件</translation>
     </message>
     <message>
-        <source>Define the screen to capture</source>
-        <translation type="vanished">定义要捕获的屏幕</translation>
-    </message>
-    <message>
         <location line="-38"/>
         <source>default: screen containing the cursor</source>
         <translation>默认：包含鼠标指针的屏幕</translation>
@@ -2649,17 +1834,9 @@ You may need to escape the &apos;#&apos; sign as in &apos;\#FFF&apos;</source>
 您可能需要对 # 字符进行转义，如“\#FFF”</translation>
     </message>
     <message>
-        <source>Invalid delay, it must be higher than 0</source>
-        <translation type="vanished">无效的延迟时间，数字必须大于0</translation>
-    </message>
-    <message>
         <location line="+11"/>
         <source>Invalid screen number, it must be non negative</source>
         <translation>无效的屏幕编号，编号不能为负数</translation>
-    </message>
-    <message>
-        <source>Invalid path, it must be a real path in the system</source>
-        <translation type="vanished">无效的路径，必须为系统中真实存在的路径</translation>
     </message>
     <message>
         <location line="+27"/>
@@ -2687,21 +1864,9 @@ You may need to escape the &apos;#&apos; sign as in &apos;\#FFF&apos;</source>
         <translation>已将全屏截图作为贴图固定到屏幕</translation>
     </message>
     <message>
-        <source>URL copied to clipboard.</source>
-        <translation type="vanished">URL 已复制到剪贴板。</translation>
-    </message>
-    <message>
         <location filename="../../src/cli/commandlineparser.cpp" line="+54"/>
         <source>Options</source>
         <translation>选项</translation>
-    </message>
-    <message>
-        <source>Arguments</source>
-        <translation type="vanished">参数</translation>
-    </message>
-    <message>
-        <source>arguments</source>
-        <translation type="vanished">参数</translation>
     </message>
     <message>
         <location line="+14"/>
@@ -2724,65 +1889,9 @@ You may need to escape the &apos;#&apos; sign as in &apos;\#FFF&apos;</source>
         <translation>选项</translation>
     </message>
     <message>
-        <source>Per default runs Flameshot in the background and adds a tray icon for configuration.</source>
-        <translation type="vanished">默认情况下火焰截图将在后台持续运行并显示一个托盘图标以方便用户控制。</translation>
-    </message>
-    <message>
-        <source>Per default runs Flameshot in the background and   adds a tray icon for configuration.</source>
-        <translation type="vanished">默认情况下，火焰截图启动后将在后台运行，并在托盘显示一个图标。</translation>
-    </message>
-    <message>
         <location filename="../../src/widgets/trayicon.cpp" line="+82"/>
         <source>Hello, I&apos;m here! Click icon in the tray to take a screenshot or click with a right button to see more options.</source>
         <translation>我已启动并在后台运行！点击托盘图标即可进行屏幕截图，右键点击托盘图标可查看更多选项。</translation>
-    </message>
-    <message>
-        <source>Toggle side panel</source>
-        <translation type="vanished">切换侧面板</translation>
-    </message>
-    <message>
-        <source>Resize selection left 1px</source>
-        <translation type="vanished">向左改变选区大小1像素</translation>
-    </message>
-    <message>
-        <source>Resize selection right 1px</source>
-        <translation type="vanished">向右改变选区大小1像素</translation>
-    </message>
-    <message>
-        <source>Resize selection up 1px</source>
-        <translation type="vanished">向上改变选区大小1像素</translation>
-    </message>
-    <message>
-        <source>Resize selection down 1px</source>
-        <translation type="vanished">向下改变选区大小1像素</translation>
-    </message>
-    <message>
-        <source>Select entire screen</source>
-        <translation type="vanished">选择整个屏幕</translation>
-    </message>
-    <message>
-        <source>Move selection left 1px</source>
-        <translation type="vanished">向左移动选区1像素</translation>
-    </message>
-    <message>
-        <source>Move selection right 1px</source>
-        <translation type="vanished">向右移动选区1像素</translation>
-    </message>
-    <message>
-        <source>Move selection up 1px</source>
-        <translation type="vanished">向上移动选区1像素</translation>
-    </message>
-    <message>
-        <source>Move selection down 1px</source>
-        <translation type="vanished">向下移动选区1像素</translation>
-    </message>
-    <message>
-        <source>Commit text in text area</source>
-        <translation type="vanished">在文本区域提交文本</translation>
-    </message>
-    <message>
-        <source>Delete current tool</source>
-        <translation type="vanished">删除当前工具</translation>
     </message>
     <message>
         <location filename="../../src/config/shortcutswidget.cpp" line="+255"/>
@@ -2808,10 +1917,6 @@ You may need to escape the &apos;#&apos; sign as in &apos;\#FFF&apos;</source>
         <location line="+1"/>
         <source>Change the tool&apos;s size</source>
         <translation>更改工具大小</translation>
-    </message>
-    <message>
-        <source>Change the tool&apos;s thickness</source>
-        <translation type="vanished">改变工具的厚度</translation>
     </message>
     <message>
         <location filename="../../src/cli/commandlineparser.cpp" line="+5"/>
@@ -2875,45 +1980,13 @@ You may need to escape the &apos;#&apos; sign as in &apos;\#FFF&apos;</source>
         <source>Save screenshot to a file</source>
         <translation>保存屏幕截图到文件</translation>
     </message>
-    <message>
-        <source>Save the capture</source>
-        <translation type="vanished">保存捕获</translation>
-    </message>
 </context>
 <context>
     <name>ScreenGrabber</name>
     <message>
-        <source>Unable to detect desktop environment (GNOME? KDE? Sway? ...)</source>
-        <translation type="vanished">无法探测当前桌面环境（GNOME？KDE？Sway？……）</translation>
-    </message>
-    <message>
-        <source>The universal wayland screen capture adapter requires Grim as the screen capture component of wayland. If the screen capture component is missing, please install it!</source>
-        <translation type="vanished">通用的 Wayland 屏幕捕获适配器需要 Grim 作为 Wayland 的屏幕捕获组件。如果缺少屏幕捕获组件，请安装它！</translation>
-    </message>
-    <message>
-        <source>If the useGrimAdapter setting is not enabled, the dbus protocol will be used. It should be noted that using the dbus protocol under wayland is not recommended. It is recommended to enable the useGrimAdapter setting in flameshot.ini to activate the grim-based general wayland screenshot adapter</source>
-        <translation type="vanished">如果未启用 useGrimAdapter 设置，将使用 dbus 协议。需要注意的是，在 wayland 下使用 dbus 协议并不推荐。建议在 flameshot.ini 中启用 useGrimAdapter 设置，以激活基于 grim 的通用 wayland 屏幕截图适配器</translation>
-    </message>
-    <message>
-        <source>grim&apos;s screenshot component is implemented based on wlroots, it may not be used in GNOME or similar desktop environments</source>
-        <translation type="vanished">grim 的截图组件是基于 wlroots 实现的，可能无法在 GNOME 或类似的桌面环境中使用</translation>
-    </message>
-    <message>
-        <source>Unable to detect desktop environment (GNOME? KDE? Qile? Sway? ...)</source>
-        <translation type="vanished">无法检测桌面环境（GNOME? KDE? Qile? Sway? …）</translation>
-    </message>
-    <message>
-        <source>Hint: try setting the XDG_CURRENT_DESKTOP environment variable.</source>
-        <translation type="vanished">提示：请尝试设置 XDG_CURRENT_DESKTOP 环境变量。</translation>
-    </message>
-    <message>
         <location filename="../../src/utils/screengrabber.cpp" line="+65"/>
         <source>Could not locate the `org.freedesktop.portal.Desktop` service</source>
         <translation>无法找到 org.freedesktop.portal.Desktop 服务</translation>
-    </message>
-    <message>
-        <source>Screenshot portal timed out after 30 seconds</source>
-        <translation type="vanished">截图服务在 30 秒后超时</translation>
     </message>
     <message>
         <location line="+111"/>
@@ -3031,33 +2104,6 @@ If on X11 enable Legacy X11 method in the General Settings</source>
         <location line="+49"/>
         <source>Screenshot portal unavailable, using direct X11 capture</source>
         <translation>截图门户不可用，改用直接 X11 截屏</translation>
-    </message>
-</context>
-<context>
-    <name>SecondaryInstanceWidget</name>
-    <message>
-        <source>Secondary instance</source>
-        <translation type="vanished">次级实例</translation>
-    </message>
-    <message>
-        <source>&lt;b&gt;Secondary instance.&lt;/b&gt; Send message to primary:</source>
-        <translation type="vanished">&lt;b&gt;次级实例。&lt;/b&gt;发送消息给主实例：</translation>
-    </message>
-    <message>
-        <source>Type something here...</source>
-        <translation type="vanished">在这里输入一些东西…</translation>
-    </message>
-    <message>
-        <source>&amp;Send</source>
-        <translation type="vanished">发送(&amp;S)</translation>
-    </message>
-    <message>
-        <source>Error sending message</source>
-        <translation type="vanished">发送消息时出错</translation>
-    </message>
-    <message>
-        <source>The message &apos;%1&apos; could not be sent to the primary.</source>
-        <translation type="vanished">无法将消息“%1”发送给主实例。</translation>
     </message>
 </context>
 <context>
@@ -3274,10 +2320,6 @@ If on X11 enable Legacy X11 method in the General Settings</source>
         <translation>请以管理员身份启动 AIShot 一次，然后重试！</translation>
     </message>
     <message>
-        <source>Delete current tool</source>
-        <translation type="vanished">删除当前工具</translation>
-    </message>
-    <message>
         <location line="-133"/>
         <location line="+10"/>
         <source>Capture screen</source>
@@ -3320,18 +2362,6 @@ Custom key bindings will be lost.</source>
 </context>
 <context>
     <name>SidePanelWidget</name>
-    <message>
-        <source>Active thickness:</source>
-        <translation type="vanished">当前宽度：</translation>
-    </message>
-    <message>
-        <source>Active color:</source>
-        <translation type="vanished">活动颜色：</translation>
-    </message>
-    <message>
-        <source>Press ESC to cancel</source>
-        <translation type="vanished">按下 ESC 键以取消</translation>
-    </message>
     <message>
         <location filename="../../src/widgets/panel/sidepanelwidget.cpp" line="+37"/>
         <source>Active tool size: </source>
@@ -3377,21 +2407,6 @@ Custom key bindings will be lost.</source>
         <location line="+10"/>
         <source>Increase the size of the other tools</source>
         <translation>增大其它工具的尺寸</translation>
-    </message>
-</context>
-<context>
-    <name>SizeIndicatorTool</name>
-    <message>
-        <source>Selection Size Indicator</source>
-        <translation type="vanished">选择尺寸指示</translation>
-    </message>
-    <message>
-        <source>Show X and Y dimensions of the selection</source>
-        <translation type="vanished">显示选区的横纵尺寸</translation>
-    </message>
-    <message>
-        <source>Show the dimensions of the selection (X Y)</source>
-        <translation type="vanished">显示选择的尺寸 (X Y)</translation>
     </message>
 </context>
 <context>
@@ -3515,10 +2530,6 @@ Custom key bindings will be lost.</source>
         <translation>未找到 DBus 系统通知服务</translation>
     </message>
     <message>
-        <source>Flameshot Info</source>
-        <translation type="vanished">火焰截图消息</translation>
-    </message>
-    <message>
         <location line="+8"/>
         <source>AIShot Info</source>
         <translation>AIShot 提示</translation>
@@ -3614,18 +2625,6 @@ Custom key bindings will be lost.</source>
         <translation>下载版本 %1</translation>
     </message>
     <message>
-        <source>Select Screen</source>
-        <translation type="vanished">选择屏幕</translation>
-    </message>
-    <message>
-        <source>Monitor %1: %2 (%3x%4)</source>
-        <translation type="vanished">显示器 %1：%2（%3x%4）</translation>
-    </message>
-    <message>
-        <source>New version %1 is available</source>
-        <translation type="vanished">新版本 %1 可用</translation>
-    </message>
-    <message>
         <location line="+14"/>
         <source>&amp;Quit</source>
         <translation>退出(&amp;Q)</translation>
@@ -3648,10 +2647,6 @@ Custom key bindings will be lost.</source>
 </context>
 <context>
     <name>UIcolorEditor</name>
-    <message>
-        <source>UI Color Editor</source>
-        <translation type="vanished">用户界面颜色编辑器</translation>
-    </message>
     <message>
         <location filename="../../src/config/uicoloreditor.cpp" line="+137"/>
         <source>Change the color moving the selectors and see the changes in the preview buttons.</source>
@@ -3714,10 +2709,6 @@ Custom key bindings will be lost.</source>
 </context>
 <context>
     <name>UpdateNotificationWidget</name>
-    <message>
-        <source>New Flameshot version %1 is available</source>
-        <translation type="vanished">新的 Flameshot %1 版已经可用</translation>
-    </message>
     <message>
         <location filename="../../src/widgets/updatenotificationwidget.cpp" line="+129"/>
         <source>Ignore</source>
@@ -3806,18 +2797,6 @@ Custom key bindings will be lost.</source>
         <translation>选中区域之外的不透明度：</translation>
     </message>
     <message>
-        <source>UI Color Editor</source>
-        <translation type="vanished">用户界面颜色编辑器</translation>
-    </message>
-    <message>
-        <source>Colorpicker Editor</source>
-        <translation type="vanished">拾色器编辑器</translation>
-    </message>
-    <message>
-        <source>Button Selection</source>
-        <translation type="vanished">按钮选择</translation>
-    </message>
-    <message>
         <location line="-13"/>
         <source>Area outside the selection</source>
         <translation>选区外的遮罩</translation>
@@ -3856,10 +2835,6 @@ Custom key bindings will be lost.</source>
         <location line="+7"/>
         <source>Language</source>
         <translation>语言</translation>
-    </message>
-    <message>
-        <source>Flameshot must be restarted to apply these changes!</source>
-        <translation type="vanished">必须重启Flameshot后才能应用这些改动！</translation>
     </message>
     <message>
         <location line="-6"/>
@@ -3995,129 +2970,6 @@ Custom key bindings will be lost.</source>
         <location line="+11"/>
         <source>not set</source>
         <translation>未设置</translation>
-    </message>
-</context>
-<context>
-    <name>color_widgets::ColorDialog</name>
-    <message>
-        <source>Pick</source>
-        <translation type="vanished">选取</translation>
-    </message>
-</context>
-<context>
-    <name>color_widgets::ColorPalette</name>
-    <message>
-        <source>Unnamed</source>
-        <translation type="vanished">未命名</translation>
-    </message>
-</context>
-<context>
-    <name>color_widgets::ColorPaletteModel</name>
-    <message>
-        <source>Unnamed</source>
-        <translation type="vanished">未命名</translation>
-    </message>
-    <message>
-        <source>%1 (%2 colors)</source>
-        <translation type="vanished">%1（%2 个颜色）</translation>
-    </message>
-</context>
-<context>
-    <name>color_widgets::ColorPaletteWidget</name>
-    <message>
-        <source>Open a new palette from file</source>
-        <translation type="vanished">从文件打开新调色板</translation>
-    </message>
-    <message>
-        <source>Create a new palette</source>
-        <translation type="vanished">创建新调色板</translation>
-    </message>
-    <message>
-        <source>Duplicate the current palette</source>
-        <translation type="vanished">制作当前调色板的副本</translation>
-    </message>
-    <message>
-        <source>Delete the current palette</source>
-        <translation type="vanished">删除当前调色板</translation>
-    </message>
-    <message>
-        <source>Revert changes to the current palette</source>
-        <translation type="vanished">将修改回退到当前调色板</translation>
-    </message>
-    <message>
-        <source>Save changes to the current palette</source>
-        <translation type="vanished">将修改保存到当前调色板</translation>
-    </message>
-    <message>
-        <source>Add a color to the palette</source>
-        <translation type="vanished">向调色板添加颜色</translation>
-    </message>
-    <message>
-        <source>Remove the selected color from the palette</source>
-        <translation type="vanished">从调色板移除选中的颜色</translation>
-    </message>
-    <message>
-        <source>New Palette</source>
-        <translation type="vanished">新建调色板</translation>
-    </message>
-    <message>
-        <source>Name</source>
-        <translation type="vanished">名称</translation>
-    </message>
-    <message>
-        <source>GIMP Palettes (*.gpl)</source>
-        <translation type="vanished">GIMP 调色板 (*.gpl)</translation>
-    </message>
-    <message>
-        <source>Palette Image (%1)</source>
-        <translation type="vanished">调色板图像 (%1)</translation>
-    </message>
-    <message>
-        <source>All Files (*)</source>
-        <translation type="vanished">所有文件 (*)</translation>
-    </message>
-    <message>
-        <source>Open Palette</source>
-        <translation type="vanished">打开调色盘</translation>
-    </message>
-    <message>
-        <source>Failed to load the palette file
-%1</source>
-        <translation type="vanished">加载调色板文件失败
-%1</translation>
-    </message>
-</context>
-<context>
-    <name>color_widgets::GradientEditor</name>
-    <message>
-        <source>Add Color</source>
-        <translation type="vanished">添加颜色</translation>
-    </message>
-    <message>
-        <source>Remove Color</source>
-        <translation type="vanished">移除颜色</translation>
-    </message>
-    <message>
-        <source>Edit Color...</source>
-        <translation type="vanished">编辑颜色……</translation>
-    </message>
-</context>
-<context>
-    <name>color_widgets::GradientListModel</name>
-    <message>
-        <source>%1 (%2 colors)</source>
-        <translation type="vanished">%1（%2 个颜色）</translation>
-    </message>
-</context>
-<context>
-    <name>color_widgets::Swatch</name>
-    <message>
-        <source>Clear Color</source>
-        <translation type="vanished">清除颜色</translation>
-    </message>
-    <message>
-        <source>%1 (%2)</source>
-        <translation type="vanished">%1 (%2)</translation>
     </message>
 </context>
 </TS>

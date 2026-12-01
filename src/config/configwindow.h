@@ -49,7 +49,6 @@ private:
 
     QWidget* buildSidebar();
     int addPage(const QString& title,
-                const QString& subtitle,
                 const QString& iconName,
                 QWidget* content);
     void initErrorIndicator(QWidget* page,
