@@ -125,22 +125,13 @@ CaptureLauncher::CaptureLauncher(QDialog* parent)
             this,
             &CaptureLauncher::updateCountdown);
 
-    // Function to add or remove plural to seconds
+    // The unit sits outside the box; a suffix inside it eats the width and
+    // makes the number look cramped.
+    ui->delayTime->setSuffix(QString());
     connect(ui->delayTime,
             static_cast<void (QSpinBox::*)(int)>(&QSpinBox::valueChanged),
             this,
-            [this](int val) {
-                // "No delay" is spelled out via specialValueText, so it must
-                // not carry a suffix as well.
-                QString suffix;
-                if (val == 1) {
-                    suffix = tr(" second");
-                } else if (val > 1) {
-                    suffix = tr(" seconds");
-                }
-                this->ui->delayTime->setSuffix(suffix);
-                updateDelayChips(val);
-            });
+            &CaptureLauncher::updateDelayChips);
 
     connect(ui->launchButton,
             &QPushButton::clicked,
@@ -197,8 +188,12 @@ CaptureLauncher::CaptureLauncher(QDialog* parent)
         m_delayChips.insert(seconds, chip);
     }
     ui->gridLayout_3->removeWidget(ui->delayTime);
-    ui->delayTime->setFixedWidth(78);
+    ui->delayTime->setFixedWidth(60);
+    ui->delayTime->setAlignment(Qt::AlignCenter);
     delayLayout->addWidget(ui->delayTime);
+    auto* unitLabel = new QLabel(tr("秒"), delayBox);
+    unitLabel->setProperty("role", "section");
+    delayLayout->addWidget(unitLabel);
     delayLayout->addStretch();
     ui->gridLayout_3->addWidget(delayBox, 0, 1);
     updateDelayChips(ui->delayTime->value());
