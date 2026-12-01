@@ -177,8 +177,7 @@ void TrayIcon::initMenu()
             Flameshot::instance(),
             &Flameshot::launcher);
     m_launcherAction->setToolTip(
-      tr("延迟自动截图：打开后选好秒数，时间一到自动截图"
-         "（选区模式先框选区域，再按设定时间自动截取）。"));
+      tr("延迟自动截图：打开后选好秒数，时间一到自动截取全屏并保存。"));
 
     auto* webChatAction = new QAction(tr("Open AI Web Chat"), this);
     connect(webChatAction,
