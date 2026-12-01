@@ -4,6 +4,7 @@
 #pragma once
 
 #include <QDialog>
+#include <QMap>
 #include <QTimer>
 
 QT_BEGIN_NAMESPACE
@@ -11,6 +12,8 @@ namespace Ui {
 class CaptureLauncher;
 }
 QT_END_NAMESPACE
+
+class QToolButton;
 
 class CaptureLauncher : public QDialog
 {
@@ -24,6 +27,10 @@ private:
     Ui::CaptureLauncher* ui;
     QTimer* m_countdownTimer;
     int m_remainingSeconds;
+    // Delay presets drawn as chips; the spin box still holds the real value so
+    // any number of seconds stays possible.
+    QMap<int, QToolButton*> m_delayChips;
+    void updateDelayChips(int seconds);
     void connectCaptureSlots() const;
     void disconnectCaptureSlots() const;
     void updateCountdown();

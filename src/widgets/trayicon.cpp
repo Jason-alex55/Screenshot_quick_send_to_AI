@@ -43,7 +43,7 @@ QIcon tintedIcon(const QString& file, const QColor& color)
 
 // Rounded, icon-led menu painted with the app's own palette: the hover wash is
 // the contrast colour at ~8%, the same rule the toolbar button list uses.
-QString menuStyleSheet()
+QString menuStyleSheet(bool withIcons = true)
 {
     ConfigHandler config;
     const QColor contrast = config.contrastUiColor();
@@ -51,6 +51,10 @@ QString menuStyleSheet()
                             .arg(contrast.red())
                             .arg(contrast.green())
                             .arg(contrast.blue());
+    // Rows without icons must not reserve the icon gutter, otherwise the text
+    // floats in the middle of the menu.
+    const QString itemPadding = withIcons ? QStringLiteral("7px 30px 7px 38px")
+                                          : QStringLiteral("7px 22px");
     return QStringLiteral(R"(
 QMenu {
     background: #ffffff;
@@ -59,7 +63,7 @@ QMenu {
     padding: 6px;
 }
 QMenu::item {
-    padding: 7px 30px 7px 38px;
+    padding: %2;
     margin: 1px 3px;
     border-radius: 6px;
     color: #2a2f37;
@@ -80,7 +84,7 @@ QMenu::icon {
     left: 13px;
 }
 )")
-      .arg(hover);
+      .arg(hover, itemPadding);
 }
 
 } // namespace
@@ -143,6 +147,7 @@ TrayIcon::TrayIcon(QObject* parent)
     show(); // TODO needed?
 
 
+
     if (ConfigHandler().showStartupLaunchMessage()) {
         showMessage(
           "AIShot",
@@ -171,6 +176,30 @@ void TrayIcon::initMenu()
             &QAction::triggered,
             Flameshot::instance(),
             &Flameshot::launcher);
+    // Hovering the launcher entry unfolds the delay choices, so a capture can
+    // be started straight from the tray without opening the dialog first.
+    auto* launcherMenu = new QMenu(m_menu);
+    launcherMenu->setStyleSheet(menuStyleSheet(false));
+
+    auto* openLauncher = new QAction(tr("Open launcher..."), launcherMenu);
+    connect(openLauncher,
+            &QAction::triggered,
+            Flameshot::instance(),
+            &Flameshot::launcher);
+    launcherMenu->addAction(openLauncher);
+    launcherMenu->addSeparator();
+    for (const int seconds : { 0, 3, 5, 10 }) {
+        auto* entry = new QAction(seconds == 0
+                                    ? tr("Capture now")
+                                    : tr("Capture in %1 seconds").arg(seconds),
+                                  launcherMenu);
+        connect(entry, &QAction::triggered, this, [this, seconds]() {
+            startDelayedCapture(seconds);
+        });
+        launcherMenu->addAction(entry);
+    }
+    m_launcherAction->setMenu(launcherMenu);
+
     auto* webChatAction = new QAction(tr("Open AI Web Chat"), this);
     connect(webChatAction,
             &QAction::triggered,
@@ -251,6 +280,22 @@ void TrayIcon::initMenu()
     m_menu->addAction(m_versionAction);
     m_menu->addSeparator();
     m_menu->addAction(quitAction);
+}
+
+void TrayIcon::startDelayedCapture(int seconds)
+{
+    if (seconds > 0) {
+        // The capture window only appears after the delay, so say something
+        // now or the click looks like it did nothing.
+        showMessage(QStringLiteral("AIShot"),
+                    tr("Capturing in %1 seconds").arg(seconds),
+                    QSystemTrayIcon::Information,
+                    2000);
+    }
+    CaptureRequest request(CaptureRequest::GRAPHICAL_MODE,
+                           600 + seconds * 1000);
+    request.setSelectedMonitor(-1);
+    Flameshot::instance()->requestCapture(request);
 }
 
 void TrayIcon::startGuiCapture()

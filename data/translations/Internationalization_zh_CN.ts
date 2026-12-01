@@ -257,7 +257,7 @@
 <context>
     <name>CaptureLauncher</name>
     <message>
-        <location filename="../../src/widgets/capturelauncher.cpp" line="+32"/>
+        <location filename="../../src/widgets/capturelauncher.cpp" line="+117"/>
         <source>Rectangular Region</source>
         <translation>矩形区域</translation>
     </message>
@@ -277,13 +277,68 @@
         <translation>无延迟</translation>
     </message>
     <message>
-        <location line="+19"/>
+        <location line="+21"/>
         <source> second</source>
         <translation> 秒</translation>
     </message>
     <message>
+        <location line="+50"/>
+        <source>Mode</source>
+        <translation>模式</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>What is captured.</source>
+        <translation>截图范围。</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Width, height and the X/Y offset of the selection.</source>
+        <translation>选区的宽、高，以及 X/Y 偏移。</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Width</source>
+        <translation>宽</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Height</source>
+        <translation>高</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>X offset</source>
+        <translation>X 偏移</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Y offset</source>
+        <translation>Y 偏移</translation>
+    </message>
+    <message>
+        <location line="+16"/>
+        <source>Screenshot</source>
+        <translation>截图</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Pick the area, then take the shot.</source>
+        <translation>选好区域，然后拍下这一屏。</translation>
+    </message>
+    <message>
+        <location line="+20"/>
+        <source>No delay</source>
+        <translation>无延迟</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>%1 s</source>
+        <translation>%1 秒</translation>
+    </message>
+    <message>
         <location filename="../../src/widgets/capturelauncher.ui" line="+94"/>
-        <location filename="../../src/widgets/capturelauncher.cpp" line="+0"/>
+        <location filename="../../src/widgets/capturelauncher.cpp" line="-96"/>
         <source> seconds</source>
         <translation> 秒</translation>
     </message>
@@ -1889,7 +1944,7 @@ You may need to escape the &apos;#&apos; sign as in &apos;\#FFF&apos;</source>
         <translation>选项</translation>
     </message>
     <message>
-        <location filename="../../src/widgets/trayicon.cpp" line="+160"/>
+        <location filename="../../src/widgets/trayicon.cpp" line="+149"/>
         <source>Hello, I&apos;m here! Click icon in the tray to take a screenshot or click with a right button to see more options.</source>
         <translation>我已启动并在后台运行！点击托盘图标即可进行屏幕截图，右键点击托盘图标可查看更多选项。</translation>
     </message>
@@ -2595,7 +2650,22 @@ Custom key bindings will be lost.</source>
         <translation>打开启动器</translation>
     </message>
     <message>
-        <location line="+5"/>
+        <location line="+10"/>
+        <source>Open launcher...</source>
+        <translation>打开启动器…</translation>
+    </message>
+    <message>
+        <location line="+9"/>
+        <source>Capture now</source>
+        <translation>立即截图</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Capture in %1 seconds</source>
+        <translation>%1 秒后截图</translation>
+    </message>
+    <message>
+        <location line="+9"/>
         <source>Open AI Web Chat</source>
         <translation>打开 AI 网页对话</translation>
     </message>
@@ -2623,6 +2693,11 @@ Custom key bindings will be lost.</source>
         <location line="+6"/>
         <source>Open Save Path</source>
         <translation>打开保存路径</translation>
+    </message>
+    <message>
+        <location line="+51"/>
+        <source>Capturing in %1 seconds</source>
+        <translation>%1 秒后开始截图</translation>
     </message>
 </context>
 <context>
