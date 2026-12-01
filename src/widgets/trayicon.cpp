@@ -8,12 +8,13 @@
 #include "utils/pathinfo.h"
 
 #include <QApplication>
-#include <QDateTime>
 #include <QGuiApplication>
 #include <QMessageBox>
 #include <QMenu>
 #include <QPainter>
+#include <QPainterPath>
 #include <QPixmap>
+#include <QRegion>
 #include <QScreen>
 #include <QTimer>
 #include <QUrl>
@@ -22,42 +23,7 @@
 #include <QOperatingSystemVersion>
 #endif
 
-#if defined(Q_OS_WIN)
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <windows.h>
-#endif
-
 namespace {
-
-#if defined(Q_OS_WIN)
-// A QMenu that never takes the foreground stays on screen until somebody
-// tells it to close, and Qt cannot see clicks that land on other windows. The
-// tray menu therefore watches the low-level mouse stream while it is visible
-// and closes itself on the first click outside its own rectangle. Using the
-// hook instead of a foreground grab keeps the shell's tray flyout behaviour
-// untouched: it still collapses on its own, exactly as before.
-HHOOK g_trayMenuHook = nullptr;
-TrayIcon* g_trayMenuOwner = nullptr;
-
-LRESULT CALLBACK trayMenuMouseProc(int code, WPARAM wParam, LPARAM lParam)
-{
-    if (code == HC_ACTION && g_trayMenuOwner != nullptr &&
-        (wParam == WM_LBUTTONDOWN || wParam == WM_RBUTTONDOWN ||
-         wParam == WM_MBUTTONDOWN)) {
-        TrayIcon* owner = g_trayMenuOwner;
-        // Queued: hiding the menu from inside the hook re-enters the window
-        // procedure while Windows is still dispatching the click. The click
-        // position is read with QCursor inside, because the hook reports
-        // physical pixels while Qt geometry lives in logical coordinates.
-        QMetaObject::invokeMethod(
-          owner, [owner]() { owner->handleGlobalMouseDown(); },
-          Qt::QueuedConnection);
-    }
-    return CallNextHookEx(g_trayMenuHook, code, wParam, lParam);
-}
-#endif
 
 // Material icons ship as black/white SVGs, so the colour is applied here: the
 // menu needs a muted red for Quit and neutral grey for everything else.
@@ -139,9 +105,11 @@ TrayIcon::TrayIcon(QObject* parent)
         setContextMenu(m_menu);
     }
 #else
-    // No setContextMenu() here: the menu is popped up by hand in showMenu(),
-    // so Windows can be told to give it the foreground first. Without that the
-    // menu never closes when another window is clicked.
+    // Standard popup, owned by the tray icon: this is what makes the menu and
+    // the shell's tray flyout collapse together when the user clicks anywhere
+    // else. The rounded look is done with a window mask instead of a
+    // translucent frameless window, which would break exactly that behaviour.
+    setContextMenu(m_menu);
 #endif
     QIcon icon =
       QIcon::fromTheme("flameshot-tray", QIcon(GlobalValues::trayIconPath()));
@@ -172,29 +140,8 @@ TrayIcon::TrayIcon(QObject* parent)
     connect(this, &TrayIcon::activated, this, [this](ActivationReason r) {
         if (r == Trigger) {
             startGuiCapture();
-        } else if (r == Context) {
-            showMenu();
         }
     });
-#endif
-
-    // Keep the mouse hook in sync with the menu: it only has to exist while
-    // the menu is on screen.
-    connect(m_menu, &QMenu::aboutToShow, this, &TrayIcon::installMenuHook);
-    connect(m_menu, &QMenu::aboutToHide, this, &TrayIcon::removeMenuHook);
-
-#ifdef Q_OS_WIN
-    // Safety net: whatever the popup did with the foreground, an application
-    // that drops out of the active state must not leave the menu behind.
-    connect(qApp,
-            &QGuiApplication::applicationStateChanged,
-            this,
-            [this](Qt::ApplicationState state) {
-                if (state == Qt::ApplicationInactive && m_menu &&
-                    m_menu->isVisible()) {
-                    m_menu->hide();
-                }
-            });
 #endif
 
 #ifdef Q_OS_WIN
@@ -220,7 +167,6 @@ TrayIcon::TrayIcon(QObject* parent)
 
 TrayIcon::~TrayIcon()
 {
-    removeMenuHook();
     delete m_menu;
 }
 
@@ -294,13 +240,12 @@ void TrayIcon::initMenu()
     quitAction->setIcon(tintedIcon(iconDir + QStringLiteral("exit-to-app.svg"),
                                    QColor(QStringLiteral("#b4453a"))));
 
-    // Rounded panel: the stylesheet paints the rounded rectangle, the window
-    // itself has to be translucent for the corners to actually be seen.
-    m_menu->setWindowFlags(m_menu->windowFlags() | Qt::FramelessWindowHint |
-                           Qt::NoDropShadowWindowHint);
-    m_menu->setAttribute(Qt::WA_TranslucentBackground);
+    // Rounded panel without the translucent-window trick: a plain popup window
+    // clipped to a rounded region keeps Qt's normal popup handling intact, so
+    // the menu still closes together with the shell's tray flyout.
     m_menu->setStyleSheet(menuStyleSheet());
     m_menu->setMinimumWidth(224);
+    m_menu->installEventFilter(this);
     // Hovering "Open Launcher" explains the delay behaviour; QMenu hides
     // action tooltips unless this is switched on.
     m_menu->setToolTipsVisible(true);
@@ -324,56 +269,19 @@ void TrayIcon::initMenu()
     m_menu->addAction(quitAction);
 }
 
-void TrayIcon::showMenu()
+bool TrayIcon::eventFilter(QObject* watched, QEvent* event)
 {
-    // A click on the tray icon reaches the hook first (it hides the menu) and
-    // the icon's Context signal a moment later; without this window the menu
-    // would pop up again on the same click.
-    if (QDateTime::currentMSecsSinceEpoch() - m_lastMenuHideMs < 300) {
-        return;
+    // Keep the rounded corners while the window itself stays a normal popup:
+    // the stylesheet paints a rounded background, the mask cuts the corners
+    // off so the desktop shows through them.
+    if (watched == m_menu && event->type() == QEvent::Resize) {
+        QPainterPath path;
+        path.addRoundedRect(QRectF(m_menu->rect()).adjusted(0.5, 0.5, -0.5, -0.5),
+                            10,
+                            10);
+        m_menu->setMask(QRegion(path.toFillPolygon().toPolygon()));
     }
-    m_menu->popup(QCursor::pos());
-}
-
-void TrayIcon::handleGlobalMouseDown()
-{
-    if (m_menu == nullptr || !m_menu->isVisible()) {
-        return;
-    }
-    // QCursor::pos() rather than the hook's coordinates: Windows reports
-    // physical pixels, Qt geometry is in logical ones.
-    if (m_menu->frameGeometry().contains(QCursor::pos())) {
-        return;
-    }
-    m_lastMenuHideMs = QDateTime::currentMSecsSinceEpoch();
-    m_menu->hide();
-}
-
-void TrayIcon::installMenuHook()
-{
-#if defined(Q_OS_WIN)
-    if (g_trayMenuHook != nullptr) {
-        return;
-    }
-    g_trayMenuOwner = this;
-    g_trayMenuHook = ::SetWindowsHookExW(
-      WH_MOUSE_LL, trayMenuMouseProc, ::GetModuleHandleW(nullptr), 0);
-    if (g_trayMenuHook == nullptr) {
-        g_trayMenuOwner = nullptr;
-        AiLog::warn(QStringLiteral("tray: mouse hook could not be installed"));
-    }
-#endif
-}
-
-void TrayIcon::removeMenuHook()
-{
-#if defined(Q_OS_WIN)
-    if (g_trayMenuHook != nullptr) {
-        ::UnhookWindowsHookEx(g_trayMenuHook);
-        g_trayMenuHook = nullptr;
-    }
-    g_trayMenuOwner = nullptr;
-#endif
+    return QSystemTrayIcon::eventFilter(watched, event);
 }
 
 void TrayIcon::startGuiCapture()

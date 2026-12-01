@@ -12,25 +12,17 @@ public:
     TrayIcon(QObject* parent = nullptr);
     virtual ~TrayIcon();
 
-    // Target of the Windows low-level mouse hook that closes the tray menu
-    // when the next click lands outside of it (see trayicon.cpp).
-    void handleGlobalMouseDown();
+    // Rounds the tray menu's window corners: the menu stays a plain popup, so
+    // the corners are cut with a mask instead (see trayicon.cpp).
+    bool eventFilter(QObject* watched, QEvent* event) override;
 
 private:
     void initTrayIcon();
     void initMenu();
 
     void startGuiCapture();
-    // Pops the tray menu up at the cursor. The menu is shown by hand instead
-    // of through setContextMenu(), so the mouse hook can watch it.
-    void showMenu();
-    void installMenuHook();
-    void removeMenuHook();
 
     QMenu* m_menu;
     QAction* m_launcherAction;
     QAction* m_versionAction;
-    // Set when the hook hid the menu, so the tray icon's Context signal (which
-    // arrives right after the same click) does not reopen it.
-    qint64 m_lastMenuHideMs = 0;
 };
