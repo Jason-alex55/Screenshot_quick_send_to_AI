@@ -44,13 +44,40 @@ README = """AIShot 便携版 {tag}
 """.format(tag=TAG)
 
 
-def vc_crt_dir():
+CRT_NAMES = (
+    "concrt140.dll",
+    "msvcp140.dll",
+    "msvcp140_1.dll",
+    "msvcp140_2.dll",
+    "msvcp140_atomic_wait.dll",
+    "msvcp140_codecvt_ids.dll",
+    "vcruntime140.dll",
+    "vcruntime140_1.dll",
+    "vcruntime140_threads.dll",
+)
+
+
+def crt_dlls():
+    """Pick the Visual C++ runtime that matches the machine.
+
+    System32 normally holds the redistributable the machine already runs, which
+    is newer than the copy shipped with the build tools. Preferring the build
+    tools copy means the exe folder shadows the system one with an older
+    runtime, and Qt plugins can then fail to load (blank icons).
+    """
+    roots = [Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32"]
     program_files = os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")
     base = Path(program_files) / "Microsoft Visual Studio/2022/BuildTools/VC/Redist/MSVC"
-    if not base.is_dir():
-        return None
-    candidates = sorted(base.glob("*/x64/Microsoft.VC143.CRT"))
-    return candidates[-1] if candidates else None
+    if base.is_dir():
+        roots.extend(sorted(base.glob("*/x64/Microsoft.VC143.CRT"), reverse=True))
+    found = []
+    for name in CRT_NAMES:
+        for root in roots:
+            candidate = root / name
+            if candidate.is_file():
+                found.append(candidate)
+                break
+    return found
 
 
 def copy_tree(src: Path, dst: Path):
@@ -76,10 +103,10 @@ def main():
 
     copy_tree(BUILD, payload)
 
-    crt = vc_crt_dir()
-    if crt is None:
-        raise SystemExit("VC143 runtime folder not found")
-    for dll in sorted(crt.glob("*.dll")):
+    crt = crt_dlls()
+    if not crt:
+        raise SystemExit("Visual C++ runtime DLLs not found")
+    for dll in crt:
         shutil.copy2(dll, payload / dll.name)
 
     (payload / "portable.flag").write_bytes(b"")

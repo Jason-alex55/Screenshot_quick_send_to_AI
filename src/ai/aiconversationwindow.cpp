@@ -181,7 +181,18 @@ AiConversationWindow::AiConversationWindow(QWidget* parent)
     if (!m_opaqueFrame) {
         setAttribute(Qt::WA_TranslucentBackground, true);
     }
-    resize(420, 520);
+    // First run has no stored geometry. The old 420x520 default is a
+    // phone-sized column and both AI pages are desktop layouts, so a fresh
+    // install now opens a real window, centred on the primary screen.
+    QScreen* primaryScreen = QGuiApplication::primaryScreen();
+    const QRect available = primaryScreen != nullptr
+                              ? primaryScreen->availableGeometry()
+                              : QRect(0, 0, 1280, 800);
+    const QSize defaultSize(qMin(1200, available.width() * 4 / 5),
+                            qMin(780, available.height() * 4 / 5));
+    resize(defaultSize);
+    move(available.center() -
+         QPoint(defaultSize.width() / 2, defaultSize.height() / 2));
     setMinimumSize(kMinWindowWidth, kMinWindowHeight);
     // Needed for the border cursor to follow the mouse without a button held.
     setMouseTracking(true);
