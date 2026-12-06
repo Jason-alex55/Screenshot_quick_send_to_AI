@@ -1441,6 +1441,16 @@ void AiConversationWindow::showForRequest()
     applyMemoryTargets();
     setTaskbarEntryVisible(true);
     const bool cameBackFromPark = restoreFromOffscreen();
+    // Position is decided every time, never restored from the ini: the window
+    // belongs next to the capture selection, and only its size is a user
+    // preference. Done before show() so the window never appears at the old
+    // stored spot first (restoreGeometry() moved it there).
+    // Only the capture-triggered path moves the window: a stored geometry is
+    // honoured otherwise, so a window the user dragged somewhere stays there
+    // when opened from the tray.
+    if (!m_besideAnchor.isNull()) {
+        placeBeside(m_besideAnchor);
+    }
     // show() only maps the window, it does NOT clear Qt::WindowMinimized
     // (ShowWindow(SW_SHOW) leaves a minimized window in the taskbar). A
     // minimized window therefore stayed minimized through AI 搜 and looked like
@@ -1467,6 +1477,50 @@ void AiConversationWindow::showForRequest()
     }
     // Deliberately NO reload/navigate: the page and its conversation history
     // must survive across screenshots.
+}
+
+void AiConversationWindow::setBesideAnchor(const QRect& rect)
+{
+    m_besideAnchor = rect;
+}
+
+void AiConversationWindow::placeBeside(const QRect& anchor)
+{
+    if (anchor.isNull() || m_parked) {
+        return;
+    }
+    QScreen* screen = QGuiApplication::screenAt(anchor.center());
+    if (screen == nullptr) {
+        screen = QGuiApplication::primaryScreen();
+    }
+    if (screen == nullptr) {
+        return;
+    }
+    const QRect avail = screen->availableGeometry();
+    constexpr int kGap = 12;
+    const QSize sz = size();
+
+    // Right of the selection first, then left, and when neither side fits
+    // (a wide selection on a small screen) drop below it.
+    int x = anchor.right() + kGap;
+    int y = anchor.center().y() - sz.height() / 2;
+    if (x + sz.width() > avail.right()) {
+        x = anchor.left() - kGap - sz.width();
+    }
+    if (x < avail.left()) {
+        x = anchor.right() - sz.width();
+        y = anchor.bottom() + kGap;
+    }
+    const int maxX = qMax(avail.left(), avail.right() - sz.width() + 1);
+    const int maxY = qMax(avail.top(), avail.bottom() - sz.height() + 1);
+    x = qBound(avail.left(), x, maxX);
+    y = qBound(avail.top(), y, maxY);
+    if (QPoint(x, y) == pos()) {
+        return;
+    }
+    move(x, y);
+    // Top-level move: WebView2 only learns about it through this call.
+    notifyWebViewsHostMoved();
 }
 
 void AiConversationWindow::clearConversation()
@@ -1921,5 +1975,19 @@ void AiConversationWindow::restoreGeometry()
       settings.value(QString::fromLatin1(kGeometryKey)).toByteArray();
     if (!geo.isEmpty()) {
         QWidget::restoreGeometry(geo);
+    }
+    // Only the size is a preference. A window saved on a bigger screen has to
+    // stay usable on a smaller one, so it never exceeds 90% of the available
+    // area - that keeps the same relative size across resolutions.
+    QScreen* screen = QGuiApplication::primaryScreen();
+    if (screen == nullptr) {
+        return;
+    }
+    const QRect avail = screen->availableGeometry();
+    if (width() > avail.width() || height() > avail.height()) {
+        const qreal ratio = qMin(qreal(avail.width()) / width(),
+                                 qreal(avail.height()) / height());
+        resize(qMax(kMinWindowWidth, int(width() * ratio)),
+               qMax(kMinWindowHeight, int(height() * ratio)));
     }
 }

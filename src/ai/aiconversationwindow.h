@@ -63,6 +63,11 @@ public:
     // Show/focus the window (also undoes a capture-time park).
     void showForRequest();
 
+    // Where the window should appear: next to the capture selection (global
+    // coordinates). An empty rect means "open at the default spot". Only the
+    // size is persisted across runs, so this decides the position every time.
+    void setBesideAnchor(const QRect& rect);
+
     // User-facing "close" (the X button, or Escape during a capture). WebView2
     // must never be hidden, so this parks the window offscreen and drops its
     // taskbar entry instead - visually the same as closing, but the pages stay
@@ -360,4 +365,7 @@ private:
     bool m_quitRequested = false;      // app is exiting; allow a real close
     bool m_everShown = false;          // has been presented at least once
     QPoint m_savedPos;                 // position to restore after the capture
+    QRect m_besideAnchor;              // capture selection to open next to
+    // Moves the window next to `anchor` (right, else left, else below).
+    void placeBeside(const QRect& anchor);
 };

@@ -421,6 +421,9 @@ void Flameshot::openWebMode()
         return;
     }
     m_webModeActive = true;
+    // Opened from the tray, not from a capture: no selection to sit beside, so
+    // the window goes to its default spot instead of an old capture's corner.
+    m_aiConversationWindow->setBesideAnchor(QRect());
     // Open the default web provider (the leftmost web tab).
     const QString providerId = m_aiConversationWindow->defaultWebProviderId();
     if (providerId.isEmpty()) {
@@ -1029,6 +1032,8 @@ void Flameshot::sendImageToProvider(const QString& providerId)
     if (!m_aiConversationWindow) {
         return;
     }
+    // Open next to the capture that is being sent, not at a fixed spot.
+    m_aiConversationWindow->setBesideAnchor(getLastRegion());
     // If the previous temp file was already cleaned up, regenerate it.
     if (m_pendingWebFilePath.isEmpty() ||
         !QFile::exists(m_pendingWebFilePath)) {
