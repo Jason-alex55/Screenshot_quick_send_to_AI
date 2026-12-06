@@ -44,11 +44,17 @@ QPixmap toolPreviewIcon(CaptureTool* tool,
     const QPixmap glyph = tool->icon(mainColor, true).pixmap(kGlyph, kGlyph);
     if (!glyph.isNull()) {
         QPixmap tinted(glyph.size());
+        // Same rule as the capture toolbar: the ratio has to be set before
+        // painting, or a high-DPI glyph is drawn at its logical size into the
+        // top-left quarter of the canvas.
+        tinted.setDevicePixelRatio(glyph.devicePixelRatio());
         tinted.fill(Qt::transparent);
         QPainter tintPainter(&tinted);
         tintPainter.drawPixmap(0, 0, glyph);
         tintPainter.setCompositionMode(QPainter::CompositionMode_SourceIn);
-        tintPainter.fillRect(tinted.rect(), glyphColor);
+        tintPainter.fillRect(
+          QRect(QPoint(0, 0), tinted.size() / tinted.devicePixelRatio()),
+          glyphColor);
         tintPainter.end();
         painter.drawPixmap(QPointF((kSide - kGlyph) / 2.0,
                                    (kSide - kGlyph) / 2.0),

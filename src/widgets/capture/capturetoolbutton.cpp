@@ -88,13 +88,20 @@ void CaptureToolButton::updateIcon()
         setIcon(icon());
     } else {
         QPixmap tinted(base.size());
+        // The ratio must be set before painting. QIcon::pixmap() already returns
+        // a pixmap scaled by the screen's device pixel ratio, so drawing it into
+        // a ratio-1 canvas paints it at its logical size: on a 200% screen the
+        // glyph ends up shrunk into the top-left corner instead of filling the
+        // button.
+        tinted.setDevicePixelRatio(base.devicePixelRatio());
         tinted.fill(Qt::transparent);
         QPainter painter(&tinted);
         painter.drawPixmap(0, 0, base);
         painter.setCompositionMode(QPainter::CompositionMode_SourceIn);
-        painter.fillRect(tinted.rect(), foregroundColor());
+        painter.fillRect(
+          QRect(QPoint(0, 0), tinted.size() / tinted.devicePixelRatio()),
+          foregroundColor());
         painter.end();
-        tinted.setDevicePixelRatio(base.devicePixelRatio());
         setIcon(QIcon(tinted));
     }
     setIconSize(size() * 0.6);
