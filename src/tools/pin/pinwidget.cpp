@@ -368,41 +368,34 @@ void PinWidget::beginResize(int edges, const QPoint& cursor)
     m_resizeEdges = edges;
     m_resizeStartCursor = cursor;
     m_resizeStartGeometry = geometry();
-    m_resizeAspect = m_contentSize;
     m_resizeStartInset = m_inset;
 }
 
 void PinWidget::updateResize(const QPoint& cursor)
 {
-    if (!m_resizing || m_resizeAspect.isEmpty()) {
+    if (!m_resizing) {
         return;
     }
     const QPoint delta = cursor - m_resizeStartCursor;
     const QRect start = m_resizeStartGeometry;
     const int inset = m_resizeStartInset;
-    const qreal aspect =
-      m_resizeAspect.width() / qMax(1.0, m_resizeAspect.height());
+    const int startWidth = qMax(1, start.width() - 2 * inset);
+    const int startHeight = qMax(1, start.height() - 2 * inset);
 
-    bool horizontal = (m_resizeEdges & (ResizeLeft | ResizeRight)) != 0;
-    const bool vertical = (m_resizeEdges & (ResizeTop | ResizeBottom)) != 0;
-    if (horizontal && vertical) {
-        // Corner: the axis the user moved further (relatively) wins, so the
-        // picture follows the cursor instead of only one of the two directions.
-        const qreal relX = qAbs(static_cast<qreal>(delta.x())) /
-                           qMax(1.0, m_resizeAspect.width());
-        const qreal relY = qAbs(static_cast<qreal>(delta.y())) /
-                           qMax(1.0, m_resizeAspect.height());
-        horizontal = relX >= relY;
+    // Free resize: only the dragged edges move, exactly like the border of a
+    // normal window. The picture inside keeps its own ratio (renderContent),
+    // so changing the width never changes the height of the window.
+    qreal width = startWidth;
+    qreal height = startHeight;
+    if (m_resizeEdges & ResizeLeft) {
+        width = startWidth - delta.x();
+    } else if (m_resizeEdges & ResizeRight) {
+        width = startWidth + delta.x();
     }
-
-    qreal width = m_resizeAspect.width();
-    qreal height = m_resizeAspect.height();
-    if (horizontal) {
-        width += (m_resizeEdges & ResizeRight) ? delta.x() : -delta.x();
-    } else if (vertical) {
-        height += (m_resizeEdges & ResizeBottom) ? delta.y() : -delta.y();
-    } else {
-        return;
+    if (m_resizeEdges & ResizeTop) {
+        height = startHeight - delta.y();
+    } else if (m_resizeEdges & ResizeBottom) {
+        height = startHeight + delta.y();
     }
 
     QScreen* screen = screenForWindow();
@@ -410,35 +403,11 @@ void PinWidget::updateResize(const QPoint& cursor)
                           ? screen->availableGeometry()
                           : QRect(QPoint(0, 0), QSize(3840, 2160));
     const qreal maxWidth =
-      qMax(static_cast<qreal>(MIN_SIZE), avail.width() - 2.0 * inset);
+      qMax(MIN_SIZE, avail.width() - 2.0 * inset);
     const qreal maxHeight =
-      qMax(static_cast<qreal>(MIN_SIZE), avail.height() - 2.0 * inset);
-
-    // The ratio is locked, so one dimension decides and the other follows; both
-    // ends are clamped after that (a very wide picture on a short screen).
-    if (horizontal) {
-        width = qBound(MIN_SIZE, width, maxWidth);
-        height = width / aspect;
-        if (height > maxHeight) {
-            height = maxHeight;
-            width = height * aspect;
-        }
-        if (height < MIN_SIZE) {
-            height = MIN_SIZE;
-            width = height * aspect;
-        }
-    } else {
-        height = qBound(MIN_SIZE, height, maxHeight);
-        width = height * aspect;
-        if (width > maxWidth) {
-            width = maxWidth;
-            height = width / aspect;
-        }
-        if (width < MIN_SIZE) {
-            width = MIN_SIZE;
-            height = width / aspect;
-        }
-    }
+      qMax(MIN_SIZE, avail.height() - 2.0 * inset);
+    width = qBound(MIN_SIZE, width, maxWidth);
+    height = qBound(MIN_SIZE, height, maxHeight);
 
     const QSize content(qRound(width), qRound(height));
     const QSize windowSize(content.width() + 2 * inset,
@@ -477,20 +446,21 @@ void PinWidget::finishResize()
     // Chrome metrics are recomputed once, at the end: changing the padding on
     // every mouse move would make the window jitter under the cursor.
     updateLayoutMetrics();
-    // The padding may have changed size (buttons scale with the picture), so the
-    // picture is refitted into the box that is actually left for it.
+    // The padding may have changed size (the buttons scale with the picture),
+    // so the box the label really owns is re-read before drawing again.
     const QSize box(width() - 2 * m_inset, height() - 2 * m_inset);
+    if (!box.isEmpty()) {
+        m_contentSize = box;
+    }
+    renderContent();
+    // The wheel zoom is measured against the picture that is on screen now, so
+    // the next scroll step continues from where the drag left it instead of
+    // jumping back to the original size.
     const QSizeF base = m_pixmap.deviceIndependentSize();
-    if (!box.isEmpty() && base.width() > 0) {
-        m_contentSize =
-          base.scaled(QSizeF(box), Qt::KeepAspectRatio).toSize();
-        // The wheel-zoom factor is measured against the original picture, so a
-        // window resized by hand must move that reference: otherwise the next
-        // scroll step jumps back to the size the picture had before.
-        m_scaleFactor = m_contentSize.width() / base.width();
+    if (base.width() > 0) {
+        m_scaleFactor = m_pictureSize.width() / base.width();
     }
     m_currentStepScaleFactor = 1.0;
-    renderContent();
     repositionToolButtons();
     applyResizeCursor(resizeEdgesAt(mapFromGlobal(QCursor::pos())));
 }
@@ -628,11 +598,9 @@ void PinWidget::applyMaximizedPixmap()
     const QSize available = size() - QSize(2 * m_inset, 2 * m_inset);
     if (available.width() > 0 && available.height() > 0) {
         m_label->setAlignment(Qt::AlignCenter);
-        // Fit the picture to the window, in logical pixels; renderContent()
-        // then draws it at the density of the monitor the window is on.
-        const QSizeF base = m_pixmap.deviceIndependentSize();
-        m_contentSize = base.scaled(QSizeF(available), Qt::KeepAspectRatio)
-                          .toSize();
+        // Maximized: the box is the whole window, the picture is letterboxed
+        // inside it (renderContent fits it, ratio kept).
+        m_contentSize = available;
         renderContent();
     }
     m_applyingMaximizedPixmap = false;
@@ -643,12 +611,20 @@ void PinWidget::renderContent(bool fast)
     if (m_source.isNull() || m_label == nullptr || m_contentSize.isEmpty()) {
         return;
     }
-    // Native pixels for this monitor: the label then claims exactly
-    // m_contentSize logical pixels, so the layout does not depend on the
-    // density while the picture itself is never resampled twice.
+    // The picture is fitted INSIDE the box, ratio kept: dragging one edge only
+    // changes that axis, and the leftover space becomes a band instead of a
+    // stretched screenshot.
+    const QSizeF base = m_pixmap.deviceIndependentSize();
+    const QSize fitted =
+      base.scaled(QSizeF(m_contentSize), Qt::KeepAspectRatio).toSize();
+    m_pictureSize = QSize(qMax(1, fitted.width()), qMax(1, fitted.height()));
+
+    // Native pixels for this monitor: the label then claims exactly the fitted
+    // size, so the layout does not depend on the density while the picture
+    // itself is never resampled twice.
     const QSize deviceSize(
-      qMax(1, qRound(m_contentSize.width() * m_dpr)),
-      qMax(1, qRound(m_contentSize.height() * m_dpr)));
+      qMax(1, qRound(m_pictureSize.width() * m_dpr)),
+      qMax(1, qRound(m_pictureSize.height() * m_dpr)));
     // A resize drag re-renders on every mouse move: smooth filtering there
     // costs tens of milliseconds on a 4K picture and makes the edge lag behind
     // the cursor. The fast path is swapped for the real one when the drag ends.
@@ -660,6 +636,7 @@ void PinWidget::renderContent(bool fast)
     QPixmap rendered = QPixmap::fromImage(scaled);
     rendered.setDevicePixelRatio(m_dpr);
     m_label->setPixmap(rendered);
+    update();
 }
 
 void PinWidget::resizeEvent(QResizeEvent* event)
@@ -667,6 +644,15 @@ void PinWidget::resizeEvent(QResizeEvent* event)
     QWidget::resizeEvent(event);
     if (m_maximized) {
         applyMaximizedPixmap();
+    } else if (!m_resizing) {
+        // The window is authoritative for the box: anything that resizes it
+        // from the outside (adjustSize after a zoom, a programmatic resize)
+        // must not leave the picture drawn for an older box.
+        const QSize box(width() - 2 * m_inset, height() - 2 * m_inset);
+        if (!box.isEmpty() && box != m_contentSize) {
+            m_contentSize = box;
+            renderContent();
+        }
     }
     repositionToolButtons();
 }
@@ -1147,28 +1133,45 @@ bool PinWidget::event(QEvent* event)
 void PinWidget::paintEvent(QPaintEvent* event)
 {
     Q_UNUSED(event)
+    if (m_label == nullptr || m_label->size().isEmpty()) {
+        return;
+    }
+    QPainter painter(this);
+    painter.setRenderHint(QPainter::Antialiasing, false);
+
+    const QRect box = m_label->geometry();
+    const QSize picture =
+      m_pictureSize.isEmpty() ? box.size() : m_pictureSize;
+    const QRect pictureRect(
+      box.topLeft() + QPoint((box.width() - picture.width()) / 2,
+                             (box.height() - picture.height()) / 2),
+      picture);
+
+    // Letterbox band. The window resizes on each axis independently, so a
+    // picture that does not fill it leaves empty space on one axis; it has to be
+    // painted, because the window itself is translucent and the desktop would
+    // otherwise show through the gap.
+    if (pictureRect.size() != box.size()) {
+        painter.fillRect(box, QColor(Qt::white));
+    }
+
     // Hard black hairline hugging the capture, drawn in the margin just
     // outside the label (the label is a child widget and paints over anything
     // inside its own rect). The frameless window plus a soft drop shadow is
     // not enough to read as an edge: a screenshot of a white page pinned on a
     // white background looks like part of the desktop.
-    if (m_label != nullptr && !m_label->size().isEmpty()) {
-        QPainter painter(this);
-        painter.setRenderHint(QPainter::Antialiasing, false);
-        painter.setPen(QPen(Qt::black, kBorderWidth));
-        // Four explicit lines instead of drawRect(): drawRect() grows the
-        // outline by a pixel, which put the right/bottom edge one pixel
-        // further out than the left/top one.
-        const QRect g = m_label->geometry();
-        const int left = g.left() - kBorderWidth;
-        const int right = g.right() + kBorderWidth;
-        const int top = g.top() - kBorderWidth;
-        const int bottom = g.bottom() + kBorderWidth;
-        painter.drawLine(left, top, right, top);
-        painter.drawLine(left, bottom, right, bottom);
-        painter.drawLine(left, top, left, bottom);
-        painter.drawLine(right, top, right, bottom);
-    }
+    painter.setPen(QPen(Qt::black, kBorderWidth));
+    // Four explicit lines instead of drawRect(): drawRect() grows the
+    // outline by a pixel, which put the right/bottom edge one pixel
+    // further out than the left/top one.
+    const int left = pictureRect.left() - kBorderWidth;
+    const int right = pictureRect.right() + kBorderWidth;
+    const int top = pictureRect.top() - kBorderWidth;
+    const int bottom = pictureRect.bottom() + kBorderWidth;
+    painter.drawLine(left, top, right, top);
+    painter.drawLine(left, bottom, right, bottom);
+    painter.drawLine(left, top, left, bottom);
+    painter.drawLine(right, top, right, bottom);
 }
 
 void PinWidget::pinchTriggered(QPinchGesture* gesture)

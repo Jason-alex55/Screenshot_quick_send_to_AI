@@ -500,9 +500,10 @@ round 3: close（双双 LOW）→ re-open（NORMAL）→ restoreSurface ×2 → 
 | `PinWidget` 渲染 | 保留**原图** `m_source`（DPR 归 1）；`renderContent()` 按 `m_contentSize × 当前屏 DPR` 重采样并 `setDevicePixelRatio()`，逻辑尺寸不变 | 把已经缩过的 pixmap 再缩放（`m_pixmap` 只用于保存/复制/入绳） | 跨屏后图变糊、越缩越糊 |
 | `PinWidget` 尺寸 | 布局全部由 `uiUnit()` 派生（内容短边的 4.4%，夹在 18–30 逻辑像素），图标按 2× 渲染 + DPR 2 | 固定像素的边距/按钮（22px 时代） | 大图钉的按钮过小、小图钉被按钮盖满 |
 | `PinWidget` 初始位置 | 传入的 `geometry` 是**设备像素**（截图选区同时是裁图矩形），按光标所在屏的原点换算成逻辑坐标：`(x-origin)/dpr+origin` | 直接当逻辑坐标用（2026-12-09 一度改错，150% 屏上整体偏移） | 钉出来的窗口不在选区上 |
-| `PinWidget` 四边缩放 | 内边距带（`qBound(4, m_inset, 8)` px）命中边或角即 `beginResize()`，**比例锁定**：一条边决定尺寸、另一条按原图比例跟随；被拖的边跟手，对边不动 | 自由改宽高（图被拉伸或留黑边）；用 `startSystemResize()` | 前者把截图拉变形；后者原生循环独占几何，中途无法重排图片 |
+| `PinWidget` 四边缩放 | 内边距带（`qBound(4, m_inset, 8)` px）命中边或角即 `beginResize()`：**只动被拖的那条边**（拖右/左只改宽，拖上/下只改高），对面那条边不动 | 比例锁定式缩放（拖一边另一条跟着变，2026-12-09 第一版，用户否掉）；自由拉伸图片；`startSystemResize()` | 比例锁定很怪（只想要宽变化，高却变了）；拉伸把截图拉变形；原生循环独占几何，中途无法重排图片 |
+| `PinWidget` 内缩留白 | `renderContent()` 用 `KeepAspectRatio` 把图装进内容盒，图与盒等比不一致时留白（`paintEvent` 填白 + 黑细线画在**图片**矩形上，不是盒子矩形） | 让图填满盒子（`IgnoreAspectRatio`）；留白不画（窗口是半透明的，会透出桌面） | 前者把截图拉变形；后者留白处是"洞"，看见壁纸 |
 | `PinWidget` 缩放中的绘制 | `renderContent(true)` 走 `FastTransformation`，松手后按 `antialiasingPinZoom` 重画一次 | 拖动中每帧 `SmoothTransformation` | 4K 图每次鼠标移动重采样几十毫秒，边框明显跟不上光标 |
-| `PinWidget` 缩放后的缩放系数 | `finishResize()` 用「新内容宽度 / 原图宽度」回写 `m_scaleFactor` | 保持旧系数 | 手动拉大后滚一下滚轮，窗口立刻跳回拉大前的大小 |
+| `PinWidget` 缩放后的滚轮基准 | `finishResize()` 用「当前图片宽度 / 原图宽度」回写 `m_scaleFactor` | 保持旧系数 | 手动拉过之后滚一下滚轮，窗口立刻跳回拉大前的大小 |
 | `PinWidget` 鼠标事件 | `m_label` 设 `WA_TransparentForMouseEvents` + 窗口 `setMouseTracking(true)` | 让 QLabel 自己收事件 | 光标从边框移进图片后形状卡在缩放箭头，图片区域也判不到边 |
 | `WebView2Host::applyDpiChange()` | `ICoreWebView2Controller3`：`put_ShouldDetectMonitorScaleChanges(FALSE)` + `put_RasterizationScale(dpr)`，再 `resizeController()` + `NotifyParentWindowPositionChanged()` + `forceRepaint()` | 只 `resizeController()`（纯 DPI 变化不会触发 Qt resize，边界根本不会重算） | 网页按旧屏密度栅格化：跨屏后模糊或排版被挤成一条 |
 | 触发点 | `AiConversationWindow::event()` 的 `Move` / `ScreenChangeInternal` / `DevicePixelRatioChange` + `showEvent`；`PinWidget` 另连当前屏的 `logicalDotsPerInchChanged` | 只在构造时读一次 DPR | 拖到另一块屏不重绘 |

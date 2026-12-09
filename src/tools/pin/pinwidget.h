@@ -66,8 +66,10 @@ private:
 
     // Draws the picture for the current monitor density. The source image is
     // kept at full resolution, so every screen gets a native-pixel copy instead
-    // of a scaled-up one. `fast` skips the smooth filter (used while an edge is
-    // being dragged, where a filtered 4K rescale would lag behind the cursor).
+    // of a scaled-up one. The picture is fitted inside the content box keeping
+    // its ratio, so a window resized on one axis only gets empty bands on the
+    // other one - never a stretched screenshot. `fast` skips the smooth filter
+    // (used while an edge is being dragged).
     void renderContent(bool fast = false);
     // Chrome metrics derived from the picture size (relative units), so the
     // buttons keep the same proportion at any zoom level or DPI.
@@ -76,8 +78,8 @@ private:
     void applyZoom();
 
     // Border strips: the four edges (and the corners they form) resize the
-    // window instead of moving it. The picture is re-fitted to the new box at a
-    // locked aspect ratio, so a pinned screenshot is never distorted.
+    // window instead of moving it. Only the dragged edge moves; the picture
+    // keeps its ratio and is letterboxed inside the box.
     enum ResizeEdge
     {
         ResizeNone = 0,
@@ -154,7 +156,6 @@ private:
     bool m_resizing{ false };
     QPoint m_resizeStartCursor;
     QRect m_resizeStartGeometry;
-    QSizeF m_resizeAspect{ 1.0, 1.0 }; // content ratio locked during the drag
     int m_resizeStartInset{ 7 };       // padding frozen until the drag ends
 
     bool m_expanding{ false };
@@ -164,7 +165,8 @@ private:
     qreal m_currentStepScaleFactor{ 1 };
 
     // Layout, in logical (DPI-independent) pixels.
-    QSize m_contentSize;      // size of the picture inside the card
+    QSize m_contentSize;      // the box the picture lives in (window minus padding)
+    QSize m_pictureSize;      // fitted picture inside that box (ratio kept)
     qreal m_dpr{ 1 };         // density of the monitor that owns the window
     int m_inset{ 7 };         // padding between picture and window edge
     int m_buttonSize{ 22 };
