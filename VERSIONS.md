@@ -1,7 +1,12 @@
 # AIShot 版本文档
 
-> 最后更新：2026-11-30
+> 最后更新：2026-12-09
 > 规则：每达到一个可交付状态，就 `commit` + 打 `aishot-<YYYY-MM-DD>` 标签。快照不再保留，退档靠标签 + 重编。
+
+## 仓库
+
+- 远端：`origin` = https://github.com/Jason-alex55/Screenshot_quick_send_to_AI （主分支 `main`）
+- `upstream` = https://github.com/flameshot-org/flameshot （只用于对照，不要往那边推）
 
 ## 当前版本
 
