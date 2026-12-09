@@ -26,6 +26,22 @@ constexpr int kMinTop = 0;
 // The shrink only starts once the picture's top edge is this close to the top
 // of the screen. Anything larger felt like "it shrinks before I even move".
 constexpr int kShrinkRange = 70;
+// Slack around the card inside the ghost window: the stacked shadow plus the
+// hint pill hanging under the card.
+constexpr int kShadowPad = kShadow + 8;
+constexpr int kHintPad = kHintHeight;
+
+// The ghost is only as big as the card it paints, not a full-screen overlay.
+// A screen-sized translucent window that repaints at pointer rate forces the
+// compositor to re-composite the whole desktop on every mouse move, which is
+// what showed up as unrelated parts of the screen flickering.
+QRect footprintFor(const QRect& card)
+{
+    return QRect(card.x() - kShadowPad,
+                 card.y() - kShadowPad,
+                 card.width() + 2 * kShadowPad,
+                 card.height() + 2 * kShadowPad + kHintPad);
+}
 
 QString hintText()
 {
@@ -70,14 +86,10 @@ void RopeDragGhost::begin(const QPixmap& pixmap,
     m_grab = grab.isNull() ? cursor - startRect.topLeft() : grab;
     m_ready = false;
     m_active = true;
+    m_thumb = QPixmap();
+    m_thumbSize = QSize();
 
-    QScreen* screen = QGuiApplication::screenAt(cursor);
-    if (screen == nullptr) {
-        screen = QGuiApplication::primaryScreen();
-    }
-    if (screen != nullptr) {
-        setGeometry(screen->geometry());
-    }
+    setGeometry(footprintFor(startRect));
     if (!isVisible()) {
         show();
     }
@@ -89,12 +101,10 @@ void RopeDragGhost::updateTo(const QPoint& cursor)
     if (!m_active) {
         return;
     }
+
     QScreen* screen = QGuiApplication::screenAt(cursor);
     if (screen == nullptr) {
         screen = QGuiApplication::primaryScreen();
-    }
-    if (screen != nullptr && geometry() != screen->geometry()) {
-        setGeometry(screen->geometry());
     }
 
     // Depth into the top band: 0 at its bottom edge, 1 at the very top. Scaling
@@ -123,9 +133,6 @@ void RopeDragGhost::updateTo(const QPoint& cursor)
         return;
     }
     const bool becameReady = ready && !m_ready;
-    // Repaint only what changed: the old card, the new card and the hint.
-    const QRect dirty = m_cardRect.united(next).adjusted(
-      -kShadow - 8, -kShadow - 8, kShadow + 8, kShadow + 8 + kHintHeight);
     m_cardRect = next;
     m_ready = ready;
     if (becameReady) {
@@ -133,13 +140,20 @@ void RopeDragGhost::updateTo(const QPoint& cursor)
         // of everything top-most; the card being dragged has to stay above it.
         raise();
     }
-    update(dirty.translated(-geometry().topLeft()));
+    // The window tracks the card instead of covering the whole screen, and it
+    // is repainted as a whole: it is small, so there is nothing to gain from
+    // computing dirty rectangles across frames.
+    setGeometry(footprintFor(next));
+    update();
 }
 
 void RopeDragGhost::end()
 {
     m_active = false;
     m_ready = false;
+    m_thumb = QPixmap();
+    m_thumbSize = QSize();
+    m_thumbDpr = 0;
     if (isVisible()) {
         hide();
     }
@@ -147,16 +161,18 @@ void RopeDragGhost::end()
 
 void RopeDragGhost::paintEvent(QPaintEvent* event)
 {
+    Q_UNUSED(event)
     if (!m_active || m_image.isNull()) {
         return;
     }
     QPainter painter(this);
     painter.setRenderHint(QPainter::Antialiasing, true);
 
-    // Translucent window: clear the dirty area instead of painting on top of
-    // the previous frame.
+    // Translucent window: clear everything instead of painting on top of the
+    // previous frame. The window is exactly the card's footprint, so "all of it"
+    // is cheap.
     painter.setCompositionMode(QPainter::CompositionMode_Source);
-    painter.fillRect(event->rect(), Qt::transparent);
+    painter.fillRect(rect(), Qt::transparent);
     painter.setCompositionMode(QPainter::CompositionMode_SourceOver);
 
     const QRect card = m_cardRect.translated(-geometry().topLeft());
@@ -176,7 +192,6 @@ void RopeDragGhost::paintEvent(QPaintEvent* event)
     const QRect inner = card.adjusted(
       kPrintBorder, kPrintBorder, -kPrintBorder, -kPrintBorder);
     if (inner.width() > 0 && inner.height() > 0) {
-        painter.setRenderHint(QPainter::SmoothPixmapTransform, true);
         // Keep the picture's own ratio instead of stretching it into the card.
         // The card is derived from the window, and a window the user resized can
         // be wider than the picture (the pin letterboxes it); filling the card
@@ -187,7 +202,23 @@ void RopeDragGhost::paintEvent(QPaintEvent* event)
           inner.topLeft() + QPoint((inner.width() - fitted.width()) / 2,
                                    (inner.height() - fitted.height()) / 2),
           fitted);
-        painter.drawImage(target, m_image);
+        // Resampling a 4K capture on every mouse move is what made the drag
+        // stutter; the fitted copy is cached and only rebuilt when the card
+        // actually changes size.
+        const qreal dpr = devicePixelRatioF();
+        if (m_thumbSize != fitted || !qFuzzyCompare(m_thumbDpr, dpr)) {
+            const QImage scaled = m_image.scaled(
+              QSize(qRound(fitted.width() * dpr),
+                    qRound(fitted.height() * dpr)),
+              Qt::KeepAspectRatio,
+              Qt::SmoothTransformation);
+            m_thumb = QPixmap::fromImage(scaled);
+            m_thumb.setDevicePixelRatio(dpr);
+            m_thumbSize = fitted;
+            m_thumbDpr = dpr;
+        }
+        painter.setRenderHint(QPainter::SmoothPixmapTransform, true);
+        painter.drawPixmap(target, m_thumb);
     }
 
     if (!m_ready) {

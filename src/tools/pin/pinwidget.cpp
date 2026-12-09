@@ -699,14 +699,16 @@ void PinWidget::applyZoom()
     if (m_source.isNull() || m_maximized || m_dragging || m_resizing) {
         return;
     }
-    const QSizeF base = m_pixmap.deviceIndependentSize();
-    if (base.isEmpty()) {
+    // The step is relative to the box that is on screen right now, not to the
+    // picture's own size. A pin the user has dragged wider (picture letterboxed
+    // in a wider box) must keep that shape while zooming, exactly like resizing
+    // a window keeps its proportions; deriving the target from the picture's
+    // size snapped the window back to the picture's ratio on the first notch.
+    const qreal factor = m_currentStepScaleFactor;
+    m_currentStepScaleFactor = 1.0;
+    if (qFuzzyCompare(factor, 1.0) || m_contentSize.isEmpty()) {
         return;
     }
-    // The zoom is a factor on the picture's logical size, not on an already
-    // scaled pixmap: zooming in and out repeatedly must not accumulate
-    // resampling loss, and every step is rendered for the current monitor.
-    const qreal factor = m_scaleFactor * m_currentStepScaleFactor;
     QScreen* screen = screenForWindow();
     const QRect avail = screen != nullptr ? screen->availableGeometry()
                                           : QRect(QPoint(0, 0), QSize(3840, 2160));
@@ -714,8 +716,10 @@ void PinWidget::applyZoom()
     const int maxH =
       qMax(static_cast<int>(MIN_SIZE), avail.height() - 2 * m_inset);
     const QSize target(
-      qBound(static_cast<int>(MIN_SIZE), qRound(base.width() * factor), maxW),
-      qBound(static_cast<int>(MIN_SIZE), qRound(base.height() * factor), maxH));
+      qBound(static_cast<int>(MIN_SIZE), qRound(m_contentSize.width() * factor),
+             maxW),
+      qBound(static_cast<int>(MIN_SIZE), qRound(m_contentSize.height() * factor),
+             maxH));
     if (target == m_contentSize) {
         return;
     }
@@ -724,38 +728,47 @@ void PinWidget::applyZoom()
     updateLayoutMetrics();
     m_layout->invalidate();
     m_layout->activate();
-    adjustSize();
+    // Explicit geometry instead of adjustSize(): adjustSize() derives the window
+    // from the pixmap's size hint, which is the picture's own ratio - the very
+    // thing this must not impose. The top-left corner stays put.
+    setGeometry(QRect(pos(),
+                      QSize(target.width() + 2 * m_inset,
+                            target.height() + 2 * m_inset)));
     repositionToolButtons();
+    // `m_scaleFactor` keeps tracking the picture inside the box, so rotate() can
+    // pick a sensible zoom for the new orientation.
+    const QSizeF base = m_pixmap.deviceIndependentSize();
+    if (!base.isEmpty()) {
+        m_scaleFactor = qMin(m_contentSize.width() / base.width(),
+                             m_contentSize.height() / base.height());
+    }
 }
 
 bool PinWidget::scrollEvent(QWheelEvent* event)
 {
+    // A drag (moving the window) or a border resize owns the geometry while it
+    // runs: the wheel must not resize the box out from under the cursor.
+    if (m_dragging || m_resizing) {
+        return true;
+    }
     const auto phase = event->phase();
-    if (phase == Qt::ScrollPhase::ScrollUpdate
+    bool step = phase == Qt::ScrollPhase::ScrollUpdate;
 #if defined(Q_OS_UNIX) || defined(Q_OS_WINDOWS)
-        || phase == Qt::ScrollPhase::NoScrollPhase
+    step = step || phase == Qt::ScrollPhase::NoScrollPhase;
 #endif
-    ) {
-        const auto angle = event->angleDelta();
-        if (angle.y() == 0) {
-            return true;
-        }
-        m_currentStepScaleFactor = angle.y() > 0
-                                     ? m_currentStepScaleFactor + STEP
-                                     : m_currentStepScaleFactor - STEP;
-        m_expanding = m_currentStepScaleFactor >= 1.0;
+    if (!step) {
+        return true;
     }
-#if defined(Q_OS_MACOS)
-    // ScrollEnd is currently supported only on Mac OSX
-    if (phase == Qt::ScrollPhase::ScrollEnd) {
-#else
-    else {
-#endif
-        m_scaleFactor *= m_currentStepScaleFactor;
-        m_currentStepScaleFactor = 1.0;
-        m_expanding = false;
+    const auto angle = event->angleDelta();
+    if (angle.y() == 0) {
+        return true;
     }
-
+    // One notch is one step relative to what is on screen now: the factor is
+    // consumed by applyZoom(), so the next notch starts from the new size.
+    // Accumulating it (the old behaviour) made every notch compound and reapply
+    // itself on momentum scroll phases.
+    m_currentStepScaleFactor = angle.y() > 0 ? 1.0 + STEP : 1.0 - STEP;
+    m_expanding = angle.y() > 0;
     applyZoom();
     return true;
 }
@@ -893,10 +906,20 @@ void PinWidget::updateDrag(const QPoint& cursor)
         screen != nullptr) {
         const QRect area = screen->geometry();
         const int keep = 120;
-        target.setX(std::clamp(
-          target.x(), area.left() - width() + keep, area.right() - keep));
-        target.setY(std::clamp(
-          target.y(), area.top() - height() + keep, area.bottom() - keep));
+        // A window that is wider (or taller) than the screen has no valid range
+        // to clamp into - std::clamp with lo > hi is undefined behaviour, so the
+        // clamp is skipped in that case and the window simply follows the
+        // cursor. This happens after zooming a big pin up.
+        const int minX = area.left() - width() + keep;
+        const int maxX = area.right() - keep;
+        if (minX <= maxX) {
+            target.setX(std::clamp(target.x(), minX, maxX));
+        }
+        const int minY = area.top() - height() + keep;
+        const int maxY = area.bottom() - keep;
+        if (minY <= maxY) {
+            target.setY(std::clamp(target.y(), minY, maxY));
+        }
     }
     // The window is fully transparent for the whole ghost drag (the small card
     // is what the user sees), so moving it on every mouse move only makes the
@@ -1232,15 +1255,20 @@ void PinWidget::pinchTriggered(QPinchGesture* gesture)
 {
     const QPinchGesture::ChangeFlags changeFlags = gesture->changeFlags();
     if (changeFlags & QPinchGesture::ScaleFactorChanged) {
-        m_currentStepScaleFactor = gesture->totalScaleFactor();
-        m_expanding = m_currentStepScaleFactor > gesture->lastScaleFactor();
+        // applyZoom() consumes the step, so it has to be a ratio against the
+        // previous event, not the gesture's running total.
+        const qreal total = gesture->totalScaleFactor();
+        const qreal previous = m_pinchTotalFactor > 0 ? m_pinchTotalFactor : 1.0;
+        m_pinchTotalFactor = total;
+        m_currentStepScaleFactor = previous > 0 ? total / previous : 1.0;
+        m_expanding = m_currentStepScaleFactor > 1.0;
+        applyZoom();
     }
     if (gesture->state() == Qt::GestureFinished) {
-        m_scaleFactor *= m_currentStepScaleFactor;
-        m_currentStepScaleFactor = 1;
+        m_pinchTotalFactor = 1.0;
+        m_currentStepScaleFactor = 1.0;
         m_expanding = false;
     }
-    applyZoom();
 }
 
 void PinWidget::showContextMenu(const QPoint& pos)

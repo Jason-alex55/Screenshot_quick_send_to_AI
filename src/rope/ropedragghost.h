@@ -44,6 +44,12 @@ private:
     explicit RopeDragGhost(QWidget* parent = nullptr);
 
     QImage m_image;
+    // Fitted, screen-density copy of the picture, rebuilt only when the card
+    // changes size. Painting straight from m_image resampled a 4K capture on
+    // every mouse move.
+    QPixmap m_thumb;
+    QSize m_thumbSize;
+    qreal m_thumbDpr = 0;
     QRect m_startRect;
     QRect m_cardRect;
     QPoint m_grab; // cursor offset inside the card, unscaled

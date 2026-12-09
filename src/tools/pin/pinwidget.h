@@ -172,6 +172,7 @@ private:
     qreal m_opacity{ 1 };
     unsigned int m_rotateFactor{ 0 };
     qreal m_currentStepScaleFactor{ 1 };
+    qreal m_pinchTotalFactor{ 1 }; // running total of the active pinch gesture
 
     // Layout, in logical (DPI-independent) pixels.
     QSize m_contentSize;      // the box the picture lives in (window minus padding)
