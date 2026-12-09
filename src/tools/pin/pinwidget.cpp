@@ -283,7 +283,9 @@ void PinWidget::updateLayoutMetrics()
     m_inset = qMax(4, qRound(m_buttonSize / 3.0));
     m_layout->setContentsMargins(m_inset, m_inset, m_inset, m_inset);
     // Scale with the chip so the shadow keeps the same softness relative to it.
-    m_shadowEffect->setBlurRadius(2 * m_inset);
+    if (m_shadowEffect != nullptr) {
+        m_shadowEffect->setBlurRadius(2 * m_inset);
+    }
 
     const int iconSize = qMax(10, qRound(m_buttonSize * 0.74));
     for (QToolButton* button :
@@ -362,6 +364,28 @@ void PinWidget::applyResizeCursor(int edges)
     }
 }
 
+void PinWidget::setShadowEnabled(bool enabled)
+{
+    if (enabled == (m_shadowEffect != nullptr)) {
+        return;
+    }
+    if (enabled) {
+        auto* effect = new QGraphicsDropShadowEffect(this);
+        effect->setColor(m_baseColor);
+        effect->setBlurRadius(2 * m_inset);
+        effect->setOffset(0, 0);
+        m_shadowEffect = effect;
+        setGraphicsEffect(effect);
+        return;
+    }
+    // QWidget owns its graphics effect and deletes it here, so the pointer must
+    // be dropped in the same breath. A drop shadow forces every repaint through
+    // an offscreen render of the whole window: fine when idle, far too heavy
+    // while the window is being moved or resized at pointer rate.
+    setGraphicsEffect(nullptr);
+    m_shadowEffect = nullptr;
+}
+
 void PinWidget::beginResize(int edges, const QPoint& cursor)
 {
     m_resizing = true;
@@ -377,6 +401,11 @@ void PinWidget::updateResize(const QPoint& cursor)
         return;
     }
     const QPoint delta = cursor - m_resizeStartCursor;
+    if (delta.manhattanLength() > 0) {
+        // Same reasoning as the drag: the offscreen effect render is far too
+        // expensive to repeat at pointer rate.
+        setShadowEnabled(false);
+    }
     const QRect start = m_resizeStartGeometry;
     const int inset = m_resizeStartInset;
     const int startWidth = qMax(1, start.width() - 2 * inset);
@@ -443,6 +472,7 @@ void PinWidget::finishResize()
     }
     m_resizing = false;
     m_resizeEdges = ResizeNone;
+    setShadowEnabled(true);
     // Chrome metrics are recomputed once, at the end: changing the padding on
     // every mouse move would make the window jitter under the cursor.
     updateLayoutMetrics();
@@ -664,7 +694,9 @@ void PinWidget::closePin()
 }
 void PinWidget::applyZoom()
 {
-    if (m_source.isNull() || m_maximized) {
+    // Defensive: the wheel handler already refuses while a gesture is running,
+    // but a zoom must never resize the window under the user's drag.
+    if (m_source.isNull() || m_maximized || m_dragging || m_resizing) {
         return;
     }
     const QSizeF base = m_pixmap.deviceIndependentSize();
@@ -730,7 +762,9 @@ bool PinWidget::scrollEvent(QWheelEvent* event)
 
 void PinWidget::enterEvent(QEnterEvent*)
 {
-    m_shadowEffect->setColor(m_hoverColor);
+    if (m_shadowEffect != nullptr) {
+        m_shadowEffect->setColor(m_hoverColor);
+    }
 }
 
 void PinWidget::leaveEvent(QEvent*)
@@ -738,7 +772,9 @@ void PinWidget::leaveEvent(QEvent*)
     if (!m_resizing) {
         unsetCursor();
     }
-    m_shadowEffect->setColor(m_baseColor);
+    if (m_shadowEffect != nullptr) {
+        m_shadowEffect->setColor(m_baseColor);
+    }
 }
 
 void PinWidget::mousePressEvent(QMouseEvent* e)
@@ -824,6 +860,7 @@ void PinWidget::beginDrag(const QPoint& cursor)
     m_ropeDropReady = false;
     m_dragStartCursor = cursor;
     m_dragStartTopLeft = frameGeometry().topLeft();
+    m_dragTargetTopLeft = m_dragStartTopLeft;
     m_dragGrab = cursor - m_dragStartTopLeft;
 }
 
@@ -835,6 +872,9 @@ void PinWidget::updateDrag(const QPoint& cursor)
     if (m_dragDistance < 4) {
         return; // a click, not a drag
     }
+    // Only now the shadow goes away: switching it on the press itself made a
+    // plain click blink for a frame.
+    setShadowEnabled(false);
 
     if (!ropeDropAvailable()) {
         move(m_dragStartTopLeft + delta);
@@ -858,12 +898,17 @@ void PinWidget::updateDrag(const QPoint& cursor)
         target.setY(std::clamp(
           target.y(), area.top() - height() + keep, area.bottom() - keep));
     }
-    move(target);
+    // The window is fully transparent for the whole ghost drag (the small card
+    // is what the user sees), so moving it on every mouse move only makes the
+    // compositor reposition a translucent top-level window at pointer rate -
+    // that is what made other parts of the screen flicker. The target is
+    // remembered here and applied once when the drag ends.
+    m_dragTargetTopLeft = target;
 
     // Over the band when the cursor is up there, or when the top edge of the
     // picture itself has been dragged onto the rope - grabbing a tall capture
     // by its middle never brings the cursor close to the top edge.
-    const QRect frame = frameGeometry();
+    const QRect frame(target, size());
     const QPoint topEdge(frame.center().x(), frame.top());
     const bool nearTop = RopeWindow::instance()->acceptsDrop(cursor) ||
                          RopeWindow::instance()->acceptsDrop(topEdge);
@@ -881,6 +926,7 @@ void PinWidget::finishDrag(const QPoint& cursor)
     Q_UNUSED(cursor)
     m_dragging = false;
     m_ropeDropReady = false;
+    setShadowEnabled(true);
 
     RopeDragGhost* ghost = RopeDragGhost::instance();
     if (!ghost->isActive()) {
@@ -904,6 +950,12 @@ void PinWidget::finishDrag(const QPoint& cursor)
 
     // Aborted: put the picture back and let the window be usable again.
     ghost->end();
+    if (m_dragTargetTopLeft != m_dragStartTopLeft) {
+        // One move, at the end: the window was deliberately left where it was
+        // during the drag (see updateDrag), it just has to land where the user
+        // let it go.
+        move(m_dragTargetTopLeft);
+    }
     setWindowOpacity(m_opacity);
 }
 
@@ -1118,9 +1170,11 @@ bool PinWidget::event(QEvent* event)
         case QEvent::Gesture:
             return gestureEvent(static_cast<QGestureEvent*>(event));
         case QEvent::Wheel:
-            // While maximized the pixmap is fitted to the screen; wheel zooming
-            // would fight the fitting. Restore first.
-            if (m_maximized) {
+            // Dragging always wins over zooming. A wheel/touchpad scroll that
+            // arrives mid-drag used to resize the picture and snap the window
+            // onto it, which both fought the drag and cancelled the letterbox
+            // the user had just made by resizing the window.
+            if (m_maximized || m_dragging || m_resizing) {
                 return true;
             }
             return scrollEvent(static_cast<QWheelEvent*>(event));

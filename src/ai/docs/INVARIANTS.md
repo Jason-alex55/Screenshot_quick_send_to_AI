@@ -505,6 +505,10 @@ round 3: close（双双 LOW）→ re-open（NORMAL）→ restoreSurface ×2 → 
 | `PinWidget` 缩放中的绘制 | `renderContent(true)` 走 `FastTransformation`，松手后按 `antialiasingPinZoom` 重画一次 | 拖动中每帧 `SmoothTransformation` | 4K 图每次鼠标移动重采样几十毫秒，边框明显跟不上光标 |
 | `PinWidget` 缩放后的滚轮基准 | `finishResize()` 用「当前图片宽度 / 原图宽度」回写 `m_scaleFactor` | 保持旧系数 | 手动拉过之后滚一下滚轮，窗口立刻跳回拉大前的大小 |
 | `PinWidget` 鼠标事件 | `m_label` 设 `WA_TransparentForMouseEvents` + 窗口 `setMouseTracking(true)` | 让 QLabel 自己收事件 | 光标从边框移进图片后形状卡在缩放箭头，图片区域也判不到边 |
+| `PinWidget` 滚轮优先级 | `event()` 的 Wheel 分支：`m_maximized \|\| m_dragging \|\| m_resizing` 时直接吞掉；`applyZoom()` 里也再挡一次 | 拖动中还响应滚轮 | 拖动中一次滚动就把窗口 `adjustSize` 成图片大小，刚拉出来的白边当场消失（2026-12-09 用户反馈） |
+| `PinWidget` 拖动时的窗口位置 | 走 `RopeDragGhost` 期间**不 `move()` 本体**，只把目标位置存进 `m_dragTargetTopLeft`，松手（未挂绳）时移动一次 | 每次鼠标移动都 `move()` 那个透明度为 0 的半透明顶层窗口 | 指针频率地重定位一个半透明顶层窗口，屏幕上其它地方会时不时闪一下 |
+| `PinWidget` 拖动/缩放期间的阴影 | `setShadowEnabled(false)`（真正产生位移后）→ 结束恢复。`QGraphicsDropShadowEffect` 每次重绘都要把整个窗口渲到离屏纹理再模糊 | 拖动/缩放中保持阴影 | 大图钉拖动时每帧做一次全窗离屏渲染 + 模糊，掉帧、别处闪烁 |
+| `RopeDragGhost` 卡片绘制 | `drawImage` 用 `KeepAspectRatio` 内缩居中（`m_image.size().scaled(inner)`) | 直接把图拉满 `inner`（`drawImage(inner, m_image)`） | 一开始拖动，钉着的图就被拉伸填满卡片，白边消失、比例变形 |
 | `WebView2Host::applyDpiChange()` | `ICoreWebView2Controller3`：`put_ShouldDetectMonitorScaleChanges(FALSE)` + `put_RasterizationScale(dpr)`，再 `resizeController()` + `NotifyParentWindowPositionChanged()` + `forceRepaint()` | 只 `resizeController()`（纯 DPI 变化不会触发 Qt resize，边界根本不会重算） | 网页按旧屏密度栅格化：跨屏后模糊或排版被挤成一条 |
 | 触发点 | `AiConversationWindow::event()` 的 `Move` / `ScreenChangeInternal` / `DevicePixelRatioChange` + `showEvent`；`PinWidget` 另连当前屏的 `logicalDotsPerInchChanged` | 只在构造时读一次 DPR | 拖到另一块屏不重绘 |
 | AI 窗口定位锚点 | `m_besideAnchor` 是**一次性**的：`placeBeside()` 用掉即清空，且只由 `handleAiSearch()`（新截图）设置 | 在 `sendImageToProvider()` 里每发一次就设一次 | 用户点 DeepSeek 标签（重发同一张图）窗口自己跳回旧选区旁边 |

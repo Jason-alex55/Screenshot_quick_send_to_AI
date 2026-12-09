@@ -90,6 +90,10 @@ private:
     };
     int resizeEdgesAt(const QPoint& pos) const;
     void applyResizeCursor(int edges);
+    // The soft drop shadow is a graphics effect, i.e. every repaint goes through
+    // an offscreen render of the whole window. It is switched off for the length
+    // of a drag or a resize and restored afterwards.
+    void setShadowEnabled(bool enabled);
     void beginResize(int edges, const QPoint& cursor);
     void updateResize(const QPoint& cursor);
     void finishResize();
@@ -150,6 +154,11 @@ private:
     QPoint m_dragStartTopLeft;
     QPoint m_dragGrab;
     int m_dragDistance{ 0 };
+    // Where the window would go if the drop is aborted. Applied once at the
+    // end: while the ghost card is following the cursor the real window stays
+    // put (moving a translucent top-level window at pointer rate made the rest
+    // of the screen flicker).
+    QPoint m_dragTargetTopLeft;
     bool m_ropeDropReady{ false };
 
     int m_resizeEdges{ ResizeNone };

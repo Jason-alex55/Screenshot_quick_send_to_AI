@@ -177,7 +177,17 @@ void RopeDragGhost::paintEvent(QPaintEvent* event)
       kPrintBorder, kPrintBorder, -kPrintBorder, -kPrintBorder);
     if (inner.width() > 0 && inner.height() > 0) {
         painter.setRenderHint(QPainter::SmoothPixmapTransform, true);
-        painter.drawImage(inner, m_image);
+        // Keep the picture's own ratio instead of stretching it into the card.
+        // The card is derived from the window, and a window the user resized can
+        // be wider than the picture (the pin letterboxes it); filling the card
+        // made the image visibly distort the moment a drag started.
+        const QSize fitted =
+          m_image.size().scaled(inner.size(), Qt::KeepAspectRatio);
+        const QRect target(
+          inner.topLeft() + QPoint((inner.width() - fitted.width()) / 2,
+                                   (inner.height() - fitted.height()) / 2),
+          fitted);
+        painter.drawImage(target, m_image);
     }
 
     if (!m_ready) {
