@@ -1,7 +1,31 @@
+# Build directories (any CMake build dir)
+build/
+build-*/
 build_final/
 build_final.bak-*/
-build_final - 副本/
-build-next/
 build_newstage/
-build-m0/
-build-m2/
+
+# CMake / Visual Studio / Qt generated
+CMakeCache.txt
+CMakeFiles/
+CMakeUserPresets.json
+*.vcxproj.user
+*.suo
+*.user
+out/
+*.qm
+moc_*.cpp
+qrc_*.cpp
+ui_*.h
+
+# Portable / local run artefacts
+portable.flag
+aishot.ini
+*.log
+
+# Editor / OS noise
+.vs/
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

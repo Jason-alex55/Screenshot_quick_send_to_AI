@@ -9,12 +9,12 @@
 |---|---|
 | 版本 | **`aishot-2026-11-30`**（标签，就是本文件所在的提交） |
 | 内容 | M4 + 自动发送 / 提示词 / 12 组预设配色 / 主色-对比色互用 / 默认 `#B3D7ED` + `#643521` |
-| 开发分支 | `aishot-2026-11-30-dev` |
+| 开发分支 | `main` |
 | 构建目录 | `build_newstage` |
 | 成品目录 | `build_final`（日常双击这里，`AIShot.exe` md5 `ff7f16fb…`） |
 | 日期 | 2026-11-30 |
 
-标签是**冻结点**：后面继续提交只动 `aishot-2026-11-30-dev`，标签始终指向 2026-11-30 这一版。
+标签是**冻结点**：后面继续提交只动 `main`，标签始终指向 2026-11-30 这一版。
 要回到这一版：`git checkout aishot-2026-11-30`（或从标签拉新分支），重编即可，约 2 分钟。
 
 **2026-11-30 按要求清理过：** `版本存档/`、`releases/`、两个 `AIShot-便携版-*.zip` 及其解包目录、
@@ -26,10 +26,10 @@
 ## 编译
 
 ```bash
-cd /path/to/aishot
+cd <仓库根目录>
 unset http_proxy https_proxy HTTP_PROXY HTTPS_PROXY
 taskkill //F //IM AIShot.exe
-"/c/Program Files (x86)/Microsoft Visual Studio/2022/BuildTools/Common7/IDE/CommonExtensions/Microsoft/CMake/CMake/bin/cmake.exe" \
+"<Visual Studio 安装目录>/Common7/IDE/CommonExtensions/Microsoft/CMake/CMake/bin/cmake.exe" \
   --build build_newstage --config Release --target flameshot
 cp build_newstage/src/Release/AIShot.exe build_final/AIShot.exe
 cp build_newstage/src/Release/translations/*.qm build_final/translations/
@@ -43,12 +43,12 @@ cp build_newstage/src/Release/translations/*.qm build_final/translations/
 `build_newstage/_deps` 里（旧的 `build-next` 已删除）。重建时从它自举：
 
 ```bash
-cd /path/to/aishot
+cd <仓库根目录>
 cp -r build_newstage/_deps /tmp/aishot_deps
 rm -rf build_newstage
 mkdir -p build_newstage && cp -r /tmp/aishot_deps build_newstage/_deps
 rm -rf build_newstage/_deps/*-subbuild build_newstage/_deps/*-build
-"/c/Program Files (x86)/Microsoft Visual Studio/2022/BuildTools/Common7/IDE/CommonExtensions/Microsoft/CMake/CMake/bin/cmake.exe" \
+"<Visual Studio 安装目录>/Common7/IDE/CommonExtensions/Microsoft/CMake/CMake/bin/cmake.exe" \
   -S . -B build_newstage -G "Visual Studio 17 2022" -A x64 \
   -DCMAKE_PREFIX_PATH=C:/Qt/6.9.3/msvc2022_64 \
   -DBUILD_AI_SELF_TEST=ON -DUSE_MP=ON -DUSE_BUNDLED_KDSINGLEAPPLICATION=ON \
@@ -62,10 +62,10 @@ rm -rf build_newstage/_deps/*-subbuild build_newstage/_deps/*-build
 只有 `aishot-2026-11-30` 一个标签，成品快照没有（目录已清空），所以退档 = 切标签 + 重编：
 
 ```bash
-cd /path/to/aishot
+cd <仓库根目录>
 git checkout aishot-2026-11-30        # 回到 2026-11-30 这一版（detached HEAD）
 # 用 build_newstage 重编，产物就是那一版的行为
-git checkout aishot-2026-11-30-dev    # 回到开发线
+git checkout main    # 回到开发线
 ```
 
 想保住当前工作再退档，就先 `git stash` 或开个临时分支，别在 detached HEAD 上改代码。
