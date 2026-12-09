@@ -227,6 +227,11 @@ protected:
     void closeEvent(QCloseEvent* event) override;
     void showEvent(QShowEvent* event) override;
     void changeEvent(QEvent* event) override;
+    // Per-monitor DPI: a drag onto a monitor with another scaling factor does
+    // not resize the widget, so nothing else would tell the embedded WebView2
+    // surfaces to re-rasterise. Handled here (ScreenChangeInternal /
+    // DevicePixelRatioChange) and on every move, decided by the window body.
+    bool event(QEvent* event) override;
     // Rounded card + 1 px border + soft shadow. Everything outside the rounded
     // rectangle stays transparent (WA_TranslucentBackground).
     void paintEvent(QPaintEvent* event) override;
@@ -255,6 +260,10 @@ private:
     void appendAssistantText(const QString& text);
     void saveGeometry();
     void restoreGeometry();
+    // Re-rasterise every WebView2 surface when the monitor that owns this
+    // window changes density. Ownership is decided by the window body, so a
+    // window straddling a monitor border does not flip back and forth.
+    void updateScreenDpi();
 
     // Which border strips the cursor is on (bitwise combination of the values
     // below), plus the drag that turns them into a real resize.
@@ -366,6 +375,9 @@ private:
     bool m_everShown = false;          // has been presented at least once
     QPoint m_savedPos;                 // position to restore after the capture
     QRect m_besideAnchor;              // capture selection to open next to
+    // Density of the monitor that last owned the window, used to skip no-op
+    // WebView2 re-rasterisation while the window stays on the same screen.
+    qreal m_lastDevicePixelRatio = 0;
     // Moves the window next to `anchor` (right, else left, else below).
     void placeBeside(const QRect& anchor);
 };

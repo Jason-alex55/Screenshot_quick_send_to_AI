@@ -974,6 +974,12 @@ void Flameshot::handleAiSearch(const QImage& image)
     // Web mode only: save the screenshot and send it to the default web
     // provider (the leftmost web tab).
     saveScreenshot(image);
+    // A *new* shot is the only thing that may move the conversation window: it
+    // opens next to the selection that is being sent. Re-sending the same shot
+    // to another provider (the user clicking a tab) must not move anything.
+    if (m_aiConversationWindow) {
+        m_aiConversationWindow->setBesideAnchor(getLastRegion());
+    }
     const QString target =
       m_aiConversationWindow ? m_aiConversationWindow->defaultTargetId()
                              : QString();
@@ -1032,8 +1038,9 @@ void Flameshot::sendImageToProvider(const QString& providerId)
     if (!m_aiConversationWindow) {
         return;
     }
-    // Open next to the capture that is being sent, not at a fixed spot.
-    m_aiConversationWindow->setBesideAnchor(getLastRegion());
+    // NOTE: the "open beside the capture" anchor is set by handleAiSearch()
+    // only. A re-send of the pending shot to a different provider is a tab
+    // switch, not a new capture, and must leave the window alone.
     // If the previous temp file was already cleaned up, regenerate it.
     if (m_pendingWebFilePath.isEmpty() ||
         !QFile::exists(m_pendingWebFilePath)) {

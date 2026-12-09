@@ -1489,6 +1489,12 @@ void AiConversationWindow::placeBeside(const QRect& anchor)
     if (anchor.isNull() || m_parked) {
         return;
     }
+    // One shot. The anchor belongs to the capture that produced it: once the
+    // window has been put next to that selection, any later showForRequest()
+    // (a provider tab the user clicks, a tray open, a chat event) must leave
+    // the window where it is. Otherwise clicking DeepSeek while talking to
+    // Doubao yanks the whole window back to an old selection.
+    m_besideAnchor = QRect();
     QScreen* screen = QGuiApplication::screenAt(anchor.center());
     if (screen == nullptr) {
         screen = QGuiApplication::primaryScreen();
@@ -1881,6 +1887,65 @@ void AiConversationWindow::leaveEvent(QEvent* event)
     QWidget::leaveEvent(event);
 }
 
+bool AiConversationWindow::event(QEvent* event)
+{
+    switch (event->type()) {
+        case QEvent::ScreenChangeInternal:
+        case QEvent::DevicePixelRatioChange:
+            updateScreenDpi();
+            break;
+        case QEvent::Move:
+            // Every move is checked, but only a real monitor change does any
+            // work: the body of the window decides which screen owns it, so a
+            // window straddling a border does not flip back and forth.
+            updateScreenDpi();
+            break;
+        default:
+            break;
+    }
+    return QWidget::event(event);
+}
+
+void AiConversationWindow::updateScreenDpi()
+{
+    QScreen* screen = QGuiApplication::screenAt(frameGeometry().center());
+    if (screen == nullptr) {
+        if (QWindow* handle = windowHandle()) {
+            screen = handle->screen();
+        }
+    }
+    if (screen == nullptr) {
+        screen = QGuiApplication::primaryScreen();
+    }
+    if (screen == nullptr) {
+        return;
+    }
+    const qreal dpr = screen->devicePixelRatio();
+    if (qFuzzyCompare(dpr, m_lastDevicePixelRatio)) {
+        return;
+    }
+    m_lastDevicePixelRatio = dpr;
+    AiLog::info(QStringLiteral("screen dpi changed: %1 (screen %2)")
+                  .arg(dpr, 0, 'f', 3)
+                  .arg(screen->name()));
+    // A DPI change does not resize the widget, so the WebView2 surfaces would
+    // otherwise keep the rasterisation scale of the monitor they were created
+    // on: the page is drawn for the wrong density (blurry, or a page laid out
+    // for a much larger screen). Every page gets the new scale, including the
+    // browsing tabs, whose hosts are in their own list.
+    const auto apply = [dpr](WebTab* tab) {
+        if (tab != nullptr && tab->webView != nullptr) {
+            tab->webView->applyDpiChange(dpr);
+        }
+    };
+    for (auto it = m_webTabs.constBegin(); it != m_webTabs.constEnd(); ++it) {
+        apply(it.value());
+    }
+    for (WebTab* tab : m_browserTabs) {
+        apply(tab);
+    }
+}
+
 void AiConversationWindow::showEvent(QShowEvent* event)
 {
     QWidget::showEvent(event);
@@ -1890,6 +1955,8 @@ void AiConversationWindow::showEvent(QShowEvent* event)
     enableTaskbarClickToggle();
 #endif
     m_everShown = true;
+    // The window may have been parked on one monitor and restored on another.
+    updateScreenDpi();
     if (event->spontaneous()) {
         return; // e.g. re-shown by the window manager
     }

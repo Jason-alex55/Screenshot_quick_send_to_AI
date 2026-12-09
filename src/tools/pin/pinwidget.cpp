@@ -2,7 +2,6 @@
 // SPDX-FileCopyrightText: 2017-2019 Alejandro Sirgo Rica & Contributors
 
 #include "pinwidget.h"
-#include "core/qguiappcurrentscreen.h"
 #include "rope/ropedragghost.h"
 #include "rope/ropestore.h"
 #include "rope/ropewindow.h"
@@ -16,15 +15,19 @@
 #include <windows.h>
 #endif
 
+#include <QCursor>
 #include <QGraphicsDropShadowEffect>
 #include <QGraphicsOpacityEffect>
+#include <QGuiApplication>
 #include <QIcon>
 #include <QLabel>
 #include <QMenu>
+#include <QMoveEvent>
 #include <QPainter>
 #include <QPinchGesture>
 #include <QResizeEvent>
 #include <QScreen>
+#include <QShowEvent>
 #include <QTimer>
 #include <QShortcut>
 #include <QToolButton>
@@ -36,11 +39,14 @@
 
 namespace {
 constexpr int MARGIN = 7;
-constexpr int BLUR_RADIUS = 2 * MARGIN;
 constexpr qreal STEP = 0.03;
 constexpr qreal MIN_SIZE = 100.0;
 
-constexpr int kButtonSize = 22;
+// Chrome is sized relative to the picture, so these are the clamps of that
+// ratio rather than fixed pixel sizes. Logical pixels: Qt converts them to the
+// density of the monitor the window is on.
+constexpr int kMinButtonSize = 18;
+constexpr int kMaxButtonSize = 30;
 constexpr int kButtonGap = 2;
 
 // Hairline drawn around the capture. A frameless window with a soft drop
@@ -51,13 +57,16 @@ constexpr int kBorderWidth = 1;
 // Small white glyphs, drawn by hand: the pinned image can be any color, so a
 // fixed monochrome glyph on a translucent dark chip is the only predictable
 // option (QStyle title-bar icons follow the palette and disappear on light
-// screenshots).
-QPixmap glyphPixmap(int kind)
+// screenshots). Drawn on a 16px design grid, twice as large, with a device
+// pixel ratio of 2: the same icon stays sharp on 100%, 150% and 200% monitors.
+QPixmap glyphPixmap(int kind, int size)
 {
-    QPixmap pixmap(16, 16);
+    const int pixels = qMax(8, size) * 2;
+    QPixmap pixmap(pixels, pixels);
     pixmap.fill(Qt::transparent);
     QPainter painter(&pixmap);
     painter.setRenderHint(QPainter::Antialiasing);
+    painter.scale(pixels / 16.0, pixels / 16.0);
     QPen pen(Qt::white, 1.6);
     pen.setCapStyle(Qt::RoundCap);
     painter.setPen(pen);
@@ -77,28 +86,32 @@ QPixmap glyphPixmap(int kind)
             painter.drawLine(QPointF(11.5, 4.5), QPointF(4.5, 11.5));
             break;
     }
+    pixmap.setDevicePixelRatio(2.0);
     return pixmap;
 }
 
 // The original pin artwork, tinted green while the window is always-on-top.
-QPixmap pinPixmap(bool onTop)
+QPixmap pinPixmap(bool onTop, int size)
 {
-    QPixmap pixmap =
-      QIcon(PathInfo::whiteIconPath() + QStringLiteral("pin.svg"))
-        .pixmap(16, 16);
+    const int pixels = qMax(8, size) * 2;
+    QPixmap pixmap = QIcon(PathInfo::whiteIconPath() + QStringLiteral("pin.svg"))
+                       .pixmap(QSize(pixels, pixels));
     if (pixmap.isNull()) {
-        pixmap = QPixmap(16, 16);
+        pixmap = QPixmap(pixels, pixels);
         pixmap.fill(Qt::transparent);
         QPainter painter(&pixmap);
         painter.setRenderHint(QPainter::Antialiasing);
         painter.setPen(Qt::NoPen);
         painter.setBrush(Qt::white);
+        painter.scale(pixels / 16.0, pixels / 16.0);
         painter.drawEllipse(QRectF(3, 3, 10, 10));
     }
     QPainter painter(&pixmap);
     painter.setCompositionMode(QPainter::CompositionMode_SourceIn);
     painter.fillRect(pixmap.rect(),
                      onTop ? QColor(0x35, 0xc7, 0x59) : QColor(Qt::white));
+    painter.end();
+    pixmap.setDevicePixelRatio(2.0);
     return pixmap;
 }
 } // namespace
@@ -140,41 +153,45 @@ PinWidget::PinWidget(const QPixmap& pixmap,
     m_layout->setContentsMargins(MARGIN, MARGIN, MARGIN, MARGIN);
 
     m_shadowEffect->setColor(m_baseColor);
-    m_shadowEffect->setBlurRadius(BLUR_RADIUS);
+    m_shadowEffect->setBlurRadius(2 * MARGIN);
     m_shadowEffect->setOffset(0, 0);
     setGraphicsEffect(m_shadowEffect);
     setWindowOpacity(m_opacity);
 
-    m_label->setPixmap(m_pixmap);
+    // The document is the original capture at its own resolution; the label is
+    // rendered from a ratio-free copy so it can be re-drawn for any monitor
+    // density without going through an already-scaled pixmap.
+    m_source = m_pixmap.toImage();
+    m_source.setDevicePixelRatio(1.0);
+    m_contentSize = m_pixmap.deviceIndependentSize().toSize();
+    m_label->setAlignment(Qt::AlignCenter);
     m_layout->addWidget(m_label);
 
     new QShortcut(
       QKeySequence(closePinnedCaptureShortcut), this, SLOT(close()));
     new QShortcut(Qt::Key_Escape, this, SLOT(close()));
 
-    qreal devicePixelRatio = 1;
-    QScreen* currentScreen = QGuiAppCurrentScreen().currentScreen();
-    if (currentScreen != nullptr) {
-        devicePixelRatio = currentScreen->devicePixelRatio();
+    // `geometry` is the selection in *device* pixels, exactly as the capture
+    // overlay produced it (it doubles as the crop rectangle of the physical
+    // screenshot). The window lives in logical coordinates, and Qt maps the two
+    // per monitor, so the conversion is done against the origin of the monitor
+    // the selection sits on - the cursor is still there when this runs.
+    QScreen* startScreen = QGuiApplication::screenAt(QCursor::pos());
+    if (startScreen == nullptr) {
+        startScreen = QGuiApplication::primaryScreen();
     }
-
-    const int margin =
-      static_cast<int>(static_cast<double>(MARGIN) * devicePixelRatio);
-    QRect adjusted_pos = geometry + QMargins(margin, margin, margin, margin);
-    setGeometry(adjusted_pos);
-
-    if (currentScreen != nullptr) {
-        QPoint topLeft = currentScreen->geometry().topLeft();
-        adjusted_pos.setX((adjusted_pos.x() - topLeft.x()) / devicePixelRatio +
-                          topLeft.x());
-
-        adjusted_pos.setY((adjusted_pos.y() - topLeft.y()) / devicePixelRatio +
-                          topLeft.y());
-        adjusted_pos.setWidth(adjusted_pos.size().width() / devicePixelRatio);
-        adjusted_pos.setHeight(adjusted_pos.size().height() / devicePixelRatio);
-        resize(0, 0);
-        move(adjusted_pos.x(), adjusted_pos.y());
+    m_dpr = startScreen != nullptr ? startScreen->devicePixelRatio() : 1.0;
+    QPoint logicalTopLeft = geometry.topLeft();
+    if (startScreen != nullptr && m_dpr > 0.0) {
+        const QPoint origin = startScreen->geometry().topLeft();
+        logicalTopLeft =
+          QPoint(qRound((geometry.left() - origin.x()) / m_dpr) + origin.x(),
+                 qRound((geometry.top() - origin.y()) / m_dpr) + origin.y());
     }
+    updateLayoutMetrics();
+    renderContent();
+    adjustSize();
+    move(logicalTopLeft - QPoint(m_inset, m_inset));
 
 #ifdef Q_OS_WIN
     // Create the native window now and mark it top-most as a z-order bit, so
@@ -201,8 +218,8 @@ void PinWidget::createToolButtons()
     auto makeButton = [this](const QPixmap& pixmap, const QString& tip) {
         auto* button = new QToolButton(this);
         button->setIcon(QIcon(pixmap));
-        button->setIconSize(QSize(16, 16));
-        button->setFixedSize(kButtonSize, kButtonSize);
+        button->setIconSize(QSize(m_buttonSize, m_buttonSize));
+        button->setFixedSize(m_buttonSize, m_buttonSize);
         button->setToolTip(tip);
         button->setCursor(Qt::ArrowCursor);
         button->setFocusPolicy(Qt::NoFocus);
@@ -219,10 +236,10 @@ void PinWidget::createToolButtons()
     // Pin toggle in the top-left corner, window buttons top-right (title-bar
     // convention). Both rows are always visible: the user should not have to
     // discover them by hovering.
-    m_pinButton = makeButton(pinPixmap(m_onTop), QString());
-    m_minButton = makeButton(glyphPixmap(0), tr("Minimize"));
-    m_maxButton = makeButton(glyphPixmap(1), tr("Maximize"));
-    m_closeButton = makeButton(glyphPixmap(3), tr("Close"));
+    m_pinButton = makeButton(pinPixmap(m_onTop, m_buttonSize), QString());
+    m_minButton = makeButton(glyphPixmap(0, m_buttonSize), tr("Minimize"));
+    m_maxButton = makeButton(glyphPixmap(1, m_buttonSize), tr("Maximize"));
+    m_closeButton = makeButton(glyphPixmap(3, m_buttonSize), tr("Close"));
     // Object names: stable handles for the pin diagnostic and for anyone
     // reading the widget tree (tooltips are translated).
     m_pinButton->setObjectName(QStringLiteral("pinButton"));
@@ -230,6 +247,10 @@ void PinWidget::createToolButtons()
     m_maxButton->setObjectName(QStringLiteral("maxButton"));
     m_closeButton->setObjectName(QStringLiteral("closeButton"));
     updatePinButton();
+    // The buttons did not exist during the first updateLayoutMetrics() call, so
+    // the glyph size was never applied to them.
+    m_iconSize = 0;
+    updateLayoutMetrics();
 
     connect(m_pinButton, &QToolButton::clicked, this, &PinWidget::toggleOnTop);
     connect(
@@ -239,16 +260,68 @@ void PinWidget::createToolButtons()
     connect(m_closeButton, &QToolButton::clicked, this, &QWidget::close);
 }
 
+int PinWidget::uiUnit() const
+{
+    // One number drives every piece of chrome: button size, padding, shadow.
+    // It follows the picture (about 4.4% of the shorter side), so a full-screen
+    // pin and a 200px pin look like the same design, just at different sizes.
+    // Logical pixels, as everything else in the layout.
+    const int shortSide = qMin(m_contentSize.width(), m_contentSize.height());
+    return qBound(kMinButtonSize, qRound(shortSide * 0.044), kMaxButtonSize);
+}
+
+void PinWidget::updateLayoutMetrics()
+{
+    m_buttonSize = uiUnit();
+    m_inset = qMax(4, qRound(m_buttonSize / 3.0));
+    m_layout->setContentsMargins(m_inset, m_inset, m_inset, m_inset);
+    // Scale with the chip so the shadow keeps the same softness relative to it.
+    m_shadowEffect->setBlurRadius(2 * m_inset);
+
+    const int iconSize = qMax(10, qRound(m_buttonSize * 0.74));
+    for (QToolButton* button :
+         { m_pinButton, m_minButton, m_maxButton, m_closeButton }) {
+        if (button == nullptr) {
+            continue;
+        }
+        button->setFixedSize(m_buttonSize, m_buttonSize);
+    }
+    // Re-rendering the glyphs means going through the icon artwork, so it only
+    // happens when the size really changed (zooming with the wheel calls this
+    // on every step).
+    if (iconSize == m_iconSize) {
+        return;
+    }
+    m_iconSize = iconSize;
+    for (QToolButton* button :
+         { m_pinButton, m_minButton, m_maxButton, m_closeButton }) {
+        if (button != nullptr) {
+            button->setIconSize(QSize(iconSize, iconSize));
+        }
+    }
+    if (m_pinButton != nullptr) {
+        m_pinButton->setIcon(QIcon(pinPixmap(m_onTop, iconSize)));
+    }
+    if (m_minButton != nullptr) {
+        m_minButton->setIcon(QIcon(glyphPixmap(0, iconSize)));
+    }
+    if (m_maxButton != nullptr) {
+        m_maxButton->setIcon(QIcon(glyphPixmap(m_maximized ? 2 : 1, iconSize)));
+    }
+    if (m_closeButton != nullptr) {
+        m_closeButton->setIcon(QIcon(glyphPixmap(3, iconSize)));
+    }
+}
+
 void PinWidget::repositionToolButtons()
 {
     if (m_pinButton == nullptr) {
         return;
     }
-    const int inset = MARGIN + 2;
-    const int needed =
-      inset * 2 + 4 * kButtonSize + 3 * kButtonGap;
+    const int inset = m_inset;
+    const int needed = inset * 2 + 4 * m_buttonSize + 3 * kButtonGap;
     // A tiny pinned image cannot host four buttons without covering all of it.
-    const bool room = width() >= needed && height() >= kButtonSize + inset * 2;
+    const bool room = width() >= needed && height() >= m_buttonSize + inset * 2;
     for (QToolButton* button :
          { m_pinButton, m_minButton, m_maxButton, m_closeButton }) {
         button->setVisible(room);
@@ -257,11 +330,11 @@ void PinWidget::repositionToolButtons()
         return;
     }
     m_pinButton->move(inset, inset);
-    int x = width() - inset - kButtonSize;
+    int x = width() - inset - m_buttonSize;
     m_closeButton->move(x, inset);
-    x -= kButtonSize + kButtonGap;
+    x -= m_buttonSize + kButtonGap;
     m_maxButton->move(x, inset);
-    x -= kButtonSize + kButtonGap;
+    x -= m_buttonSize + kButtonGap;
     m_minButton->move(x, inset);
     for (QToolButton* button :
          { m_pinButton, m_minButton, m_maxButton, m_closeButton }) {
@@ -274,7 +347,8 @@ void PinWidget::updatePinButton()
     if (m_pinButton == nullptr) {
         return;
     }
-    m_pinButton->setIcon(QIcon(pinPixmap(m_onTop)));
+    const int iconSize = m_pinButton->iconSize().width();
+    m_pinButton->setIcon(QIcon(pinPixmap(m_onTop, iconSize)));
     m_pinButton->setToolTip(m_onTop ? tr("Always on top: on")
                                     : tr("Always on top: off"));
 }
@@ -331,20 +405,23 @@ void PinWidget::toggleMaximize()
 {
     if (!m_maximized) {
         m_restoreGeometry = geometry();
-        m_preMaximizePixmap = m_label->pixmap(Qt::ReturnByValue);
+        m_restoreContent = m_contentSize;
         m_maximized = true;
-        QScreen* screen = QGuiAppCurrentScreen().currentScreen();
+        QScreen* screen = screenForWindow();
         const QRect target =
           screen != nullptr ? screen->availableGeometry()
                             : QRect(QPoint(0, 0), QSize(1280, 720));
         setGeometry(target);
         applyMaximizedPixmap();
-        m_maxButton->setIcon(QIcon(glyphPixmap(2)));
+        updateLayoutMetrics();
+        m_maxButton->setIcon(
+          QIcon(glyphPixmap(2, m_maxButton->iconSize().width())));
         m_maxButton->setToolTip(tr("Restore"));
     } else {
         m_maximized = false;
-        if (!m_preMaximizePixmap.isNull()) {
-            m_label->setPixmap(m_preMaximizePixmap);
+        if (!m_restoreContent.isEmpty()) {
+            m_contentSize = m_restoreContent;
+            renderContent();
         }
         // The layout still carries the maximized minimum size at this point
         // (a QLabel's minimum is its pixmap). Recompute it, otherwise
@@ -352,7 +429,9 @@ void PinWidget::toggleMaximize()
         m_layout->invalidate();
         m_layout->activate();
         setGeometry(m_restoreGeometry);
-        m_maxButton->setIcon(QIcon(glyphPixmap(1)));
+        updateLayoutMetrics();
+        m_maxButton->setIcon(
+          QIcon(glyphPixmap(1, m_maxButton->iconSize().width())));
         m_maxButton->setToolTip(tr("Maximize"));
     }
     repositionToolButtons();
@@ -364,14 +443,38 @@ void PinWidget::applyMaximizedPixmap()
         return;
     }
     m_applyingMaximizedPixmap = true;
-    const QSize available = size() - QSize(2 * MARGIN, 2 * MARGIN);
+    const QSize available = size() - QSize(2 * m_inset, 2 * m_inset);
     if (available.width() > 0 && available.height() > 0) {
         m_label->setAlignment(Qt::AlignCenter);
-        m_label->setPixmap(m_pixmap.scaled(available,
-                                           Qt::KeepAspectRatio,
-                                           Qt::SmoothTransformation));
+        // Fit the picture to the window, in logical pixels; renderContent()
+        // then draws it at the density of the monitor the window is on.
+        const QSizeF base = m_pixmap.deviceIndependentSize();
+        m_contentSize = base.scaled(QSizeF(available), Qt::KeepAspectRatio)
+                          .toSize();
+        renderContent();
     }
     m_applyingMaximizedPixmap = false;
+}
+
+void PinWidget::renderContent()
+{
+    if (m_source.isNull() || m_label == nullptr || m_contentSize.isEmpty()) {
+        return;
+    }
+    // Native pixels for this monitor: the label then claims exactly
+    // m_contentSize logical pixels, so the layout does not depend on the
+    // density while the picture itself is never resampled twice.
+    const QSize deviceSize(
+      qMax(1, qRound(m_contentSize.width() * m_dpr)),
+      qMax(1, qRound(m_contentSize.height() * m_dpr)));
+    const auto transformType = ConfigHandler().antialiasingPinZoom()
+                                 ? Qt::SmoothTransformation
+                                 : Qt::FastTransformation;
+    QImage scaled =
+      m_source.scaled(deviceSize, Qt::KeepAspectRatio, transformType);
+    QPixmap rendered = QPixmap::fromImage(scaled);
+    rendered.setDevicePixelRatio(m_dpr);
+    m_label->setPixmap(rendered);
 }
 
 void PinWidget::resizeEvent(QResizeEvent* event)
@@ -388,6 +491,40 @@ void PinWidget::closePin()
     update();
     close();
 }
+void PinWidget::applyZoom()
+{
+    if (m_source.isNull() || m_maximized) {
+        return;
+    }
+    const QSizeF base = m_pixmap.deviceIndependentSize();
+    if (base.isEmpty()) {
+        return;
+    }
+    // The zoom is a factor on the picture's logical size, not on an already
+    // scaled pixmap: zooming in and out repeatedly must not accumulate
+    // resampling loss, and every step is rendered for the current monitor.
+    const qreal factor = m_scaleFactor * m_currentStepScaleFactor;
+    QScreen* screen = screenForWindow();
+    const QRect avail = screen != nullptr ? screen->availableGeometry()
+                                          : QRect(QPoint(0, 0), QSize(3840, 2160));
+    const int maxW = qMax(static_cast<int>(MIN_SIZE), avail.width() - 2 * m_inset);
+    const int maxH =
+      qMax(static_cast<int>(MIN_SIZE), avail.height() - 2 * m_inset);
+    const QSize target(
+      qBound(static_cast<int>(MIN_SIZE), qRound(base.width() * factor), maxW),
+      qBound(static_cast<int>(MIN_SIZE), qRound(base.height() * factor), maxH));
+    if (target == m_contentSize) {
+        return;
+    }
+    m_contentSize = target;
+    renderContent();
+    updateLayoutMetrics();
+    m_layout->invalidate();
+    m_layout->activate();
+    adjustSize();
+    repositionToolButtons();
+}
+
 bool PinWidget::scrollEvent(QWheelEvent* event)
 {
     const auto phase = event->phase();
@@ -416,8 +553,7 @@ bool PinWidget::scrollEvent(QWheelEvent* event)
         m_expanding = false;
     }
 
-    m_sizeChanged = true;
-    update();
+    applyZoom();
     return true;
 }
 
@@ -631,18 +767,49 @@ bool PinWidget::gestureEvent(QGestureEvent* event)
 
 void PinWidget::rotateLeft()
 {
-    m_sizeChanged = true;
-
     auto rotateTransform = QTransform().rotate(270);
     m_pixmap = m_pixmap.transformed(rotateTransform);
+    m_source = m_pixmap.toImage();
+    m_source.setDevicePixelRatio(1.0);
+    // Keep the zoom the user had: only the base size changed.
+    const QSizeF base = m_pixmap.deviceIndependentSize();
+    const qreal zoom = m_scaleFactor * m_currentStepScaleFactor;
+    m_contentSize =
+      QSize(qMax(static_cast<int>(MIN_SIZE), qRound(base.width() * zoom)),
+            qMax(static_cast<int>(MIN_SIZE), qRound(base.height() * zoom)));
+    if (m_maximized) {
+        applyMaximizedPixmap();
+    } else {
+        renderContent();
+        updateLayoutMetrics();
+        m_layout->invalidate();
+        m_layout->activate();
+        adjustSize();
+        repositionToolButtons();
+    }
 }
 
 void PinWidget::rotateRight()
 {
-    m_sizeChanged = true;
-
     auto rotateTransform = QTransform().rotate(90);
     m_pixmap = m_pixmap.transformed(rotateTransform);
+    m_source = m_pixmap.toImage();
+    m_source.setDevicePixelRatio(1.0);
+    const QSizeF base = m_pixmap.deviceIndependentSize();
+    const qreal zoom = m_scaleFactor * m_currentStepScaleFactor;
+    m_contentSize =
+      QSize(qMax(static_cast<int>(MIN_SIZE), qRound(base.width() * zoom)),
+            qMax(static_cast<int>(MIN_SIZE), qRound(base.height() * zoom)));
+    if (m_maximized) {
+        applyMaximizedPixmap();
+    } else {
+        renderContent();
+        updateLayoutMetrics();
+        m_layout->invalidate();
+        m_layout->activate();
+        adjustSize();
+        repositionToolButtons();
+    }
 }
 
 void PinWidget::increaseOpacity()
@@ -664,45 +831,113 @@ void PinWidget::decreaseOpacity()
     setWindowOpacity(m_opacity);
 }
 
+QScreen* PinWidget::screenForWindow() const
+{
+    // Ownership follows the window body: the centre decides which monitor the
+    // pin belongs to. Using the cursor, the first pixel or the window rectangle
+    // makes the scale flip back and forth while a monitor border cuts through
+    // the window during a drag.
+    if (QScreen* screen = QGuiApplication::screenAt(frameGeometry().center())) {
+        return screen;
+    }
+    if (QWindow* handle = windowHandle()) {
+        if (QScreen* screen = handle->screen()) {
+            return screen;
+        }
+    }
+    return QGuiApplication::primaryScreen();
+}
+
+void PinWidget::trackScreen()
+{
+    QScreen* screen = screenForWindow();
+    if (screen != m_trackedScreen) {
+        // Only the monitor that currently owns the window is watched, so a
+        // scaling change on some other monitor cannot resize this picture.
+        if (m_trackedScreen != nullptr) {
+            disconnect(m_trackedScreen.data(), nullptr, this, nullptr);
+        }
+        m_trackedScreen = screen;
+        if (screen != nullptr) {
+            connect(screen,
+                    &QScreen::logicalDotsPerInchChanged,
+                    this,
+                    [this]() { applyScreenMetrics(); });
+            connect(screen,
+                    &QScreen::physicalDotsPerInchChanged,
+                    this,
+                    [this]() { applyScreenMetrics(); });
+        }
+    }
+    applyScreenMetrics();
+}
+
+void PinWidget::applyScreenMetrics()
+{
+    QScreen* screen = screenForWindow();
+    if (screen == nullptr) {
+        return;
+    }
+    const qreal dpr = screen->devicePixelRatio();
+    if (qFuzzyCompare(dpr, m_dpr)) {
+        return;
+    }
+    // The logical size of the window is intentionally kept: the picture should
+    // occupy the same share of the desktop regardless of the monitor's scale.
+    // What changes is how many real pixels it is drawn with.
+    m_dpr = dpr;
+    renderContent();
+    repositionToolButtons();
+}
+
+void PinWidget::showEvent(QShowEvent* event)
+{
+    QWidget::showEvent(event);
+    if (m_screenSignalConnected == false) {
+        if (QWindow* handle = windowHandle()) {
+            connect(handle,
+                    &QWindow::screenChanged,
+                    this,
+                    [this](QScreen*) { trackScreen(); });
+            m_screenSignalConnected = true;
+        }
+    }
+    trackScreen();
+}
+
+void PinWidget::moveEvent(QMoveEvent* event)
+{
+    QWidget::moveEvent(event);
+    // Cheap (a point lookup and a pointer compare) and only acts when the body
+    // of the window really entered another monitor.
+    trackScreen();
+}
+
 bool PinWidget::event(QEvent* event)
 {
-    if (event->type() == QEvent::Gesture) {
-        return gestureEvent(static_cast<QGestureEvent*>(event));
-    } else if (event->type() == QEvent::Wheel) {
-        // While maximized the pixmap is fitted to the screen; wheel zooming
-        // would fight the fitting. Restore first.
-        if (m_maximized) {
-            return true;
-        }
-        return scrollEvent(static_cast<QWheelEvent*>(event));
+    switch (event->type()) {
+        case QEvent::ScreenChangeInternal:
+        case QEvent::DevicePixelRatioChange:
+            trackScreen();
+            break;
+        case QEvent::Gesture:
+            return gestureEvent(static_cast<QGestureEvent*>(event));
+        case QEvent::Wheel:
+            // While maximized the pixmap is fitted to the screen; wheel zooming
+            // would fight the fitting. Restore first.
+            if (m_maximized) {
+                return true;
+            }
+            return scrollEvent(static_cast<QWheelEvent*>(event));
+        default:
+            break;
     }
     return QWidget::event(event);
 }
 
 void PinWidget::paintEvent(QPaintEvent* event)
 {
-    if (m_sizeChanged) {
-        const auto aspectRatio =
-          m_expanding ? Qt::KeepAspectRatioByExpanding : Qt::KeepAspectRatio;
-        const auto transformType = ConfigHandler().antialiasingPinZoom()
-                                     ? Qt::SmoothTransformation
-                                     : Qt::FastTransformation;
-        const qreal iw = m_pixmap.width();
-        const qreal ih = m_pixmap.height();
-        const qreal nw = qBound(MIN_SIZE,
-                                iw * m_currentStepScaleFactor * m_scaleFactor,
-                                static_cast<qreal>(maximumWidth()));
-        const qreal nh = qBound(MIN_SIZE,
-                                ih * m_currentStepScaleFactor * m_scaleFactor,
-                                static_cast<qreal>(maximumHeight()));
-
-        const QPixmap pix = m_pixmap.scaled(nw, nh, aspectRatio, transformType);
-
-        m_label->setPixmap(pix);
-        adjustSize();
-        m_sizeChanged = false;
-    }
-
+    Q_UNUSED(event)
     // Hard black hairline hugging the capture, drawn in the margin just
     // outside the label (the label is a child widget and paints over anything
     // inside its own rect). The frameless window plus a soft drop shadow is
@@ -739,8 +974,7 @@ void PinWidget::pinchTriggered(QPinchGesture* gesture)
         m_currentStepScaleFactor = 1;
         m_expanding = false;
     }
-    m_sizeChanged = true;
-    update();
+    applyZoom();
 }
 
 void PinWidget::showContextMenu(const QPoint& pos)

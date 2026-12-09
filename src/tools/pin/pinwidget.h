@@ -3,11 +3,16 @@
 
 #pragma once
 
+#include <QImage>
 #include <QPixmap>
+#include <QPointer>
 #include <QRect>
 #include <QWidget>
 
 class QLabel;
+class QMoveEvent;
+class QScreen;
+class QShowEvent;
 class QVBoxLayout;
 class QToolButton;
 class QGestureEvent;
@@ -39,6 +44,8 @@ protected:
     void enterEvent(QEnterEvent*) override;
     void leaveEvent(QEvent*) override;
     void resizeEvent(QResizeEvent*) override;
+    void showEvent(QShowEvent*) override;
+    void moveEvent(QMoveEvent*) override;
 
     bool event(QEvent* event) override;
     void paintEvent(QPaintEvent* event) override;
@@ -48,6 +55,24 @@ private:
     bool scrollEvent(QWheelEvent* e);
     void pinchTriggered(QPinchGesture*);
     void closePin();
+
+    // Per-monitor DPI: the window re-renders whenever the monitor that owns it
+    // changes density (dragged across monitors, scaling changed in Settings).
+    // Ownership is decided by the window body, never by the cursor or by the
+    // first pixel: a window straddling the border would flip back and forth.
+    QScreen* screenForWindow() const;
+    void trackScreen();
+    void applyScreenMetrics();
+
+    // Draws the picture for the current monitor density. The source image is
+    // kept at full resolution, so every screen gets a native-pixel copy instead
+    // of a scaled-up one.
+    void renderContent();
+    // Chrome metrics derived from the picture size (relative units), so the
+    // buttons keep the same proportion at any zoom level or DPI.
+    void updateLayoutMetrics();
+    int uiUnit() const;
+    void applyZoom();
 
     // Window controls drawn on top of the pinned image. The pin toggle sits in
     // the top-left corner (green while the image is always-on-top), the three
@@ -78,9 +103,14 @@ private:
     void increaseOpacity();
     void decreaseOpacity();
 
+    // The picture as it is saved/copied/hung on the rope: original pixels, only
+    // ever rotated, never zoomed.
     QPixmap m_pixmap;
-    QVBoxLayout* m_layout;
+    // The same pixels without a device pixel ratio, used to render the label at
+    // the density of whatever monitor the window is on.
+    QImage m_source;
     QLabel* m_label;
+    QVBoxLayout* m_layout;
     QGraphicsDropShadowEffect* m_shadowEffect;
     QColor m_baseColor, m_hoverColor;
 
@@ -92,7 +122,7 @@ private:
     bool m_maximized{ false };
     bool m_applyingMaximizedPixmap{ false };
     QRect m_restoreGeometry;
-    QPixmap m_preMaximizePixmap;
+    QSize m_restoreContent;
 
     const bool m_fromRope{ false };
     bool m_dragging{ false };
@@ -107,7 +137,15 @@ private:
     qreal m_opacity{ 1 };
     unsigned int m_rotateFactor{ 0 };
     qreal m_currentStepScaleFactor{ 1 };
-    bool m_sizeChanged{ false };
+
+    // Layout, in logical (DPI-independent) pixels.
+    QSize m_contentSize;      // size of the picture inside the card
+    qreal m_dpr{ 1 };         // density of the monitor that owns the window
+    int m_inset{ 7 };         // padding between picture and window edge
+    int m_buttonSize{ 22 };
+    int m_iconSize{ 0 };      // glyph size inside a button, 0 = not rendered yet
+    QPointer<QScreen> m_trackedScreen;
+    bool m_screenSignalConnected{ false };
 
 private slots:
     void showContextMenu(const QPoint& pos);

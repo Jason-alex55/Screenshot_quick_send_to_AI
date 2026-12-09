@@ -895,6 +895,43 @@ void WebView2Host::showEvent(QShowEvent* event)
     resizeController();
 }
 
+void WebView2Host::applyDpiChange(qreal scale)
+{
+    if (!m_controller || scale <= 0.0) {
+        return;
+    }
+    const QString label = m_userDataFolder.section(QLatin1Char('/'), -1);
+    AiLog::info(QStringLiteral("dpi change: scale=%1 [%2]")
+                  .arg(scale, 0, 'f', 3)
+                  .arg(label));
+    // Two separate things have to follow the new monitor:
+    //  * the rasterisation scale, i.e. how many real pixels the page is drawn
+    //    with - without it the page keeps the density of the old monitor and
+    //    looks blurry (150%) or cramped (100% -> 200%);
+    //  * the bounds, which are expressed in physical pixels. A pure DPI change
+    //    does not resize the Qt widget, so nothing else would recompute them.
+    //
+    // Both live on ICoreWebView2Controller3 (runtime 1.0.774+). On an older
+    // runtime nothing is lost: the bounds are still recomputed below, and the
+    // page keeps the scale it had.
+    Microsoft::WRL::ComPtr<ICoreWebView2Controller3> controller3;
+    if (SUCCEEDED(m_controller.As(&controller3)) && controller3) {
+        // The parent is a frameless Qt window whose density Qt reports
+        // exactly; letting WebView2 also guess from the monitor it believes it
+        // is on makes the two disagree right after a monitor switch.
+        controller3->put_ShouldDetectMonitorScaleChanges(FALSE);
+        controller3->put_RasterizationScale(scale);
+    } else {
+        AiLog::warn(QStringLiteral(
+          "dpi change: ICoreWebView2Controller3 unavailable, bounds only"));
+    }
+    resizeController();
+    // Moving a window across monitors is also a move as far as WebView2's
+    // occlusion/composition bookkeeping is concerned.
+    m_controller->NotifyParentWindowPositionChanged();
+    forceRepaint();
+}
+
 void WebView2Host::notifyHostMoved()
 {
     if (!m_controller) {

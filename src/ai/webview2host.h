@@ -75,6 +75,12 @@ public:
     // Does NOT navigate, reload or discard the DOM.
     void activatePage();
 
+    // The window was dragged onto a monitor with another scaling factor (or
+    // the scaling itself changed). WebView2 rasterises at the scale it was
+    // told, and a pure DPI change does not resize the widget, so the control
+    // has to be re-rasterised and its bounds recomputed in physical pixels.
+    void applyDpiChange(qreal scale);
+
     // The top-level host window was moved without changing the control bounds
     // (e.g. parked offscreen for a screen capture). WebView2 must be told, or
     // its composition origin / occlusion bookkeeping points at the old place
@@ -188,6 +194,7 @@ public:
     void insertPrompt(const QString&) {}
     void forceRepaint() {}
     void activatePage() {}
+    void applyDpiChange(qreal) {}
     void notifyHostMoved() {}
     void restoreSurface() {}
     void capturePageTo(const QString&) {}

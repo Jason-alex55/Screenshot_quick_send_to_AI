@@ -489,6 +489,21 @@ round 3: close（双双 LOW）→ re-open（NORMAL）→ restoreSurface ×2 → 
 
 **已知限制**：飞行窗口是 `WA_TranslucentBackground` 的分层窗口，靠 BitBlt 抓屏可以正常拍到（已验证）；不要给它加 `setMask`（会连阴影一起切掉）。拖拽过程中图片保持原尺寸，缩小发生在松手后的飞行里。
 
+### 2.11 逐显示器 DPI 契约（2026-12-09）
+
+**进程级：`main()` 第一行调 `SetProcessDpiAwarenessContext(PER_MONITOR_AWARE_V2)`（运行时 `GetProcAddress`，
+失败即忽略）。** Qt 6 自己也会设，但两个窗口的跨屏重绘全靠它，不能依赖 Qt 默认值。
+
+| 位置 | 现状 | 不能改成 | 破坏后症状 |
+|---|---|---|---|
+| 归属屏判定 | 两个窗口都用**窗口主体中心**（`frameGeometry().center()`）调 `QGuiApplication::screenAt()`，取不到再退回 `windowHandle()->screen()` | 用光标位置 / 窗口左上角 / 窗口矩形是否相交 | 窗口骑在两屏交界时 DPR 反复翻转，拖动过程中画面来回缩放抖动 |
+| `PinWidget` 渲染 | 保留**原图** `m_source`（DPR 归 1）；`renderContent()` 按 `m_contentSize × 当前屏 DPR` 重采样并 `setDevicePixelRatio()`，逻辑尺寸不变 | 把已经缩过的 pixmap 再缩放（`m_pixmap` 只用于保存/复制/入绳） | 跨屏后图变糊、越缩越糊 |
+| `PinWidget` 尺寸 | 布局全部由 `uiUnit()` 派生（内容短边的 4.4%，夹在 18–30 逻辑像素），图标按 2× 渲染 + DPR 2 | 固定像素的边距/按钮（22px 时代） | 大图钉的按钮过小、小图钉被按钮盖满 |
+| `PinWidget` 初始位置 | 传入的 `geometry` 是**设备像素**（截图选区同时是裁图矩形），按光标所在屏的原点换算成逻辑坐标：`(x-origin)/dpr+origin` | 直接当逻辑坐标用（2026-12-09 一度改错，150% 屏上整体偏移） | 钉出来的窗口不在选区上 |
+| `WebView2Host::applyDpiChange()` | `ICoreWebView2Controller3`：`put_ShouldDetectMonitorScaleChanges(FALSE)` + `put_RasterizationScale(dpr)`，再 `resizeController()` + `NotifyParentWindowPositionChanged()` + `forceRepaint()` | 只 `resizeController()`（纯 DPI 变化不会触发 Qt resize，边界根本不会重算） | 网页按旧屏密度栅格化：跨屏后模糊或排版被挤成一条 |
+| 触发点 | `AiConversationWindow::event()` 的 `Move` / `ScreenChangeInternal` / `DevicePixelRatioChange` + `showEvent`；`PinWidget` 另连当前屏的 `logicalDotsPerInchChanged` | 只在构造时读一次 DPR | 拖到另一块屏不重绘 |
+| AI 窗口定位锚点 | `m_besideAnchor` 是**一次性**的：`placeBeside()` 用掉即清空，且只由 `handleAiSearch()`（新截图）设置 | 在 `sendImageToProvider()` 里每发一次就设一次 | 用户点 DeepSeek 标签（重发同一张图）窗口自己跳回旧选区旁边 |
+
 ## 3. 改动前检查清单（逐条打勾）
 - [ ] 我这次改动，有没有让宿主 HWND 在任何时刻变成"不可见"？→ 有就停手
 - [ ] 我有没有新增 `put_IsVisible(...)` 调用？→ 有就停手（创建时那次除外）

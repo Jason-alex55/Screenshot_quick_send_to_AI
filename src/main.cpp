@@ -47,6 +47,13 @@
 #include <QTranslator>
 #include <QtGlobal>
 
+#if defined(Q_OS_WIN)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+
 // Required for saving button list QList<CaptureTool::Type>
 Q_DECLARE_METATYPE(QList<int>)
 
@@ -225,8 +232,39 @@ void reinitializeAsQApplication(int& argc,
     configureApp(true, translator, qtTranslator);
 }
 
+// Per-monitor DPI awareness (v2), requested before any window exists.
+//
+// Qt 6 opts into this by itself, but the whole product depends on it: the
+// pinned image window and the AI conversation window have to re-scale when
+// they are dragged onto a monitor with a different scaling factor, and without
+// PMv2 a window keeps the scale of the monitor it was created on for its whole
+// life. Asking for it here means the behaviour does not hinge on a Qt default.
+// When awareness has already been set the call fails and is simply ignored.
+static void enablePerMonitorDpiAwareness()
+{
+#if defined(Q_OS_WIN)
+    // Resolved at runtime: SetProcessDpiAwarenessContext only exists on
+    // Windows 10 1703+, and a static import would make the executable refuse
+    // to load on anything older.
+    using SetDpiAwarenessContextFn = BOOL(WINAPI*)(HANDLE);
+    const HMODULE user32 = ::GetModuleHandleW(L"user32.dll");
+    if (user32 == nullptr) {
+        return;
+    }
+    auto setContext = reinterpret_cast<SetDpiAwarenessContextFn>(
+      reinterpret_cast<void*>(
+        ::GetProcAddress(user32, "SetProcessDpiAwarenessContext")));
+    if (setContext == nullptr) {
+        return;
+    }
+    // DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 is the handle value -4.
+    setContext(reinterpret_cast<HANDLE>(static_cast<INT_PTR>(-4)));
+#endif
+}
+
 int main(int argc, char* argv[])
 {
+    enablePerMonitorDpiAwareness();
 
     QTranslator translator, qtTranslator;
 
