@@ -144,6 +144,9 @@ PinWidget::PinWidget(const QPixmap& pixmap,
     setFocusPolicy(Qt::StrongFocus);
     setAttribute(Qt::WA_TranslucentBackground);
     setAttribute(Qt::WA_DeleteOnClose);
+    // Needed for the resize cursor: without tracking, hovering the padding band
+    // produces no mouse move at all.
+    setMouseTracking(true);
     setWindowTitle(tr("Pinned image"));
     ConfigHandler conf;
     m_baseColor = conf.uiColor();
@@ -165,6 +168,10 @@ PinWidget::PinWidget(const QPixmap& pixmap,
     m_source.setDevicePixelRatio(1.0);
     m_contentSize = m_pixmap.deviceIndependentSize().toSize();
     m_label->setAlignment(Qt::AlignCenter);
+    // The picture is display-only: letting mouse events fall through to the
+    // window keeps the edge/corner detection (and its cursor) alive over the
+    // picture as well as over the padding band.
+    m_label->setAttribute(Qt::WA_TransparentForMouseEvents, true);
     m_layout->addWidget(m_label);
 
     new QShortcut(
@@ -313,6 +320,181 @@ void PinWidget::updateLayoutMetrics()
     }
 }
 
+int PinWidget::resizeEdgesAt(const QPoint& pos) const
+{
+    if (m_maximized) {
+        return ResizeNone;
+    }
+    // The hot zone is the transparent padding band around the picture. It is
+    // also where the buttons do NOT sit: those start one inset further in, so
+    // grabbing an edge never fights a button.
+    const int hot = qBound(4, m_inset, 8);
+    int edges = ResizeNone;
+    if (pos.x() <= hot) {
+        edges |= ResizeLeft;
+    } else if (pos.x() >= width() - 1 - hot) {
+        edges |= ResizeRight;
+    }
+    if (pos.y() <= hot) {
+        edges |= ResizeTop;
+    } else if (pos.y() >= height() - 1 - hot) {
+        edges |= ResizeBottom;
+    }
+    return edges;
+}
+
+void PinWidget::applyResizeCursor(int edges)
+{
+    const bool left = (edges & ResizeLeft) != 0;
+    const bool right = (edges & ResizeRight) != 0;
+    const bool top = (edges & ResizeTop) != 0;
+    const bool bottom = (edges & ResizeBottom) != 0;
+    if ((left && top) || (right && bottom)) {
+        setCursor(Qt::SizeFDiagCursor); // "\"
+    } else if ((right && top) || (left && bottom)) {
+        setCursor(Qt::SizeBDiagCursor); // "/"
+    } else if (left || right) {
+        setCursor(Qt::SizeHorCursor);
+    } else if (top || bottom) {
+        setCursor(Qt::SizeVerCursor);
+    } else {
+        unsetCursor();
+    }
+}
+
+void PinWidget::beginResize(int edges, const QPoint& cursor)
+{
+    m_resizing = true;
+    m_resizeEdges = edges;
+    m_resizeStartCursor = cursor;
+    m_resizeStartGeometry = geometry();
+    m_resizeAspect = m_contentSize;
+    m_resizeStartInset = m_inset;
+}
+
+void PinWidget::updateResize(const QPoint& cursor)
+{
+    if (!m_resizing || m_resizeAspect.isEmpty()) {
+        return;
+    }
+    const QPoint delta = cursor - m_resizeStartCursor;
+    const QRect start = m_resizeStartGeometry;
+    const int inset = m_resizeStartInset;
+    const qreal aspect =
+      m_resizeAspect.width() / qMax(1.0, m_resizeAspect.height());
+
+    bool horizontal = (m_resizeEdges & (ResizeLeft | ResizeRight)) != 0;
+    const bool vertical = (m_resizeEdges & (ResizeTop | ResizeBottom)) != 0;
+    if (horizontal && vertical) {
+        // Corner: the axis the user moved further (relatively) wins, so the
+        // picture follows the cursor instead of only one of the two directions.
+        const qreal relX = qAbs(static_cast<qreal>(delta.x())) /
+                           qMax(1.0, m_resizeAspect.width());
+        const qreal relY = qAbs(static_cast<qreal>(delta.y())) /
+                           qMax(1.0, m_resizeAspect.height());
+        horizontal = relX >= relY;
+    }
+
+    qreal width = m_resizeAspect.width();
+    qreal height = m_resizeAspect.height();
+    if (horizontal) {
+        width += (m_resizeEdges & ResizeRight) ? delta.x() : -delta.x();
+    } else if (vertical) {
+        height += (m_resizeEdges & ResizeBottom) ? delta.y() : -delta.y();
+    } else {
+        return;
+    }
+
+    QScreen* screen = screenForWindow();
+    const QRect avail = screen != nullptr
+                          ? screen->availableGeometry()
+                          : QRect(QPoint(0, 0), QSize(3840, 2160));
+    const qreal maxWidth =
+      qMax(static_cast<qreal>(MIN_SIZE), avail.width() - 2.0 * inset);
+    const qreal maxHeight =
+      qMax(static_cast<qreal>(MIN_SIZE), avail.height() - 2.0 * inset);
+
+    // The ratio is locked, so one dimension decides and the other follows; both
+    // ends are clamped after that (a very wide picture on a short screen).
+    if (horizontal) {
+        width = qBound(MIN_SIZE, width, maxWidth);
+        height = width / aspect;
+        if (height > maxHeight) {
+            height = maxHeight;
+            width = height * aspect;
+        }
+        if (height < MIN_SIZE) {
+            height = MIN_SIZE;
+            width = height * aspect;
+        }
+    } else {
+        height = qBound(MIN_SIZE, height, maxHeight);
+        width = height * aspect;
+        if (width > maxWidth) {
+            width = maxWidth;
+            height = width / aspect;
+        }
+        if (width < MIN_SIZE) {
+            width = MIN_SIZE;
+            height = width / aspect;
+        }
+    }
+
+    const QSize content(qRound(width), qRound(height));
+    const QSize windowSize(content.width() + 2 * inset,
+                           content.height() + 2 * inset);
+    // The dragged edge follows the cursor, the opposite one stays where it was.
+    int x = start.left();
+    int y = start.top();
+    if (m_resizeEdges & ResizeLeft) {
+        x = start.right() - windowSize.width() + 1;
+    }
+    if (m_resizeEdges & ResizeTop) {
+        y = start.bottom() - windowSize.height() + 1;
+    }
+    const QRect target(x, y, windowSize.width(), windowSize.height());
+    if (content == m_contentSize && target == geometry()) {
+        return;
+    }
+    m_contentSize = content;
+    // The label has to shrink before the window does, otherwise the layout's
+    // minimum size (the pixmap) clamps setGeometry() and the pin cannot get
+    // smaller.
+    renderContent(true);
+    m_layout->invalidate();
+    m_layout->activate();
+    setGeometry(target);
+    repositionToolButtons();
+}
+
+void PinWidget::finishResize()
+{
+    if (!m_resizing) {
+        return;
+    }
+    m_resizing = false;
+    m_resizeEdges = ResizeNone;
+    // Chrome metrics are recomputed once, at the end: changing the padding on
+    // every mouse move would make the window jitter under the cursor.
+    updateLayoutMetrics();
+    // The padding may have changed size (buttons scale with the picture), so the
+    // picture is refitted into the box that is actually left for it.
+    const QSize box(width() - 2 * m_inset, height() - 2 * m_inset);
+    const QSizeF base = m_pixmap.deviceIndependentSize();
+    if (!box.isEmpty() && base.width() > 0) {
+        m_contentSize =
+          base.scaled(QSizeF(box), Qt::KeepAspectRatio).toSize();
+        // The wheel-zoom factor is measured against the original picture, so a
+        // window resized by hand must move that reference: otherwise the next
+        // scroll step jumps back to the size the picture had before.
+        m_scaleFactor = m_contentSize.width() / base.width();
+    }
+    m_currentStepScaleFactor = 1.0;
+    renderContent();
+    repositionToolButtons();
+    applyResizeCursor(resizeEdgesAt(mapFromGlobal(QCursor::pos())));
+}
+
 void PinWidget::repositionToolButtons()
 {
     if (m_pinButton == nullptr) {
@@ -456,7 +638,7 @@ void PinWidget::applyMaximizedPixmap()
     m_applyingMaximizedPixmap = false;
 }
 
-void PinWidget::renderContent()
+void PinWidget::renderContent(bool fast)
 {
     if (m_source.isNull() || m_label == nullptr || m_contentSize.isEmpty()) {
         return;
@@ -467,11 +649,14 @@ void PinWidget::renderContent()
     const QSize deviceSize(
       qMax(1, qRound(m_contentSize.width() * m_dpr)),
       qMax(1, qRound(m_contentSize.height() * m_dpr)));
-    const auto transformType = ConfigHandler().antialiasingPinZoom()
-                                 ? Qt::SmoothTransformation
-                                 : Qt::FastTransformation;
-    QImage scaled =
-      m_source.scaled(deviceSize, Qt::KeepAspectRatio, transformType);
+    // A resize drag re-renders on every mouse move: smooth filtering there
+    // costs tens of milliseconds on a 4K picture and makes the edge lag behind
+    // the cursor. The fast path is swapped for the real one when the drag ends.
+    const bool smooth = !fast && ConfigHandler().antialiasingPinZoom();
+    QImage scaled = m_source.scaled(deviceSize,
+                                    Qt::KeepAspectRatio,
+                                    smooth ? Qt::SmoothTransformation
+                                           : Qt::FastTransformation);
     QPixmap rendered = QPixmap::fromImage(scaled);
     rendered.setDevicePixelRatio(m_dpr);
     m_label->setPixmap(rendered);
@@ -564,6 +749,9 @@ void PinWidget::enterEvent(QEnterEvent*)
 
 void PinWidget::leaveEvent(QEvent*)
 {
+    if (!m_resizing) {
+        unsetCursor();
+    }
     m_shadowEffect->setColor(m_baseColor);
 }
 
@@ -586,6 +774,15 @@ void PinWidget::mousePressEvent(QMouseEvent* e)
         QWidget::mousePressEvent(e);
         return;
     }
+    // Edges belong to resizing, the picture itself to moving.
+    const int edges = resizeEdgesAt(e->position().toPoint());
+    if (edges != ResizeNone) {
+        raise();
+        activateWindow();
+        beginResize(edges, e->globalPosition().toPoint());
+        e->accept();
+        return;
+    }
     raise();
     activateWindow();
     beginDrag(e->globalPosition().toPoint());
@@ -594,7 +791,14 @@ void PinWidget::mousePressEvent(QMouseEvent* e)
 
 void PinWidget::mouseMoveEvent(QMouseEvent* e)
 {
+    if (m_resizing) {
+        updateResize(e->globalPosition().toPoint());
+        e->accept();
+        return;
+    }
     if (!m_dragging) {
+        // Hover only: show the resize cursor over the padding band.
+        applyResizeCursor(resizeEdgesAt(e->position().toPoint()));
         return;
     }
     updateDrag(e->globalPosition().toPoint());
@@ -603,6 +807,11 @@ void PinWidget::mouseMoveEvent(QMouseEvent* e)
 
 void PinWidget::mouseReleaseEvent(QMouseEvent* e)
 {
+    if (m_resizing) {
+        finishResize();
+        e->accept();
+        return;
+    }
     if (!m_dragging) {
         QWidget::mouseReleaseEvent(e);
         return;

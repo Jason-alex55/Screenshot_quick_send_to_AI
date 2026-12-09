@@ -199,6 +199,23 @@ public:
     // True while the pin toggle is on (window floats above other apps).
     bool isPinned() const { return m_pinned; }
 
+    // Frameless window resizing, driven by the border strips. The top strip
+    // lies under the custom title bar, so the bar starts the drag on behalf of
+    // the window instead of moving it (see TitleBar in the .cpp).
+    enum ResizeEdge
+    {
+        ResizeNone = 0,
+        ResizeLeft = 1,
+        ResizeRight = 2,
+        ResizeBottom = 4,
+        ResizeTop = 8,
+    };
+    // Returns false when the window cannot be resized (maximized).
+    bool beginResize(int edges, const QPoint& globalPos);
+    void dragResizeTo(const QPoint& globalPos);
+    void endResize();
+    bool isResizing() const { return m_resizeEdges != ResizeNone; }
+
 public slots:
     void onProviderEvent(const ChatEvent& event);
 
@@ -236,9 +253,10 @@ protected:
     // rectangle stays transparent (WA_TranslucentBackground).
     void paintEvent(QPaintEvent* event) override;
 
-    // Frameless window: the strips along the left, right and bottom edges resize
-    // it, the way the border of a normal window would. The top edge belongs to
-    // the custom title bar (drag to move), so it is deliberately not handled.
+    // Frameless window: the strips along every edge resize it, the way the
+    // border of a normal window would. The top strip lives under the custom
+    // title bar, which hands its first pixels back to the border (TitleBar in
+    // the .cpp) and moves the window everywhere else.
     void mousePressEvent(QMouseEvent* event) override;
     void mouseMoveEvent(QMouseEvent* event) override;
     void mouseReleaseEvent(QMouseEvent* event) override;
@@ -266,14 +284,7 @@ private:
     void updateScreenDpi();
 
     // Which border strips the cursor is on (bitwise combination of the values
-    // below), plus the drag that turns them into a real resize.
-    enum ResizeEdge
-    {
-        ResizeNone = 0,
-        ResizeLeft = 1,
-        ResizeRight = 2,
-        ResizeBottom = 4,
-    };
+    // of ResizeEdge), plus the drag that turns them into a real resize.
     int resizeEdgesAt(const QPoint& pos) const;
     void applyResizeCursor(int edges);
     // Maximized windows have no shadow/rounding, so the card margin collapses.

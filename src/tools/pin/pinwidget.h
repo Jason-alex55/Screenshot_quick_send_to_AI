@@ -66,13 +66,31 @@ private:
 
     // Draws the picture for the current monitor density. The source image is
     // kept at full resolution, so every screen gets a native-pixel copy instead
-    // of a scaled-up one.
-    void renderContent();
+    // of a scaled-up one. `fast` skips the smooth filter (used while an edge is
+    // being dragged, where a filtered 4K rescale would lag behind the cursor).
+    void renderContent(bool fast = false);
     // Chrome metrics derived from the picture size (relative units), so the
     // buttons keep the same proportion at any zoom level or DPI.
     void updateLayoutMetrics();
     int uiUnit() const;
     void applyZoom();
+
+    // Border strips: the four edges (and the corners they form) resize the
+    // window instead of moving it. The picture is re-fitted to the new box at a
+    // locked aspect ratio, so a pinned screenshot is never distorted.
+    enum ResizeEdge
+    {
+        ResizeNone = 0,
+        ResizeLeft = 1,
+        ResizeRight = 2,
+        ResizeTop = 4,
+        ResizeBottom = 8,
+    };
+    int resizeEdgesAt(const QPoint& pos) const;
+    void applyResizeCursor(int edges);
+    void beginResize(int edges, const QPoint& cursor);
+    void updateResize(const QPoint& cursor);
+    void finishResize();
 
     // Window controls drawn on top of the pinned image. The pin toggle sits in
     // the top-left corner (green while the image is always-on-top), the three
@@ -131,6 +149,13 @@ private:
     QPoint m_dragGrab;
     int m_dragDistance{ 0 };
     bool m_ropeDropReady{ false };
+
+    int m_resizeEdges{ ResizeNone };
+    bool m_resizing{ false };
+    QPoint m_resizeStartCursor;
+    QRect m_resizeStartGeometry;
+    QSizeF m_resizeAspect{ 1.0, 1.0 }; // content ratio locked during the drag
+    int m_resizeStartInset{ 7 };       // padding frozen until the drag ends
 
     bool m_expanding{ false };
     qreal m_scaleFactor{ 1 };

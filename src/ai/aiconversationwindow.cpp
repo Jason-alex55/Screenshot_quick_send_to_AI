@@ -69,6 +69,10 @@ constexpr int kCornerRadius = 16;
 // clear of the rounded corners without eating the page.
 constexpr int kContentInset = 12;
 constexpr int kContentInsetBottom = 14;
+// The title bar sits inside the card, so the window's top border alone is only
+// kWindowMargin tall. This many pixels of the bar's own top edge are handed
+// back to the border, which makes the top strip as easy to grab as the others.
+constexpr int kTopResizeBand = 4;
 constexpr QColor kCardBorder(0xD9, 0xD9, 0xD9);
 
 // Rounded pill that fills the toolbar row. The refresh button is added as a
@@ -94,12 +98,29 @@ QString addressBarStyleSheet(const QPalette& pal)
 class TitleBar : public QWidget
 {
 public:
-    using QWidget::QWidget;
+    explicit TitleBar(AiConversationWindow* window)
+      : QWidget(window)
+      , m_window(window)
+    {
+        // The bar has no press to hand out when the cursor only passes over it,
+        // but it shows the vertical resize cursor for the strip that belongs to
+        // the window's top border.
+        setMouseTracking(true);
+    }
 
 protected:
     void mousePressEvent(QMouseEvent* event) override
     {
         if (event->button() == Qt::LeftButton) {
+            // The very top strip of the bar is the window's top border: drag it
+            // and the window grows/shrinks instead of moving.
+            if (event->position().y() < kTopResizeBand && m_window != nullptr &&
+                m_window->beginResize(AiConversationWindow::ResizeTop,
+                                      event->globalPosition().toPoint())) {
+                m_resizing = true;
+                event->accept();
+                return;
+            }
             if (QWindow* handle = window()->windowHandle()) {
                 handle->startSystemMove();
             }
@@ -108,6 +129,44 @@ protected:
         }
         QWidget::mousePressEvent(event);
     }
+
+    void mouseMoveEvent(QMouseEvent* event) override
+    {
+        if (m_resizing) {
+            m_window->dragResizeTo(event->globalPosition().toPoint());
+            event->accept();
+            return;
+        }
+        if (event->position().y() < kTopResizeBand) {
+            setCursor(Qt::SizeVerCursor);
+        } else {
+            unsetCursor();
+        }
+        QWidget::mouseMoveEvent(event);
+    }
+
+    void mouseReleaseEvent(QMouseEvent* event) override
+    {
+        if (m_resizing && event->button() == Qt::LeftButton) {
+            m_resizing = false;
+            m_window->endResize();
+            event->accept();
+            return;
+        }
+        QWidget::mouseReleaseEvent(event);
+    }
+
+    void leaveEvent(QEvent* event) override
+    {
+        if (!m_resizing) {
+            unsetCursor();
+        }
+        QWidget::leaveEvent(event);
+    }
+
+private:
+    AiConversationWindow* m_window = nullptr;
+    bool m_resizing = false;
 };
 
 // The icons are white SVG artwork from the capture toolbar; tint them so they
@@ -1789,6 +1848,11 @@ int AiConversationWindow::resizeEdgesAt(const QPoint& pos) const
     } else if (pos.x() >= area.width() - kContentInset) {
         edges |= ResizeRight;
     }
+    // The top band is only the card margin here: the title bar covers the rest,
+    // and forwards its own first pixels through beginResize().
+    if (pos.y() < kWindowMargin) {
+        edges |= ResizeTop;
+    }
     if (pos.y() >= area.height() - kContentInsetBottom) {
         edges |= ResizeBottom;
     }
@@ -1797,52 +1861,44 @@ int AiConversationWindow::resizeEdgesAt(const QPoint& pos) const
 
 void AiConversationWindow::applyResizeCursor(int edges)
 {
-    switch (edges) {
-        case ResizeLeft:
-        case ResizeRight:
-            setCursor(Qt::SizeHorCursor);
-            break;
-        case ResizeBottom:
-            setCursor(Qt::SizeVerCursor);
-            break;
-        case ResizeLeft | ResizeBottom:
-            setCursor(Qt::SizeBDiagCursor);
-            break;
-        case ResizeRight | ResizeBottom:
-            setCursor(Qt::SizeFDiagCursor);
-            break;
-        default:
-            unsetCursor();
-            break;
+    const bool left = (edges & ResizeLeft) != 0;
+    const bool right = (edges & ResizeRight) != 0;
+    const bool top = (edges & ResizeTop) != 0;
+    const bool bottom = (edges & ResizeBottom) != 0;
+    if ((left && top) || (right && bottom)) {
+        // "\" diagonal: top-left and bottom-right corners.
+        setCursor(Qt::SizeFDiagCursor);
+    } else if ((right && top) || (left && bottom)) {
+        // "/" diagonal: top-right and bottom-left corners.
+        setCursor(Qt::SizeBDiagCursor);
+    } else if (left || right) {
+        setCursor(Qt::SizeHorCursor);
+    } else if (top || bottom) {
+        setCursor(Qt::SizeVerCursor);
+    } else {
+        unsetCursor();
     }
 }
 
-void AiConversationWindow::mousePressEvent(QMouseEvent* event)
+bool AiConversationWindow::beginResize(int edges, const QPoint& globalPos)
 {
-    if (event->button() == Qt::LeftButton) {
-        const int edges = resizeEdgesAt(event->position().toPoint());
-        if (edges != ResizeNone) {
-            m_resizeEdges = edges;
-            m_resizeStartGlobal = event->globalPosition().toPoint();
-            m_resizeStartGeometry = geometry();
-            event->accept();
-            return;
-        }
+    if (edges == ResizeNone || m_maximized || isFullScreen()) {
+        return false;
     }
-    QWidget::mousePressEvent(event);
+    m_resizeEdges = edges;
+    m_resizeStartGlobal = globalPos;
+    m_resizeStartGeometry = geometry();
+    return true;
 }
 
-void AiConversationWindow::mouseMoveEvent(QMouseEvent* event)
+void AiConversationWindow::dragResizeTo(const QPoint& globalPos)
 {
     if (m_resizeEdges == ResizeNone) {
-        applyResizeCursor(resizeEdgesAt(event->position().toPoint()));
-        QWidget::mouseMoveEvent(event);
         return;
     }
     // Qt keeps the implicit mouse grab until the button is released, so these
     // events keep coming even when the cursor runs past the window edge.
-    const QPoint delta =
-      event->globalPosition().toPoint() - m_resizeStartGlobal;
+    const QPoint delta = globalPos - m_resizeStartGlobal;
     QRect target = m_resizeStartGeometry;
     if (m_resizeEdges & ResizeLeft) {
         // Dragging the left edge moves the origin: the right edge must stay put.
@@ -1854,25 +1910,59 @@ void AiConversationWindow::mouseMoveEvent(QMouseEvent* event)
                                m_resizeStartGeometry.left() + kMinWindowWidth - 1);
         target.setRight(right);
     }
-    if (m_resizeEdges & ResizeBottom) {
+    if (m_resizeEdges & ResizeTop) {
+        // Dragging the top edge moves the origin, the bottom edge stays put.
+        const int top =
+          qMin(m_resizeStartGeometry.top() + delta.y(),
+               m_resizeStartGeometry.bottom() - kMinWindowHeight + 1);
+        target.setTop(top);
+    } else if (m_resizeEdges & ResizeBottom) {
         const int bottom = qMax(m_resizeStartGeometry.bottom() + delta.y(),
                                 m_resizeStartGeometry.top() + kMinWindowHeight - 1);
         target.setBottom(bottom);
     }
     setGeometry(target);
+}
+
+void AiConversationWindow::endResize()
+{
+    if (m_resizeEdges == ResizeNone) {
+        return;
+    }
+    m_resizeEdges = ResizeNone;
+    applyResizeCursor(resizeEdgesAt(mapFromGlobal(QCursor::pos())));
+    // Dragging the left or top edge moved the top-level window: WebView2 only
+    // learns about that through an explicit notification (see INVARIANTS.md -
+    // skipping it leaves the page compositing for the old screen position).
+    notifyWebViewsHostMoved();
+}
+
+void AiConversationWindow::mousePressEvent(QMouseEvent* event)
+{
+    if (event->button() == Qt::LeftButton &&
+        beginResize(resizeEdgesAt(event->position().toPoint()),
+                    event->globalPosition().toPoint())) {
+        event->accept();
+        return;
+    }
+    QWidget::mousePressEvent(event);
+}
+
+void AiConversationWindow::mouseMoveEvent(QMouseEvent* event)
+{
+    if (m_resizeEdges == ResizeNone) {
+        applyResizeCursor(resizeEdgesAt(event->position().toPoint()));
+        QWidget::mouseMoveEvent(event);
+        return;
+    }
+    dragResizeTo(event->globalPosition().toPoint());
     event->accept();
 }
 
 void AiConversationWindow::mouseReleaseEvent(QMouseEvent* event)
 {
     if (m_resizeEdges != ResizeNone && event->button() == Qt::LeftButton) {
-        m_resizeEdges = ResizeNone;
-        applyResizeCursor(resizeEdgesAt(event->position().toPoint()));
-        // Dragging the left edge moved the top-level window: WebView2 only
-        // learns about that through an explicit notification (see
-        // INVARIANTS.md - skipping it leaves the page compositing for the old
-        // screen position).
-        notifyWebViewsHostMoved();
+        endResize();
         event->accept();
         return;
     }
