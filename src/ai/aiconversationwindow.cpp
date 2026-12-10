@@ -1467,12 +1467,31 @@ void AiConversationWindow::showForRequest()
 
 void AiConversationWindow::setBesideAnchor(const QRect& rect)
 {
+    AiLog::info(QStringLiteral("setBesideAnchor: (%1,%2 %3x%4) null=%5")
+                  .arg(rect.x())
+                  .arg(rect.y())
+                  .arg(rect.width())
+                  .arg(rect.height())
+                  .arg(rect.isNull() ? "true" : "false"));
     m_besideAnchor = rect;
 }
 
-void AiConversationWindow::placeBeside(const QRect& anchor)
+void AiConversationWindow::placeBeside(QRect anchor)
 {
+    AiLog::info(QStringLiteral("placeBeside: anchor=(%1,%2 %3x%4) null=%5 "
+                               "parked=%6 pos=(%7,%8) size=%9x%10")
+                  .arg(anchor.x())
+                  .arg(anchor.y())
+                  .arg(anchor.width())
+                  .arg(anchor.height())
+                  .arg(anchor.isNull() ? "true" : "false")
+                  .arg(m_parked ? "true" : "false")
+                  .arg(pos().x())
+                  .arg(pos().y())
+                  .arg(width())
+                  .arg(height()));
     if (anchor.isNull() || m_parked) {
+        AiLog::info(QStringLiteral("placeBeside: skipped"));
         return;
     }
     // One shot. The anchor belongs to the capture that produced it: once the
@@ -1480,6 +1499,11 @@ void AiConversationWindow::placeBeside(const QRect& anchor)
     // (a provider tab the user clicks, a tray open, a chat event) must leave
     // the window where it is. Otherwise clicking DeepSeek while talking to
     // Doubao yanks the whole window back to an old selection.
+    //
+    // `anchor` is a copy precisely because of this line: the caller passes
+    // m_besideAnchor, and clearing the member through a reference to it would
+    // leave the rest of the function reading a null rect (that produced the
+    // constant (11,0) - the top-left corner - for every capture).
     m_besideAnchor = QRect();
     QScreen* screen = QGuiApplication::screenAt(anchor.center());
     if (screen == nullptr) {
@@ -1507,7 +1531,15 @@ void AiConversationWindow::placeBeside(const QRect& anchor)
     const int maxY = qMax(avail.top(), avail.bottom() - sz.height() + 1);
     x = qBound(avail.left(), x, maxX);
     y = qBound(avail.top(), y, maxY);
+    AiLog::info(QStringLiteral("placeBeside: screen avail=(%1,%2 %3x%4) -> (%5,%6)")
+                  .arg(avail.x())
+                  .arg(avail.y())
+                  .arg(avail.width())
+                  .arg(avail.height())
+                  .arg(x)
+                  .arg(y));
     if (QPoint(x, y) == pos()) {
+        AiLog::info(QStringLiteral("placeBeside: already there"));
         return;
     }
     move(x, y);

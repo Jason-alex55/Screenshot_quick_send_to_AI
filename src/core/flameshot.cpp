@@ -1145,6 +1145,12 @@ CaptureWidget* Flameshot::gui(const CaptureRequest& req)
                 &CaptureWidget::aiSearchRequested,
                 this,
                 [this](const QImage& image, const QRect& selection) {
+                    AiLog::info(
+                      QStringLiteral("aiSearchRequested: selection=(%1,%2 %3x%4)")
+                        .arg(selection.x())
+                        .arg(selection.y())
+                        .arg(selection.width())
+                        .arg(selection.height()));
                     if (m_aiSession) {
                         m_aiSession->submitScreenshot(image, selection);
                     }

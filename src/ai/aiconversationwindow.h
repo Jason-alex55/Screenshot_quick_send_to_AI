@@ -360,5 +360,8 @@ private:
     // WebView2 re-rasterisation while the window stays on the same screen.
     qreal m_lastDevicePixelRatio = 0;
     // Moves the window next to `anchor` (right, else left, else below).
-    void placeBeside(const QRect& anchor);
+    // Takes the rectangle by value on purpose: the caller passes m_besideAnchor
+    // and this function clears that member as its one-shot guard, which through
+    // a const reference would erase the argument itself.
+    void placeBeside(QRect anchor);
 };

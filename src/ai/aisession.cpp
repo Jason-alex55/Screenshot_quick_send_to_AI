@@ -135,8 +135,12 @@ void AiSession::prepareForQuit()
 
 void AiSession::submitScreenshot(const QImage& image, const QRect& besideAnchor)
 {
-    AiLog::debug(
-      QStringLiteral("submitScreenshot: null=%1").arg(image.isNull()));
+    AiLog::info(QStringLiteral("submitScreenshot: null=%1 anchor=(%2,%3 %4x%5)")
+                  .arg(image.isNull())
+                  .arg(besideAnchor.x())
+                  .arg(besideAnchor.y())
+                  .arg(besideAnchor.width())
+                  .arg(besideAnchor.height()));
     if (image.isNull() || !m_window) {
         return;
     }
