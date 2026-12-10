@@ -68,6 +68,10 @@ private:
     // rect preserves physical pixels, so the logical size changes by the ratio
     // and the picture came back smaller or letterboxed.
     void reassertContentSize();
+    // Diagnostic: dumps every value that decides what the pin paints (window
+    // DPR, Qt's DPR, geometry, content/picture sizes, label pixmap) into
+    // <AppLocalData>/logs/pin-dpi.log. Only active with AISHOT_PIN_DPI set.
+    void logSurfaceState(const char* where) const;
 
     // Draws the picture for the current monitor density. The source image is
     // kept at full resolution, so every screen gets a native-pixel copy instead
@@ -199,6 +203,10 @@ private:
     QPointer<QScreen> m_trackedScreen;
     bool m_screenSignalConnected{ false };
     bool m_dpiGuard{ false }; // a monitor change is being absorbed
+    bool m_surfaceNudge{ false }; // the one-pixel resize that rebuilds the surface
+    // How many times the size has been re-applied for the current monitor
+    // change. Bounded so that a feedback loop can never freeze the UI.
+    int m_dpiReasserts{ 0 };
 
 private slots:
     void showContextMenu(const QPoint& pos);

@@ -16,6 +16,9 @@
 #endif
 
 #include <QCursor>
+#include <QDateTime>
+#include <QDir>
+#include <QFile>
 #include <QGraphicsDropShadowEffect>
 #include <QGraphicsOpacityEffect>
 #include <QGuiApplication>
@@ -28,6 +31,7 @@
 #include <QResizeEvent>
 #include <QScreen>
 #include <QShowEvent>
+#include <QStandardPaths>
 #include <QTimer>
 #include <QShortcut>
 #include <QToolButton>
@@ -48,6 +52,10 @@ constexpr qreal MIN_SIZE = 100.0;
 constexpr int kMinButtonSize = 18;
 constexpr int kMaxButtonSize = 30;
 constexpr int kButtonGap = 2;
+
+// Upper bound on the "settle the size after a monitor change" passes. Two are
+// normal; a chain longer than this is a feedback loop, not progress.
+constexpr int kMaxDpiReasserts = 3;
 
 // Hairline drawn around the capture. A frameless window with a soft drop
 // shadow is indistinguishable from the desktop behind it when the screenshot
@@ -709,9 +717,17 @@ void PinWidget::resizeEvent(QResizeEvent* event)
         // suggested rect in a later message; that resize is an artefact of the
         // DPI transition, not a size the user asked for, so it is undone
         // instead of adopted.
+        if (m_surfaceNudge) {
+            // The one-pixel detour that rebuilds the native surface (see
+            // reassertContentSize()); not a size to adopt, not a size to undo.
+            repositionToolButtons();
+            return;
+        }
+        logSurfaceState("resize(guarded)");
         const QSize target(m_intendedContent.width() + 2 * m_inset,
                            m_intendedContent.height() + 2 * m_inset);
-        if (!m_intendedContent.isEmpty() && size() != target) {
+        if (!m_intendedContent.isEmpty() && size() != target &&
+            m_dpiReasserts < kMaxDpiReasserts) {
             QTimer::singleShot(0, this, [this]() { reassertContentSize(); });
         }
     } else if (!m_resizing) {
@@ -720,6 +736,7 @@ void PinWidget::resizeEvent(QResizeEvent* event)
         // must not leave the picture drawn for an older box.
         const QSize box(width() - 2 * m_inset, height() - 2 * m_inset);
         if (!box.isEmpty() && box != m_contentSize) {
+            logSurfaceState("resize(adopt)");
             m_contentSize = box;
             renderContent();
         }
@@ -910,6 +927,7 @@ void PinWidget::beginDrag(const QPoint& cursor)
         RopeWindow::instance()->applySettings();
     }
     m_dragging = true;
+    logSurfaceState("drag(begin)");
     m_dragDistance = 0;
     m_ropeDropReady = false;
     m_dragStartCursor = cursor;
@@ -991,6 +1009,7 @@ void PinWidget::finishDrag(const QPoint& cursor)
     m_dragging = false;
     m_ropeDropReady = false;
     setShadowEnabled(true);
+    logSurfaceState("drag(pressed off->shadow on)");
 
     RopeDragGhost* ghost = RopeDragGhost::instance();
     if (!ghost->isActive()) {
@@ -1021,6 +1040,7 @@ void PinWidget::finishDrag(const QPoint& cursor)
         move(m_dragTargetTopLeft);
     }
     setWindowOpacity(m_opacity);
+    logSurfaceState("drag(end)");
 }
 
 void PinWidget::hangOnRopeAt(const QRect& from)
@@ -1193,6 +1213,13 @@ void PinWidget::applyScreenMetrics()
     if (qFuzzyCompare(dpr, m_dpr)) {
         return;
     }
+    logSurfaceState("dpr(before)");
+    // Budget for the settling passes below. A monitor change can legitimately
+    // need one or two extra rounds (the platform's suggested rect can arrive a
+    // message later), but an unbounded chain of them is a feedback loop that
+    // freezes the UI - which is exactly what an earlier attempt at forcing the
+    // native size produced. Three is enough for the legitimate cases.
+    m_dpiReasserts = 0;
     // The logical size of the window is intentionally kept: the picture should
     // occupy the same share of the desktop regardless of the monitor's scale.
     // What changes is how many real pixels it is drawn with.
@@ -1209,11 +1236,6 @@ void PinWidget::applyScreenMetrics()
     m_dpr = dpr;
     if (m_maximized) {
         // A maximized pin has no size of its own: it fills the new monitor.
-        // Same stale-shadow-cache problem as in reassertContentSize().
-        const bool shadow = m_shadowEffect != nullptr;
-        if (shadow) {
-            setShadowEnabled(false);
-        }
         const QRect target = screen->availableGeometry();
         if (geometry() != target) {
             setGeometry(target);
@@ -1221,9 +1243,7 @@ void PinWidget::applyScreenMetrics()
         updateLayoutMetrics();
         applyMaximizedPixmap();
         repositionToolButtons();
-        if (shadow) {
-            setShadowEnabled(true);
-        }
+        logSurfaceState("dpr(after,max)");
         return;
     }
     if (m_resizing) {
@@ -1232,9 +1252,11 @@ void PinWidget::applyScreenMetrics()
         // density is all that is safe mid-gesture; finishResize() re-reads the
         // finished box from the window and records it as the intended size.
         renderContent(true);
+        logSurfaceState("dpr(after,resizing)");
         return;
     }
     reassertContentSize();
+    logSurfaceState("dpr(after)");
 }
 
 void PinWidget::reassertContentSize()
@@ -1242,22 +1264,12 @@ void PinWidget::reassertContentSize()
     if (m_intendedContent.isEmpty()) {
         return;
     }
+    logSurfaceState("reassert(in)");
+    ++m_dpiReasserts;
     // Held until this transition has settled: Qt can deliver the monitor's
     // suggested rect in a later message, and that resize must not be adopted as
     // if the user had dragged an edge.
     m_dpiGuard = true;
-    // Drop and rebuild the drop shadow. QGraphicsEffect renders the window into
-    // an offscreen pixmap that is cached at the density the effect was created
-    // with, and that cache is not discarded when the window changes monitor:
-    // the window is then painted from it at the old scale. That is why a pin
-    // carried from a 150% screen to a 100% one showed only its top-left part,
-    // one carried the other way came back at two thirds of its size, and why
-    // starting a new drag - which switches the effect off - appeared to fix it.
-    // Re-creating it is what makes the first paint after the change correct.
-    const bool shadow = m_shadowEffect != nullptr;
-    if (shadow) {
-        setShadowEnabled(false);
-    }
     m_contentSize = m_intendedContent;
     updateLayoutMetrics();
     m_layout->invalidate();
@@ -1267,16 +1279,112 @@ void PinWidget::reassertContentSize()
     renderContent();
     const QSize target(m_contentSize.width() + 2 * m_inset,
                        m_contentSize.height() + 2 * m_inset);
-    if (size() != target) {
-        // Only the size is re-applied; where the window landed (the position
-        // Qt/Windows chose for the new monitor) is left alone.
-        setGeometry(QRect(pos(), target));
+    // Rebuild the native surface. Qt keeps a backing store, and on Windows a
+    // translucent window keeps a layered DIB, allocated for the density it was
+    // created with; a monitor change does not necessarily throw it away. The
+    // window is then painted from it at the old scale - a 1.5x render shown on
+    // a 100% screen overflows and is clipped to its top-left, a 1.0x render on
+    // a 150% screen comes back at two thirds - until something else forces a
+    // real resize, which is why starting another drag appeared to fix it.
+    // One pixel of size is enough to make Qt allocate a new store, and it is
+    // taken back in the same breath, so nothing is ever painted at that size.
+    m_surfaceNudge = true;
+    if (size() == target) {
+        resize(target + QSize(1, 1));
     }
+    // Only the size is re-applied; where the window landed (the position
+    // Qt/Windows chose for the new monitor) is left alone.
+    setGeometry(QRect(pos(), target));
+    m_surfaceNudge = false;
     repositionToolButtons();
-    if (shadow) {
-        setShadowEnabled(true);
-    }
     QTimer::singleShot(150, this, [this]() { m_dpiGuard = false; });
+    logSurfaceState("reassert(out)");
+}
+
+void PinWidget::logSurfaceState(const char* where) const
+{
+    // A monitor-change bug cannot be reasoned about from a single machine with
+    // one monitor. Every value that decides what the pin actually paints is
+    // dumped instead, so a mis-scaled picture can be traced to the one that
+    // disagrees with the rest. Only transition points write here - a monitor
+    // change, a resize that is being adopted, the ends of a drag - so the file
+    // stays small; it is capped anyway.
+    const QString dir = QStandardPaths::writableLocation(
+                          QStandardPaths::AppLocalDataLocation) +
+                        QStringLiteral("/logs");
+    QDir().mkpath(dir);
+    QFile file(dir + QStringLiteral("/pin-dpi.log"));
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Append)) {
+        return;
+    }
+    // A forgotten run must not grow this without bound.
+    if (file.size() > 200 * 1024) {
+        file.close();
+        if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+            return;
+        }
+    }
+    const QWindow* handle = windowHandle();
+    QScreen* owner = screenForWindow();
+    const QPixmap pixmap =
+      m_label != nullptr ? m_label->pixmap(Qt::ReturnByValue) : QPixmap();
+    const QSize labelSize = m_label != nullptr ? m_label->size() : QSize();
+    const QRect geo = geometry();
+    QString line;
+    line += QDateTime::currentDateTime().toString(QStringLiteral("HH:mm:ss.zzz"));
+    line += QLatin1Char(' ') + QLatin1String(where);
+    line += QStringLiteral(" | dpr win=%1 scr=%2 my=%3")
+              .arg(handle != nullptr ? double(handle->devicePixelRatio()) : -1.0,
+                   0,
+                   'g',
+                   3)
+              .arg(owner != nullptr ? double(owner->devicePixelRatio()) : -1.0,
+                   0,
+                   'g',
+                   3)
+              .arg(m_dpr, 0, 'g', 3);
+    line += QStringLiteral(" scr=%1")
+              .arg(owner != nullptr ? owner->name() : QStringLiteral("?"));
+#ifdef Q_OS_WIN
+    if (const HWND native = reinterpret_cast<HWND>(const_cast<PinWidget*>(this)->winId());
+        native != nullptr) {
+        RECT rect{};
+        if (GetWindowRect(native, &rect)) {
+            line += QStringLiteral(" | native %1x%2 px")
+                      .arg(rect.right - rect.left)
+                      .arg(rect.bottom - rect.top);
+        }
+    }
+#endif
+    line += QStringLiteral(" | geo %1,%2 %3x%4")
+              .arg(geo.x())
+              .arg(geo.y())
+              .arg(geo.width())
+              .arg(geo.height());
+    line += QStringLiteral(" | content %1x%2 intended %3x%4 pic %5x%6")
+              .arg(m_contentSize.width())
+              .arg(m_contentSize.height())
+              .arg(m_intendedContent.width())
+              .arg(m_intendedContent.height())
+              .arg(m_pictureSize.width())
+              .arg(m_pictureSize.height());
+    line += QStringLiteral(" | label %1x%2 pix %3x%4 pixDpr=%5 dip %6x%7")
+              .arg(labelSize.width())
+              .arg(labelSize.height())
+              .arg(pixmap.width())
+              .arg(pixmap.height())
+              .arg(pixmap.devicePixelRatio(), 0, 'g', 3)
+              .arg(qRound(pixmap.deviceIndependentSize().width()))
+              .arg(qRound(pixmap.deviceIndependentSize().height()));
+    line += QStringLiteral(" | max=%1 drag=%2 resize=%3 guard=%4 shadow=%5")
+              .arg(m_maximized ? 1 : 0)
+              .arg(m_dragging ? 1 : 0)
+              .arg(m_resizing ? 1 : 0)
+              .arg(m_dpiGuard ? 1 : 0)
+              .arg(m_shadowEffect != nullptr ? 1 : 0);
+    line += QLatin1Char('\n');
+    file.write(line.toUtf8());
+    file.close();
 }
 
 void PinWidget::showEvent(QShowEvent* event)
