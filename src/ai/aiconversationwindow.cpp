@@ -252,6 +252,7 @@ AiConversationWindow::AiConversationWindow(QWidget* parent)
         defaultSize = QSize(kDefaultWindowWidth, kDefaultWindowHeight);
     }
     defaultSize = defaultSize.expandedTo(QSize(kMinWindowWidth, kMinWindowHeight));
+    m_userSize = defaultSize;
     resize(defaultSize);
     QScreen* primaryScreen = QGuiApplication::primaryScreen();
     if (primaryScreen != nullptr) {
@@ -1936,6 +1937,33 @@ void AiConversationWindow::updateScreenDpi()
     AiLog::info(QStringLiteral("screen dpi changed: %1 (screen %2)")
                   .arg(dpr, 0, 'f', 3)
                   .arg(screen->name()));
+    // Qt follows the platform's suggested rectangle for the new monitor, and
+    // those values are physical pixels: taken as logical they double the
+    // window. Measured on this machine, 410x658 became a window whose WebView2
+    // host reported 748x1074 - the page then had twice the room it should, and
+    // the next border drag (which sets a size the code trusts) was what looked
+    // like the cure. The size the user chose is the same logical size on every
+    // monitor, so re-apply it and hold it briefly: the suggested rect can
+    // arrive a message later.
+    if (!m_maximized && !m_userSize.isEmpty()) {
+        m_dpiGuard = true;
+        if (size() != m_userSize) {
+            AiLog::info(QStringLiteral(
+                          "dpi change: restoring user size %1x%2 (was %3x%4)")
+                          .arg(m_userSize.width())
+                          .arg(m_userSize.height())
+                          .arg(width())
+                          .arg(height()));
+            resize(m_userSize);
+        }
+        QTimer::singleShot(300, this, [this]() {
+            m_dpiGuard = false;
+            if (!m_maximized && !m_userSize.isEmpty() &&
+                size() != m_userSize) {
+                resize(m_userSize);
+            }
+        });
+    }
     // A DPI change does not resize the widget, so the WebView2 surfaces would
     // otherwise keep the rasterisation scale of the monitor they were created
     // on: the page is drawn for the wrong density (blurry, or a page laid out
@@ -1951,6 +1979,28 @@ void AiConversationWindow::updateScreenDpi()
     }
     for (WebTab* tab : m_browserTabs) {
         apply(tab);
+    }
+}
+
+void AiConversationWindow::resizeEvent(QResizeEvent* event)
+{
+    QWidget::resizeEvent(event);
+    // Undo the platform's suggested rectangle while a monitor change settles.
+    // Using the same size again is a no-op, so this cannot recurse.
+    if (m_fixingSize) {
+        return;
+    }
+    if (m_dpiGuard && !m_maximized && !m_userSize.isEmpty() &&
+        size() != m_userSize) {
+        AiLog::info(QStringLiteral(
+                      "resize during dpi change: %1x%2 -> %3x%4")
+                      .arg(event->size().width())
+                      .arg(event->size().height())
+                      .arg(m_userSize.width())
+                      .arg(m_userSize.height()));
+        m_fixingSize = true;
+        resize(m_userSize);
+        m_fixingSize = false;
     }
 }
 
@@ -2050,6 +2100,7 @@ void AiConversationWindow::persistSize()
     if (m_maximized || m_parked) {
         return;
     }
+    m_userSize = size();
     QSettings settings(ConfigHandler().configFilePath(), QSettings::IniFormat);
     settings.setValue(QString::fromLatin1(kSizeKey), size());
 }

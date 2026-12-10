@@ -222,6 +222,11 @@ protected:
     void closeEvent(QCloseEvent* event) override;
     void showEvent(QShowEvent* event) override;
     void changeEvent(QEvent* event) override;
+    // Holds the window at the size the user chose while a monitor change is
+    // being absorbed: the platform's suggested rectangle for the new monitor is
+    // expressed in physical pixels and Qt applies it as a logical size, which
+    // doubles the window. See updateScreenDpi().
+    void resizeEvent(QResizeEvent* event) override;
     // Per-monitor DPI: a drag onto a monitor with another scaling factor does
     // not resize the widget, so nothing else would tell the embedded WebView2
     // surfaces to re-rasterise. Handled here (ScreenChangeInternal /
@@ -340,6 +345,16 @@ private:
     QRect m_resizeStartGeometry;        // window geometry at that moment
     bool m_pinned = false;
     bool m_maximized = false;
+    // The size the user settled on, in logical pixels. Authoritative while a
+    // monitor change is in flight: Qt's suggested rectangle for the new monitor
+    // must not be mistaken for a size the user asked for.
+    QSize m_userSize;
+    // Set for a moment after a DPI change so resizeEvent() can undo the
+    // platform's suggested rectangle without fighting a real border drag.
+    bool m_dpiGuard = false;
+    // Re-entrancy latch for that correction: if the window manager refuses the
+    // requested size, the resize would otherwise fire again forever.
+    bool m_fixingSize = false;
     // Diagnostic only (AISHOT_OPAQUE_FRAME): run the same window without the
     // layered frame, to measure what the rounded card costs in page
     // compositing. Never set in normal operation.
