@@ -881,22 +881,53 @@ void WebView2Host::resizeController()
         if (!isVisible()) {
             return;
         }
-        // The bounds below are physical pixels, so they have to be produced
-        // with the same density the controller is configured for. The widget's
-        // own DPR is NOT that number: during a monitor change Qt updates the
-        // screen first and the widget later, and updateScreenDpi() calls
-        // applyDpiChange() with the screen value - which sets the rasterisation
-        // scale to the new density while devicePixelRatioF() still returns the
-        // old one. Bounds computed from the stale value then disagree with the
-        // scale, the page is drawn too large or too small, and only the next
-        // resize re-derives bounds and repairs it.
+        // WebView2 works in physical pixels; Qt's own idea of the density is
+        // not trustworthy here. During a monitor change Qt reports the new
+        // scale through the screen first and updates the widget's DPR a message
+        // later - measured: "raster scale 2.000 (widget dpr 1.000)", and an
+        // external move can leave the widget's DPR at the old value for good
+        // while the platform has already given the window its new pixel size.
         //
-        // Using m_rasterScale here makes every path self-consistent, and the
-        // check below also repairs the opposite order: if the widget's DPR has
-        // moved ahead of the configured scale, follow it.
-        const qreal dpr = devicePixelRatioF();
-        if (m_rasterScale <= 0.0 || !qFuzzyCompare(dpr, m_rasterScale)) {
-            syncRasterScale(dpr);
+        // Ask Windows for the real client area instead. Its ratio to the
+        // widget's logical width IS the density the page has to be drawn with,
+        // and it is right in every ordering:
+        //  * window physically unchanged (old DPR lagging): ratio 1, page drawn
+        //    1:1 into the pixels that exist - no clipping;
+        //  * window grown to 2x physical pixels: ratio 2, page drawn dense;
+        //  * window also doubled its logical size: ratio 1, page laid out for
+        //    the bigger box (that part is enforceUserSize()'s business).
+#ifdef Q_OS_WIN
+        RECT client{};
+        if (GetClientRect(reinterpret_cast<HWND>(winId()), &client) &&
+            client.right > 0 && client.bottom > 0) {
+            const int physW = client.right;
+            const int physH = client.bottom;
+            const qreal scale =
+              width() > 0 ? qreal(physW) / qreal(width()) : devicePixelRatioF();
+            syncRasterScale(scale);
+            // QTabWidget shrinks an inactive page to ~100x30; never let the
+            // controller render into a degenerate surface.
+            if (physW < 200 || physH < 100) {
+                AiLog::debug(
+                  QStringLiteral("resizeController: ignored tiny %1x%2")
+                    .arg(physW)
+                    .arg(physH));
+                return;
+            }
+            RECT bounds{ 0, 0, physW, physH };
+            AiLog::debug(QStringLiteral("resizeController: widget=%1x%2 "
+                                        "physical=%3x%4 scale=%5")
+                           .arg(size().width())
+                           .arg(size().height())
+                           .arg(physW)
+                           .arg(physH)
+                           .arg(scale, 0, 'f', 3));
+            m_controller->put_Bounds(bounds);
+            return;
+        }
+#endif
+        if (m_rasterScale <= 0.0) {
+            syncRasterScale(devicePixelRatioF());
         }
         const QSize sz = size() * m_rasterScale;
         // QTabWidget shrinks an inactive page to ~100x30. Ignore any
@@ -1039,11 +1070,26 @@ void WebView2Host::forceRepaint()
     if (!m_controller || !isVisible() || m_repaintPending) {
         return;
     }
-    // Same density the bounds were last derived with; see resizeController().
-    const qreal scale = m_rasterScale > 0.0 ? m_rasterScale : devicePixelRatioF();
-    const QSize sz = size() * scale;
-    const int w = std::max(2, sz.width());
-    const int h = std::max(2, sz.height());
+    // Same physical size the bounds are derived from in resizeController():
+    // taking it from Qt's DPR would nudge with a stale number and put the
+    // wrong density back on screen.
+    int w = 2;
+    int h = 2;
+#ifdef Q_OS_WIN
+    RECT client{};
+    if (GetClientRect(reinterpret_cast<HWND>(winId()), &client) &&
+        client.right > 1 && client.bottom > 1) {
+        w = client.right;
+        h = client.bottom;
+    } else
+#endif
+    {
+        const qreal scale =
+          m_rasterScale > 0.0 ? m_rasterScale : devicePixelRatioF();
+        const QSize sz = size() * scale;
+        w = std::max(2, sz.width());
+        h = std::max(2, sz.height());
+    }
     AiLog::debug(QStringLiteral("forceRepaint [%1]: %2x%3")
                    .arg(m_userDataFolder.section(QLatin1Char('/'), -1))
                    .arg(w)

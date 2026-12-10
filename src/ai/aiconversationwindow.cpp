@@ -587,6 +587,10 @@ bool AiConversationWindow::restoreFromOffscreen(quint64 generation)
                   .arg(pos().x())
                   .arg(pos().y()));
     notifyWebViewsHostMoved();
+    // Coming back from the offscreen spot is the other moment a stale size can
+    // surface: the window may have been parked on one monitor and be restored
+    // on another one. Nothing here decides the position, only the size.
+    enforceUserSize();
     return true;
 }
 
@@ -1470,6 +1474,10 @@ void AiConversationWindow::showForRequest()
     }
     raise();
     activateWindow();
+    // show() maps the window with whatever size it currently has; if a monitor
+    // change or a park/restore left that at the platform's suggestion, put the
+    // user's size back before the screenshot is injected.
+    enforceUserSize();
     // While a capture overlay is open this window has to join the top-most
     // band even with the pin off - the overlay is top-most itself, so a merely
     // "raised" window stays hidden behind it. setCaptureActive(false) restores
@@ -1939,29 +1947,27 @@ void AiConversationWindow::updateScreenDpi()
                   .arg(screen->name()));
     // Qt follows the platform's suggested rectangle for the new monitor, and
     // those values are physical pixels: taken as logical they double the
-    // window. Measured on this machine, 410x658 became a window whose WebView2
-    // host reported 748x1074 - the page then had twice the room it should, and
-    // the next border drag (which sets a size the code trusts) was what looked
-    // like the cure. The size the user chose is the same logical size on every
-    // monitor, so re-apply it and hold it briefly: the suggested rect can
-    // arrive a message later.
+    // window. Measured on this machine, a 420x658 window came out with a page
+    // widget of 768x1074 - which is exactly (840-72)x(1316-242), the physical
+    // box minus its margins. The size the user chose is the same logical size
+    // on every monitor, so re-apply it and hold it briefly: the suggested rect
+    // can arrive a message later.
+    AiLog::info(QStringLiteral("dpi: size=%1x%2 user=%3x%4 max=%5")
+                  .arg(width())
+                  .arg(height())
+                  .arg(m_userSize.width())
+                  .arg(m_userSize.height())
+                  .arg(m_maximized ? QStringLiteral("true")
+                                   : QStringLiteral("false")));
     if (!m_maximized && !m_userSize.isEmpty()) {
         m_dpiGuard = true;
-        if (size() != m_userSize) {
-            AiLog::info(QStringLiteral(
-                          "dpi change: restoring user size %1x%2 (was %3x%4)")
-                          .arg(m_userSize.width())
-                          .arg(m_userSize.height())
-                          .arg(width())
-                          .arg(height()));
-            resize(m_userSize);
-        }
-        QTimer::singleShot(300, this, [this]() {
+        // No immediate correction: at this instant Qt still reports the old
+        // density, so the logical size in hand belongs to the other monitor.
+        // Let the suggested rectangle land first, then settle the size once the
+        // density has caught up.
+        QTimer::singleShot(600, this, [this]() {
             m_dpiGuard = false;
-            if (!m_maximized && !m_userSize.isEmpty() &&
-                size() != m_userSize) {
-                resize(m_userSize);
-            }
+            enforceUserSize();
         });
     }
     // A DPI change does not resize the widget, so the WebView2 surfaces would
@@ -1990,18 +1996,28 @@ void AiConversationWindow::resizeEvent(QResizeEvent* event)
     if (m_fixingSize) {
         return;
     }
-    if (m_dpiGuard && !m_maximized && !m_userSize.isEmpty() &&
-        size() != m_userSize) {
-        AiLog::info(QStringLiteral(
-                      "resize during dpi change: %1x%2 -> %3x%4")
-                      .arg(event->size().width())
-                      .arg(event->size().height())
-                      .arg(m_userSize.width())
-                      .arg(m_userSize.height()));
-        m_fixingSize = true;
-        resize(m_userSize);
-        m_fixingSize = false;
+    if (!m_dpiGuard || m_maximized || m_userSize.isEmpty()) {
+        return;
     }
+    // Only the "the platform made the window bigger" direction is corrected.
+    // While Qt's density is catching up the reported logical size can be
+    // temporarily *smaller* (a 420x658 window on a 200% monitor reads as
+    // 210x329 for a moment); resizing in that state would multiply the real
+    // pixel size, which is the opposite of what this guard is for.
+    const int slackW = qMax(24, m_userSize.width() / 8);
+    const int slackH = qMax(24, m_userSize.height() / 8);
+    if (width() <= m_userSize.width() + slackW &&
+        height() <= m_userSize.height() + slackH) {
+        return;
+    }
+    AiLog::info(QStringLiteral("resize during dpi change: %1x%2 -> %3x%4")
+                  .arg(event->size().width())
+                  .arg(event->size().height())
+                  .arg(m_userSize.width())
+                  .arg(m_userSize.height()));
+    m_fixingSize = true;
+    resize(m_userSize);
+    m_fixingSize = false;
 }
 
 void AiConversationWindow::showEvent(QShowEvent* event)
@@ -2109,6 +2125,53 @@ QSize AiConversationWindow::storedSize() const
 {
     QSettings settings(ConfigHandler().configFilePath(), QSettings::IniFormat);
     return settings.value(QString::fromLatin1(kSizeKey)).toSize();
+}
+
+void AiConversationWindow::enforceUserSize()
+{
+    if (m_maximized || m_userSize.isEmpty()) {
+        return;
+    }
+    // Correct the "grown by the platform" direction only. A temporarily
+    // smaller logical size is what Qt reports while its density catches up, and
+    // resizing then would double the real pixel size.
+    const int slackW = qMax(24, m_userSize.width() / 8);
+    const int slackH = qMax(24, m_userSize.height() / 8);
+    const bool tooBig = width() > m_userSize.width() + slackW ||
+                        height() > m_userSize.height() + slackH;
+    AiLog::info(QStringLiteral("enforce size %1x%2 (window %3x%4) %5")
+                  .arg(m_userSize.width())
+                  .arg(m_userSize.height())
+                  .arg(width())
+                  .arg(height())
+                  .arg(tooBig ? QStringLiteral("-> resize") : QStringLiteral("ok")));
+    if (tooBig) {
+        resize(m_userSize);
+    } else if (size() == m_userSize && !m_fixingSize) {
+        // Logical size already right, yet the window can still be drawn at the
+        // old density: while parked offscreen Qt treats the window as 1:1, and
+        // after restoreFromOffscreen() the logical size matches again so no
+        // resize happens and the platform never re-derives the physical size.
+        // The page is then rendered for the new density into a surface sized for
+        // the old one - which is exactly "close the window, capture again, the
+        // proportions are wrong". A one-pixel round trip pushes the geometry
+        // through the platform again.
+        m_fixingSize = true;
+        resize(m_userSize.width() + 1, m_userSize.height() + 1);
+        resize(m_userSize);
+        m_fixingSize = false;
+        AiLog::info(QStringLiteral("enforce size: re-applied %1x%2")
+                      .arg(m_userSize.width())
+                      .arg(m_userSize.height()));
+    }
+    // Even when the top-level size looks right, a monitor change can leave the
+    // layout holding stale geometry - the WebView2 pages are sized by their
+    // QTabWidget, not by this window. Re-running the layout is what hands them
+    // the box that belongs to this size.
+    if (m_rootLayout != nullptr) {
+        m_rootLayout->invalidate();
+        m_rootLayout->activate();
+    }
 }
 
 void AiConversationWindow::restoreGeometry()

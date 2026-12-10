@@ -266,6 +266,10 @@ private:
     // parked, not closed, and a process that exits from the tray never saves.
     void persistSize();
     QSize storedSize() const;
+    // Brings the window (and therefore its WebView2 pages) back to the size the
+    // user chose. Called whenever the window may have been resized by the
+    // platform rather than by the user.
+    void enforceUserSize();
     // Re-rasterise every WebView2 surface when the monitor that owns this
     // window changes density. Ownership is decided by the window body, so a
     // window straddling a monitor border does not flip back and forth.
