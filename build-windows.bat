@@ -15,18 +15,23 @@ if not exist "%QT_PREFIX%\lib\cmake\Qt6\Qt6Config.cmake" (
     exit /b 1
 )
 
-rem Prefer the CMake that ships with VS Build Tools: it is the version the
-rem project is known to build with (3.31). A newer CMake from PATH (4.x) rejects
-rem FetchContent_Populate(name) in CMakeLists.txt under policy CMP0169.
-set "CMAKE=C:\Program Files\Microsoft Visual Studio\2022\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe"
+rem Prefer the CMake bundled with VS Build Tools: it is the version this project
+rem is known to build with (3.x). A newer CMake from PATH (4.x) rejects
+rem FetchContent_Populate(name) under policy CMP0169.
+rem The Visual Studio Installer places BuildTools under "Program Files (x86)" on
+rem x64 Windows; older layouts used "Program Files".
+set "CMAKE=C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe"
+if not exist "%CMAKE%" set "CMAKE=C:\Program Files\Microsoft Visual Studio\2022\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe"
 if not exist "%CMAKE%" set "CMAKE=cmake"
-where cmake >nul 2>nul
-if errorlevel 1 if "%CMAKE%"=="cmake" (
-    echo [ERROR] cmake not found: neither in the VS Build Tools tree nor in PATH.
-    exit /b 1
+
+set "HAVE_CMAKE=1"
+if "%CMAKE%"=="cmake" (
+    set "HAVE_CMAKE=0"
+    where cmake >nul 2>nul
+    if not errorlevel 1 set "HAVE_CMAKE=1"
 )
-if not exist "%CMAKE%" if "%CMAKE%"=="cmake" (
-    echo [ERROR] cmake not found.
+if "%HAVE_CMAKE%"=="0" (
+    echo [ERROR] cmake not found: neither in the VS Build Tools tree nor in PATH.
     exit /b 1
 )
 

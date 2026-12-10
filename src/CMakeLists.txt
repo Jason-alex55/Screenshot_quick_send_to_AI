@@ -424,18 +424,18 @@ if (WIN32)
     if(WINDEPLOYQT_EXE)
         message(STATUS "windeployqt found: ${WINDEPLOYQT_EXE}")
 
-        if (CMAKE_BUILD_TYPE MATCHES Release)
-            set(BINARIES_TYPE --release)
-        else ()
-            set(BINARIES_TYPE --debug)
-        endif ()
-
+        # No --release / --debug here on purpose. This project is configured
+        # through a multi-config generator (Visual Studio), where
+        # CMAKE_BUILD_TYPE is empty, so the old CMAKE_BUILD_TYPE-based choice
+        # always fell through to --debug and deployed Qt6Cored.dll next to a
+        # Release exe. windeployqt inspects the binary and picks the matching
+        # Qt set by itself.
         add_custom_command(
                 TARGET flameshot
                 POST_BUILD
                 COMMAND ${CMAKE_COMMAND} -E remove_directory ${CMAKE_BINARY_DIR}/windeployqt_stuff
                 COMMAND
-                ${WINDEPLOYQT_EXE} ${BINARIES_TYPE} --no-translations --compiler-runtime --no-system-d3d-compiler
+                ${WINDEPLOYQT_EXE} --no-translations --compiler-runtime --no-system-d3d-compiler
                 --no-quick-import --dir ${CMAKE_BINARY_DIR}/windeployqt_stuff $<TARGET_FILE:flameshot>
                 # copy translations manually QM_FILES
                 COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_BINARY_DIR}/windeployqt_stuff/translations
