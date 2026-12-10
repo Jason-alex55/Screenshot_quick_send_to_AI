@@ -8,7 +8,6 @@ project(
   VERSION ${FLAMESHOT_VERSION}
   LANGUAGES CXX)
 
-option(BUILD_AI_SELF_TEST "Build the AIShot M2 coordinator self-test" ON)
 set(PROJECT_NAME_CAPITALIZED "Flameshot")
 
 include(FetchContent)
@@ -159,10 +158,6 @@ if(WIN32 OR APPLE)
 endif()
 
 add_subdirectory(src)
-if(BUILD_AI_SELF_TEST)
-  enable_testing()
-  add_subdirectory(tests)
-endif()
 
 # CPack
 set(CPACK_PACKAGE_VENDOR "flameshot-org")

@@ -1,25 +1,11 @@
-set(CMAKE_AUTOMOC ON)
-
-find_package(Qt${QT_VERSION_MAJOR} CONFIG REQUIRED Core Gui)
-
-add_executable(aishot-ai-selftest
-  ai_coordinator_selftest.cpp
-  ${CMAKE_SOURCE_DIR}/src/ai/provideradapter.h
-  ${CMAKE_SOURCE_DIR}/src/ai/provideradapter.cpp
-  ${CMAKE_SOURCE_DIR}/src/ai/mockprovideradapter.h
-  ${CMAKE_SOURCE_DIR}/src/ai/mockprovideradapter.cpp
-  ${CMAKE_SOURCE_DIR}/src/ai/captureaicoordinator.h
-  ${CMAKE_SOURCE_DIR}/src/ai/captureaicoordinator.cpp)
-
-target_include_directories(aishot-ai-selftest PRIVATE ${CMAKE_SOURCE_DIR}/src)
-target_link_libraries(aishot-ai-selftest PRIVATE Qt${QT_VERSION_MAJOR}::Core Qt${QT_VERSION_MAJOR}::Gui)
-
-add_custom_command(TARGET aishot-ai-selftest POST_BUILD
-  COMMAND ${CMAKE_COMMAND} -E copy_if_different
-          "$<TARGET_FILE:Qt${QT_VERSION_MAJOR}::Core>"
-          "$<TARGET_FILE_DIR:aishot-ai-selftest>"
-  COMMAND ${CMAKE_COMMAND} -E copy_if_different
-          "$<TARGET_FILE:Qt${QT_VERSION_MAJOR}::Gui>"
-          "$<TARGET_FILE_DIR:aishot-ai-selftest>")
-
-add_test(NAME aishot-ai-selftest COMMAND aishot-ai-selftest)
+# Nothing is built from this directory right now.
+#
+# The previous self-test covered CaptureAiCoordinator, which belonged to the
+# API transport that has been removed (see src/ai/docs/INDEX.md for why).
+#
+# Testing RopeStore would be the most valuable remaining target, but it first
+# needs its storage directory injected instead of read through ConfigHandler:
+# confighandler.h includes widgets/capture/capturetoolbutton.h, so linking it
+# would drag most of the GUI layer into a "unit" test.
+#
+# The CLI option tests (action_options.sh, path_option.sh) still run by hand.

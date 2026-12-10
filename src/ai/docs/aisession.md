@@ -1,0 +1,62 @@
+# AiSession
+
+对应文件：`src/ai/aisession.h`、`src/ai/aisession.cpp`
+
+## 一句话
+
+一次截图从"拿到图"到"送进网页输入框"的全部流程都在这里，`Flameshot` 不再自己维护这套状态。
+
+## 为什么会有这个类
+
+改造前这套流程写在 `Flameshot` 的 8 个私有方法里（`handleAiSearch` /
+`saveScreenshot` / `sendToTarget` / `sendImageToProvider` /
+`injectImageIntoWebView` / `handleTargetSwitched` / `releaseAi` /
+`cleanupStaleTempFiles`），并把 7 个成员状态（待发的图、待发的路径、已发送去重
+集合、临时文件集合、窗口、历史库、`m_webModeActive`）摊在同一个 1900 行的类上。
+任何"改一次发送行为"都要动那个大类。
+
+现在这些状态与流程内聚到 `AiSession`，`Flameshot` 只保留**窗口呈现**（park /
+restore / dismiss / 托盘 / 诊断）与**截图调度**。
+
+## 所有权
+
+- `AiSession` 用 `std::unique_ptr` 拥有 `AiConversationWindow`。
+- `Flameshot` 保存一个裸指针 `m_aiConversationWindow` 用于 UI 操作（只读观察，
+  不负责销毁）。`Flameshot::releaseAi()` 里先 `m_aiSession->release()` 再置空。
+- 销毁顺序：窗口必须在 `QApplication` 仍存活时析构，否则
+  `ICoreWebView2Controller::Close()` 不被调用，User Data Folder 被锁，下次启动
+  报 `ENV CREATE FAILED`。
+
+## 公开接口
+
+| 方法 | 触发者 | 行为 |
+|---|---|---|
+| `init()` | `Flameshot::initAi()` | 建窗口、注册 DeepSeek/豆包、按 `General/defaultAiProvider` 决定谁在最左、900ms 后预热默认站点 |
+| `release()` | `Flameshot::releaseAi()` | 销毁窗口 + 强删本进程留下的所有临时截图（幂等） |
+| `submitScreenshot(image, anchor)` | `CaptureWidget::aiSearchRequested` | 落盘 JPEG → 把窗口摆到选区旁边 → 发给默认目标 |
+| `presentDefaultProvider()` | 托盘 / 全局热键 | 不发图，只把默认站点页面摆出来 |
+| `prepareForQuit()` | 退出流程 | 允许窗口"真关"，否则 `closeEvent` 只会把它移出屏幕，进程退不掉 |
+
+## 私有流程与不变量
+
+1. **落盘**：CDP `DOM.setFileInputFiles` 需要一个真实文件，所以图先写成
+   `%LOCALAPPDATA%/<AppData>/temp/<uuid>.jpg`，同时保留内存副本用于切标签重发。
+2. **去重**：`m_sentProviders` 保证"一张截图对同一个站点只上传一次"。豆包对重复
+   上传是**追加**而不是替换，重复发会堆出两张图。
+3. **已加载则复用**：`isProviderLoaded()` 为真时只 `activateWebProvider` +
+   `injectWebFileTo`，**绝不** `openWebProvider`/`navigate`/重建，否则网页里的
+   对话记录被清空（这是产品最核心的体验，见 `INVARIANTS.md`）。首次才导航。
+4. **注入前的 120ms 延迟**：窗口重新显示与切标签的 Win32 消息还在飞，
+   `SetWindowPos` / 页面 show-resize 没结算时发出的 CDP DOM 命令会被丢弃。
+   0ms 不够，实测需要 120ms。
+5. **临时文件三重清理**：注入成功后 30s 删（页面还在异步读文件，删早了会报
+   "文件损坏"）；进程启动时删 1 小时前的残留；`release()` 强删本进程全部。
+   截图属于敏感数据，不允许跨进程存活。
+6. **错误路径**：落盘失败直接返回（不进入发送），避免把空路径喂给 CDP。
+
+## 不要做的事
+
+- 不要在 `submitScreenshot` / `sendImageToProvider` 里调用 `hide()` 或任何
+  `put_IsVisible(FALSE)` 路径 —— 会永久杀死渲染进程（见 `INVARIANTS.md`）。
+- 不要给"复用已加载页面"这条分支加导航。
+- 不要在窗口未 `showForRequest()` 之前发 CDP 命令。

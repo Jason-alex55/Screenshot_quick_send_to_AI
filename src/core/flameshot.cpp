@@ -175,61 +175,22 @@ Flameshot::~Flameshot()
 
 void Flameshot::prepareForQuit()
 {
-    if (m_aiConversationWindow != nullptr) {
-        m_aiConversationWindow->setQuitRequested(true);
+    if (m_aiSession) {
+        m_aiSession->prepareForQuit();
     }
 }
 
 void Flameshot::releaseAi()
 {
-    if (m_aiConversationWindow == nullptr && m_historyRepository == nullptr &&
-        m_webProvider == nullptr) {
+    if (!m_aiSession) {
         return; // already released (destructor runs after aboutToQuit)
     }
-    // WebView2Host's destructor calls controller->Close(); without an explicit
-    // delete the per-provider user data folder stays locked and the next launch
-    // can fail with "ENV CREATE FAILED".
-    AiLog::info(QStringLiteral("releaseAi: closing the conversation window"));
-    delete m_aiConversationWindow;
+    // AiSession::release() closes WebView2 and force-removes every temp
+    // screenshot still on disk.
+    m_aiSession->release();
+    m_aiSession.reset();
     m_aiConversationWindow = nullptr;
-    delete m_historyRepository;
-    m_historyRepository = nullptr;
-    delete m_webProvider;
-    m_webProvider = nullptr;
-
-    // A screenshot queued for delayed deletion is still on disk when the
-    // process exits inside the 30s grace window. Screenshots are sensitive:
-    // never let them survive the session.
-    for (const QString& path : m_tempFiles) {
-        QFile::remove(path);
-    }
-    m_tempFiles.clear();
     AiLog::info(QStringLiteral("releaseAi: done"));
-}
-
-void Flameshot::cleanupStaleTempFiles()
-{
-    const QString base = QStandardPaths::writableLocation(
-      QStandardPaths::AppLocalDataLocation);
-    const QDir dir(base + QStringLiteral("/temp"));
-    if (!dir.exists()) {
-        return;
-    }
-    // Anything older than an hour is left over from a previous run whose
-    // delayed-deletion timer never fired.
-    const QDateTime cutoff = QDateTime::currentDateTime().addSecs(-3600);
-    const QFileInfoList files =
-      dir.entryInfoList(QStringList{ QStringLiteral("*.jpg") }, QDir::Files);
-    int removed = 0;
-    for (const QFileInfo& info : files) {
-        if (info.lastModified() < cutoff &&
-            QFile::remove(info.absoluteFilePath())) {
-            ++removed;
-        }
-    }
-    if (removed > 0) {
-        qInfo() << "AIShot: removed stale temp screenshots:" << removed;
-    }
 }
 
 void Flameshot::initRope()
@@ -318,59 +279,17 @@ void Flameshot::pinRopeShot(const QString& id)
 void Flameshot::initAi()
 {
     // Web mode only: the screenshot is sent through the provider's official
-    // web page (DeepSeek / Doubao) where the user signs in.
-    m_webModeActive = true;
+    // web page (DeepSeek / Doubao) where the user signs in. AiSession owns the
+    // window, the provider registration and the send pipeline.
+    m_aiSession = std::make_unique<AiSession>(this);
+    m_aiSession->init();
+    m_aiConversationWindow = m_aiSession->window();
 
-    m_aiConversationWindow = new AiConversationWindow();
-
-    // Register web providers. Each has its own tab and isolated WebView2
-    // user data folder (login cookies are not shared). The provider picked in
-    // the welcome wizard is registered first so it also owns the leftmost tab
-    // on the next start; reordering tabs at runtime is not an option because
-    // it hides a WebView2 host.
-    const QString base = QStandardPaths::writableLocation(
-      QStandardPaths::AppLocalDataLocation);
-    // Each user-opened browsing tab gets its own throw-away WebView2 profile
-    // (one environment per folder is a WebView2 rule). None of them survive a
-    // restart, so wipe the directory while no environment exists yet.
-    QDir(base + QStringLiteral("/webview/tabs")).removeRecursively();
-    const WebProvider deepSeekProvider = { QStringLiteral("deepseek"),
-                                           QStringLiteral("DeepSeek"),
-                                           QStringLiteral("https://chat.deepseek.com"),
-                                           base + QStringLiteral("/webview/deepseek") };
-    const WebProvider doubaoProvider = { QStringLiteral("doubao"),
-                                         QStringLiteral("豆包"),
-                                         QStringLiteral("https://www.doubao.com/chat/"),
-                                         base + QStringLiteral("/webview/doubao") };
-    const QString preferred = ConfigHandler().defaultAiProvider();
-    const bool doubaoFirst = preferred == QStringLiteral("doubao");
-    m_aiConversationWindow->registerWebProvider(doubaoFirst ? doubaoProvider
-                                                           : deepSeekProvider);
-    m_aiConversationWindow->registerWebProvider(doubaoFirst ? deepSeekProvider
-                                                           : doubaoProvider);
-    // Applies to this session as well: the tab order was just built, so the
-    // default target is overridden instead of re-moving tabs around.
-    m_aiConversationWindow->setDefaultWebProvider(
-      doubaoFirst ? QStringLiteral("doubao") : QStringLiteral("deepseek"));
-
-    // Warm the default provider while the process sits in the tray. Creating
-    // the WebView2 environment and loading Doubao/DeepSeek takes seconds, and
-    // the first screenshot-to-AI used to pay for all of it. Delayed so the
-    // tray icon, the hotkey registration and the welcome wizard get the first
-    // slice of the event loop; the window itself stays offscreen and without a
-    // taskbar button, so nothing of this is visible.
-    QTimer::singleShot(900,
-                       m_aiConversationWindow,
-                       &AiConversationWindow::preloadWebProviders);
-
-    connect(m_aiConversationWindow,
-            &AiConversationWindow::webNavigationCompleted,
-            this,
-            &Flameshot::injectImageIntoWebView);
-    connect(m_aiConversationWindow,
-            &AiConversationWindow::webProviderSwitched,
-            this,
-            &Flameshot::handleTargetSwitched);
+    // The pin means "I am done selecting", whichever way the toggle ends up:
+    // leaving the capture keeps the conversation window on screen. This is the
+    // one window signal that acts on the capture overlay, so it stays here.
+    // A plain close on purpose - emitting captureCancelled() would dismiss the
+    // AI window, which is the opposite of what the pin promises.
     connect(m_aiConversationWindow,
             &AiConversationWindow::pinToggled,
             this,
@@ -379,60 +298,17 @@ void Flameshot::initAi()
                 if (!m_captureWindow) {
                     return;
                 }
-                // Pressing the pin is "I am done selecting", whichever way the
-                // toggle ends up: leave the capture, keep the conversation
-                // window on screen. This is a plain close on purpose - emit
-                // captureCancelled() would dismiss the AI window, which is the
-                // opposite of what the pin promises.
                 AiLog::info(QStringLiteral(
                   "pin: leaving the capture, keeping the AI window"));
                 m_captureWindow->close();
             });
-    connect(m_aiConversationWindow,
-            &AiConversationWindow::webFileInjected,
-            this,
-            [this](const QString& providerId, const QString& result) {
-                // Delay deletion: the page reads the injected file
-                // asynchronously during upload, so removing it immediately can
-                // cause a "corrupt file" error. Give it a grace period.
-                const QString filePath = m_pendingWebFilePath;
-                QTimer::singleShot(30000, this, [this, filePath]() {
-                    QFile::remove(filePath);
-                    m_tempFiles.remove(filePath);
-                });
-                qInfo() << "AIShot file injection result (" << providerId
-                        << "):" << result;
-            });
-
-    cleanupStaleTempFiles();
-
-    m_historyRepository = new HistoryRepository();
-    if (!m_historyRepository->open()) {
-        qWarning() << "AIShot: history database unavailable";
-    } else {
-        // Purge conversations older than the default 7-day retention.
-        m_historyRepository->purgeOlderThan(7);
-    }
 }
 
 void Flameshot::openWebMode()
 {
-    if (!m_aiConversationWindow) {
-        return;
+    if (m_aiSession) {
+        m_aiSession->presentDefaultProvider();
     }
-    m_webModeActive = true;
-    // Opened from the tray, not from a capture: no selection to sit beside, so
-    // the window goes to its default spot instead of an old capture's corner.
-    m_aiConversationWindow->setBesideAnchor(QRect());
-    // Open the default web provider (the leftmost web tab).
-    const QString providerId = m_aiConversationWindow->defaultWebProviderId();
-    if (providerId.isEmpty()) {
-        return;
-    }
-    // Reuse the existing page. Navigating again would wipe the conversation
-    // history, which must survive across screenshots.
-    m_aiConversationWindow->openWebProvider(providerId);
-
 }
 
 void Flameshot::runWebSmokeTest()
@@ -449,8 +325,7 @@ void Flameshot::runWebSmokeTest()
     AiLog::info(QStringLiteral("SMOKE: round 1 -> %1").arg(target));
     QImage first(400, 240, QImage::Format_RGB888);
     first.fill(QColor(20, 90, 120));
-    saveScreenshot(first);
-    sendToTarget(target);
+    m_aiSession->submitScreenshot(first, QRect());
     QTimer::singleShot(4000, this, [this, target]() {
         m_aiConversationWindow->captureWebPageTo(
           target, smokeShotPath(QStringLiteral("round1")));
@@ -473,8 +348,7 @@ void Flameshot::runWebSmokeTest()
                 AiLog::info(QStringLiteral("SMOKE: round 2 -> %1").arg(target));
                 QImage second(400, 240, QImage::Format_RGB888);
                 second.fill(QColor(120, 60, 140));
-                saveScreenshot(second);
-                sendToTarget(target);
+                m_aiSession->submitScreenshot(second, QRect());
                 QTimer::singleShot(4000, this, [this, target]() {
                     m_aiConversationWindow->captureWebPageTo(
                       target, smokeShotPath(QStringLiteral("round2")));
@@ -494,8 +368,7 @@ void Flameshot::runWebSmokeTest()
                                           .arg(target));
                             QImage third(400, 240, QImage::Format_RGB888);
                             third.fill(QColor(200, 160, 40));
-                            saveScreenshot(third);
-                            sendToTarget(target);
+                            m_aiSession->submitScreenshot(third, QRect());
                             QTimer::singleShot(4000, this, [this, target]() {
                                 m_aiConversationWindow->captureWebPageTo(
                                   target,
@@ -964,159 +837,6 @@ void Flameshot::dismissOrKeepAiWindow(quint64 parkGeneration)
     m_aiConversationWindow->dismiss();
 }
 
-void Flameshot::handleAiSearch(const QImage& image)
-{
-    AiLog::debug(
-      QStringLiteral("handleAiSearch: image null=%1").arg(image.isNull()));
-    if (image.isNull()) {
-        return;
-    }
-    // Web mode only: save the screenshot and send it to the default web
-    // provider (the leftmost web tab).
-    saveScreenshot(image);
-    // A *new* shot is the only thing that may move the conversation window: it
-    // opens next to the selection that is being sent. Re-sending the same shot
-    // to another provider (the user clicking a tab) must not move anything.
-    if (m_aiConversationWindow) {
-        m_aiConversationWindow->setBesideAnchor(getLastRegion());
-    }
-    const QString target =
-      m_aiConversationWindow ? m_aiConversationWindow->defaultTargetId()
-                             : QString();
-    AiLog::debug(
-      QStringLiteral("handleAiSearch: default target=%1").arg(target));
-    sendToTarget(target);
-}
-
-void Flameshot::saveScreenshot(const QImage& image)
-{
-    // Save the screenshot to a temporary file (web providers need a real file
-    // on disk for CDP DOM.setFileInputFiles). Also keep the image in memory so
-    // it can be re-sent to other targets when the user switches tabs.
-    const QString base = QStandardPaths::writableLocation(
-      QStandardPaths::AppLocalDataLocation);
-    QDir().mkpath(base + QStringLiteral("/temp"));
-    m_pendingWebFilePath =
-      base + QStringLiteral("/temp/") +
-      QUuid::createUuid().toString(QUuid::WithoutBraces) +
-      QStringLiteral(".jpg");
-
-    QImage normalized = image.convertToFormat(QImage::Format_RGB888);
-    if (!normalized.save(m_pendingWebFilePath, "JPEG", 90)) {
-        qWarning() << "AIShot: failed to save temporary screenshot";
-        m_pendingWebFilePath.clear();
-        return;
-    }
-    m_pendingWebImage = image;
-    m_tempFiles.insert(m_pendingWebFilePath);
-    m_sentProviders.clear(); // new shot: reset which targets have received it
-    qInfo() << "AIShot: temp screenshot saved:"
-            << QFileInfo(m_pendingWebFilePath).fileName()
-            << "size:" << QFileInfo(m_pendingWebFilePath).size();
-}
-
-void Flameshot::sendToTarget(const QString& targetId)
-{
-    if (targetId.isEmpty()) {
-        return;
-    }
-    // Each provider receives the current screenshot only once (DeepSeek appends
-    // instead of replacing, so repeated sends would pile up duplicate images).
-    if (m_sentProviders.contains(targetId)) {
-        // Already got this shot. Only bring its tab to the front: re-navigating
-        // would erase the conversation the user is having on that page.
-        m_aiConversationWindow->activateWebProvider(targetId);
-        m_aiConversationWindow->showForRequest();
-        return;
-    }
-    m_sentProviders.insert(targetId);
-    sendImageToProvider(targetId);
-}
-
-void Flameshot::sendImageToProvider(const QString& providerId)
-{
-    if (!m_aiConversationWindow) {
-        return;
-    }
-    // NOTE: the "open beside the capture" anchor is set by handleAiSearch()
-    // only. A re-send of the pending shot to a different provider is a tab
-    // switch, not a new capture, and must leave the window alone.
-    // If the previous temp file was already cleaned up, regenerate it.
-    if (m_pendingWebFilePath.isEmpty() ||
-        !QFile::exists(m_pendingWebFilePath)) {
-        if (m_pendingWebImage.isNull()) {
-            return;
-        }
-        const QString base = QStandardPaths::writableLocation(
-          QStandardPaths::AppLocalDataLocation);
-        QDir().mkpath(base + QStringLiteral("/temp"));
-        m_pendingWebFilePath =
-          base + QStringLiteral("/temp/") +
-          QUuid::createUuid().toString(QUuid::WithoutBraces) +
-          QStringLiteral(".jpg");
-        QImage normalized =
-          m_pendingWebImage.convertToFormat(QImage::Format_RGB888);
-        if (!normalized.save(m_pendingWebFilePath, "JPEG", 90)) {
-            m_pendingWebFilePath.clear();
-            return;
-        }
-        m_tempFiles.insert(m_pendingWebFilePath);
-    }
-    // gui() parks the WHOLE conversation window offscreen while the user
-    // selects a region. It must be shown again BEFORE any CDP work: injecting
-    // into a window that is still outside the desktop silently hangs, which is
-    // exactly the "second screenshot shows a blank page" symptom.
-    m_aiConversationWindow->showForRequest();
-
-    // Keep the current page alive. The whole point of the web-mode chat is
-    // that the user can continue a conversation across screenshots, so an
-    // already-loaded provider must NEVER be re-navigated or rebuilt. Only the
-    // first open (or the user's explicit Refresh click) creates a new page.
-    if (m_aiConversationWindow->isProviderLoaded(providerId)) {
-        AiLog::info(QStringLiteral("AIShot inject: reuse %1").arg(providerId));
-        m_aiConversationWindow->activateWebProvider(providerId);
-        // Let the window move + tab switch Win32 messages settle before
-        // issuing CDP commands. A zero-delay hop is not enough: SetWindowPos
-        // on the top-level window and the tab page's show/resize are still in
-        // flight, and DOM commands sent into that window are dropped.
-        const QString file = m_pendingWebFilePath;
-        QTimer::singleShot(120, this, [this, providerId, file]() {
-            if (m_aiConversationWindow) {
-                m_aiConversationWindow->injectWebFileTo(providerId, file);
-            }
-        });
-    } else {
-        AiLog::info(QStringLiteral("AIShot inject: first load %1")
-                  .arg(providerId));
-        m_aiConversationWindow->openWebProvider(providerId);
-    }
-}
-
-void Flameshot::handleTargetSwitched(const QString& targetId)
-{
-    if (m_pendingWebImage.isNull()) {
-        // No shot pending: just bring the tab to the front, keep its history.
-        m_aiConversationWindow->activateWebProvider(targetId);
-        m_aiConversationWindow->showForRequest();
-        return;
-    }
-    // The user clicked a tab; re-send the pending screenshot to that target.
-    sendToTarget(targetId);
-}
-
-void Flameshot::injectImageIntoWebView(const QString& providerId,
-                                       const QString& url)
-{
-    AiLog::info(
-      QStringLiteral("AIShot inject via navigationCompleted: %1 %2")
-        .arg(providerId, AiLog::safeUrl(url)));
-    if (m_pendingWebFilePath.isEmpty() || !m_aiConversationWindow) {
-        return;
-    }
-    // Inject the temp image into the provider that just finished loading.
-    m_aiConversationWindow->injectWebFileTo(providerId, m_pendingWebFilePath);
-}
-
 Flameshot* Flameshot::instance()
 {
     static Flameshot c;
@@ -1424,7 +1144,11 @@ CaptureWidget* Flameshot::gui(const CaptureRequest& req)
         connect(m_captureWindow,
                 &CaptureWidget::aiSearchRequested,
                 this,
-                &Flameshot::handleAiSearch);
+                [this](const QImage& image) {
+                    if (m_aiSession) {
+                        m_aiSession->submitScreenshot(image, getLastRegion());
+                    }
+                });
         // The overlay follows the monitor under the cursor until a selection
         // starts. Reaching another monitor restarts the capture there instead
         // of moving this window: a top-level window carries exactly one device

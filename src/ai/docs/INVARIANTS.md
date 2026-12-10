@@ -2,7 +2,7 @@
 
 > **这份文件是硬约束清单，不是设计说明。**
 > 任何涉及 `src/ai/webview2host.*`、`src/ai/aiconversationwindow.*`、
-> `Flameshot::gui()`、`Flameshot::sendImageToProvider()` 的改动，
+> `Flameshot::gui()`、`AiSession::sendImageToProvider()` 的改动，
 > **动手前必须逐条核对本文末尾的检查清单，改完必须跑冒烟验证。**
 > 违反其中任何一条，都会复现已修复两次的白屏 bug。
 
@@ -85,7 +85,7 @@ WebView2 不会替你补 `WasShown` 这一步，必须自己发 CDP `Page.bringT
 > 因此所有退出入口都必须**先** `Flameshot::prepareForQuit()`（把 `m_quitRequested` 置真）
 > **再** `QCoreApplication::quit()`。当前入口：托盘 Quit、`AISHOT_QUIT_AFTER` 定时退出。
 > 验收日志应出现：`quit requested` → `closing for shutdown` → `quit: aboutToQuit` →
-> `releaseAi: done`，进程在 1 秒内消失（`AISHOT_AI_WEB_DIAG=1 AISHOT_QUIT_AFTER=16 flameshot.exe --ai-web`
+> `release: done`，进程在 1 秒内消失（`AISHOT_AI_WEB_DIAG=1 AISHOT_QUIT_AFTER=16 flameshot.exe --ai-web`
 > 是最贴近真实场景的复现：页面已加载、WebView2 渲染进程在跑）。
 
 ### 2.3 Esc 契约（**一次按键 = 同时退出截图 + AI 对话窗口**；置顶时只退截图）
@@ -171,9 +171,9 @@ ESC-DIAG: after 1st esc, aiOpen=0 captureAlive=false   ← 一次按键，两个
 |---|---|---|---|
 | `gui()` 截图前 | `hideAiOnCapture()` 为真时 `parkOffscreen()`，然后 `processEvents(ExcludeUserInputEvents)` | 改回 `hide()`、或加 `isVisible()` 之类的第二个条件 | 白屏 / park 根本没执行（2026-11-07 15:43 事故）。**唯一的条件分支就是这一项设置**，它对应"用户想截 AI 页面"，此时窗口留在桌面上是刻意的；`WS_VISIBLE` 依旧不动 |
 | `gui()` | `CaptureWidget::destroyed` → 按 `m_captureCancelled` 分流：`dismiss()` 或 `restoreFromOffscreen(parkGen)` | 删掉（Esc 取消路径会永久停在屏幕外）、或一律 restore（Esc 后 AI 窗口又弹回来） | 窗口消失 / 关不掉 |
-| `sendImageToProvider()` | 先 `showForRequest()`，已加载则 `activateWebProvider` + `singleShot(120)` 后注入 | 改回 `singleShot(0)`、先注入后 show | 注入打进未 ready 的窗口，静默挂起 |
-| `sendToTarget()` | `m_sentProviders` 保证每张图每个目标只发一次 | 去掉去重 | DeepSeek 里堆重复图 |
-| `releaseAi()` | `aboutToQuit` 里 delete 窗口 | 删掉（静态单例析构晚于 QApplication） | User Data Folder 锁残留，下次启动 `ENV CREATE FAILED` |
+| `AiSession::sendImageToProvider()` | 先 `showForRequest()`，已加载则 `activateWebProvider` + `singleShot(120)` 后注入 | 改回 `singleShot(0)`、先注入后 show | 注入打进未 ready 的窗口，静默挂起 |
+| `AiSession::sendToTarget()` | `m_sentProviders` 保证每张图每个目标只发一次 | 去掉去重 | DeepSeek 里堆重复图 |
+| `AiSession::release()` | `aboutToQuit` → `releaseAi()` → 销毁窗口与临时文件 | 删掉（静态单例析构晚于 QApplication） | User Data Folder 锁残留，下次启动 `ENV CREATE FAILED` |
 | `gui()` 遇到残留截图窗口 | `++m_captureToken` → `close()` 旧窗口 → 落下继续新建 | `emit captureFailed()` / 直接 `return` | 浮层还在时再按 Alt+A **没反应**（见 §2.5） |
 | `refreshScreenshotHotkey()` | 绑定没变且 `isRegistered()` 为真时**不动**注册；否则重建并记日志 | 每次 `ConfigHandler::fileChanged` 都 delete+new | 配置在每次截图后重写，注册被反复销毁重建，可能留下"系统认为占用、实际无人处理"的孤儿注册 |
 
@@ -240,9 +240,9 @@ capture destroyed: superseded by a newer capture             ← 必须出现，
 
 | 位置 | 现状 | 不能改成 | 破坏后症状 |
 |---|---|---|---|
-| `registerWebProvider()` / `moveChatTabToEnd()` | `addTab` / `insertTab` 之后立刻 `removeCloseButton(index)`（`QTabBar::setTabButton(..., nullptr)`） | 只依赖 `setTabsClosable(true)`、或删掉这两处调用 | 豆包 / DeepSeek 上出现 ×，用户能把对话页关掉（产品禁止） |
+| `registerWebProvider()` | `addTab` 之后立刻 `removeCloseButton(index)`（`QTabBar::setTabButton(..., nullptr)`） | 只依赖 `setTabsClosable(true)`、或删掉这两处调用 | 豆包 / DeepSeek 上出现 ×，用户能把对话页关掉（产品禁止） |
 | `createBrowserTab()` | 先 `addTab` + `setCurrentIndex`，**再** `rebuildWebView()` 建 host | 先建 host 再加标签（宿主在隐藏页里出生） | 新标签页首帧空白，需 `Page.bringToFront` 才可能恢复 |
-| 浏览标签的 User Data Folder | 每标签一个独立目录 `webview/tabs/<pid>-<id>`，关闭时删除，`initAi()` 启动时整目录清理 | 复用 provider 目录 / 多个 host 共用同一目录 | `ENV CREATE FAILED`（一个目录只允许一个 environment）或 Cookie 串号；不清理则无限占盘 |
+| 浏览标签的 User Data Folder | 每标签一个独立目录 `webview/tabs/<pid>-<id>`，关闭时删除，`AiSession::init()` 启动时整目录清理 | 复用 provider 目录 / 多个 host 共用同一目录 | `ENV CREATE FAILED`（一个目录只允许一个 environment）或 Cookie 串号；不清理则无限占盘 |
 | `defaultTargetId()` | `defaultWebProviderId()` 只遍历 `m_webTabs`，浏览标签返回空 id 被跳过 | 直接返回 `widget(0)` 的 id | 截图发到浏览页 / 目标为空导致完全不发送 |
 | `onTabChanged()` | 只有 provider 才 `emit webProviderSwitched` | 给浏览标签也发 | 点一下 Bing 标签就把截图重发一遍 |
 | 地址栏回车 `navigateFromAddressBar()` | **一律新开浏览标签**；provider 页只读取 URL 显示 | 在当前 provider 里 `Navigate()` | 清空该页对话记录（违反最高优先级的产品约束） |
@@ -514,7 +514,7 @@ round 3: close（双双 LOW）→ re-open（NORMAL）→ restoreSurface ×2 → 
 | `RopeDragGhost` 卡片绘制 | `drawImage` 用 `KeepAspectRatio` 内缩居中（`m_image.size().scaled(inner)`)，见上面两条（缓存 + 足迹） | 直接把图拉满 `inner`（`drawImage(inner, m_image)`） | 一开始拖动，钉着的图就被拉伸填满卡片，白边消失、比例变形 |
 | `WebView2Host::applyDpiChange()` | `ICoreWebView2Controller3`：`put_ShouldDetectMonitorScaleChanges(FALSE)` + `put_RasterizationScale(dpr)`，再 `resizeController()` + `NotifyParentWindowPositionChanged()` + `forceRepaint()` | 只 `resizeController()`（纯 DPI 变化不会触发 Qt resize，边界根本不会重算） | 网页按旧屏密度栅格化：跨屏后模糊或排版被挤成一条 |
 | 触发点 | `AiConversationWindow::event()` 的 `Move` / `ScreenChangeInternal` / `DevicePixelRatioChange` + `showEvent`；`PinWidget` 另连当前屏的 `logicalDotsPerInchChanged` | 只在构造时读一次 DPR | 拖到另一块屏不重绘 |
-| AI 窗口定位锚点 | `m_besideAnchor` 是**一次性**的：`placeBeside()` 用掉即清空，且只由 `handleAiSearch()`（新截图）设置 | 在 `sendImageToProvider()` 里每发一次就设一次 | 用户点 DeepSeek 标签（重发同一张图）窗口自己跳回旧选区旁边 |
+| AI 窗口定位锚点 | `m_besideAnchor` 是**一次性**的：`placeBeside()` 用掉即清空，且只由 `AiSession::submitScreenshot()`（新截图）设置 | 在 `sendImageToProvider()` 里每发一次就设一次 | 用户点 DeepSeek 标签（重发同一张图）窗口自己跳回旧选区旁边 |
 
 ## 3. 改动前检查清单（逐条打勾）
 - [ ] 我这次改动，有没有让宿主 HWND 在任何时刻变成"不可见"？→ 有就停手

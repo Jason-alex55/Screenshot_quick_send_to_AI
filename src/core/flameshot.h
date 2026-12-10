@@ -4,12 +4,8 @@
 #pragma once
 
 #include "core/capturerequest.h"
-#include "ai/captureaicoordinator.h"
 #include "ai/aiconversationwindow.h"
-#include "ai/aisettings.h"
-#include "ai/historyrepository.h"
-#include "ai/openaiadapter.h"
-#include "ai/webprovideradapter.h"
+#include "ai/aisession.h"
 #include "rope/ropewindow.h"
 #include "widgets/capture/capturewidget.h"
 
@@ -18,6 +14,7 @@
 #include <QSet>
 #include <QVersionNumber>
 #include <QWindow>
+#include <memory>
 #include <optional>
 
 class ConfigWindow;
@@ -152,6 +149,8 @@ private:
     void ensureScreenshotHotkey(int attempt = 0);
     // Global hotkey that shows the AI web chat window (no screenshot).
     void applyOpenAiChatHotkey(bool force);
+    // Creates / tears down the AI session. Both are thin wrappers around
+    // AiSession so the lifetime hooks stay in one place in this file.
     void initAi();
     // Connects the rope overlay's action signals. Also applies the saved
     // on/off state so the strip is ready before the first capture.
@@ -160,13 +159,6 @@ private:
     // capture uses, at its original size.
     void pinRopeShot(const QString& id);
     void releaseAi();
-    void handleAiSearch(const QImage& image);
-    void saveScreenshot(const QImage& image);
-    void cleanupStaleTempFiles();
-    void sendToTarget(const QString& targetId);
-    void sendImageToProvider(const QString& providerId);
-    void injectImageIntoWebView(const QString& providerId, const QString& url);
-    void handleTargetSwitched(const QString& targetId);
 
     // class members
     static Origin m_origin;
@@ -184,18 +176,11 @@ private:
     // Set when the user leaves the capture with Escape: the chat window must
     // then be dismissed with it instead of being restored to the screen.
     bool m_captureCancelled = false;
-    WebProviderAdapter* m_webProvider = nullptr;
+    // Owns the window and the send pipeline. This class keeps a plain pointer
+    // to the window because the capture flow, the tray menu and the
+    // diagnostics all drive the widget directly.
+    std::unique_ptr<AiSession> m_aiSession;
     AiConversationWindow* m_aiConversationWindow = nullptr;
-    HistoryRepository* m_historyRepository = nullptr;
-    QString m_activeConversationId;
-    bool m_webModeActive = false;
-    QString m_pendingWebFilePath;
-    QImage m_pendingWebImage;
-    QSet<QString> m_sentProviders; // web providers already sent for current shot
-    // All temp screenshots created in this run. Removed after injection (with
-    // a grace period) and force-cleaned in the destructor so screenshots never
-    // survive a short-lived process.
-    QSet<QString> m_tempFiles;
     QPointer<InfoWindow> m_infoWindow;
     QPointer<CaptureLauncher> m_launcherWindow;
     QPointer<ConfigWindow> m_configWindow;

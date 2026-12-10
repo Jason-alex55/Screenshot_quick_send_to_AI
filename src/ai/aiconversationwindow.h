@@ -3,16 +3,12 @@
 
 #pragma once
 
-#include "ai/provideradapter.h"
-
 #include <QList>
 #include <QPixmap>
 #include <QPoint>
 #include <QWidget>
 
-class QTextEdit;
 class QLineEdit;
-class QPushButton;
 class QToolButton;
 class QLabel;
 class QIcon;
@@ -35,10 +31,9 @@ struct WebProvider
     QString userDataFolder;  // isolated WebView2 profile directory
 };
 
-// Always-on-top conversation window. Tabs:
-//   - "AI Chat": native streaming answers for the API transport.
-//   - one tab per web provider (DeepSeek, Doubao, ...): an embedded WebView2
-//     where the user signs in and chats on the official page.
+// Always-on-top conversation window. One tab per web provider (DeepSeek,
+// Doubao, ...): an embedded WebView2 where the user signs in and chats on the
+// official page. AIShot never renders an answer itself - the page does.
 //
 // The tab bar is a plain QTabWidget and its layout is left exactly as it was
 // before the white-screen experiments. Capture-time handling (parkOffscreen)
@@ -105,9 +100,6 @@ public:
     void setCaptureActive(bool active);
     bool isCaptureActive() const { return m_captureActive; }
 
-    // Clear the visible transcript for a brand-new conversation.
-    void clearConversation();
-
     // Register a web provider (creates its tab). Safe to call repeatedly.
     void registerWebProvider(const WebProvider& provider);
 
@@ -147,19 +139,11 @@ public:
     // permanently kills its renderer (see INVARIANTS.md).
     void setDefaultWebProvider(const QString& providerId);
 
-    // The id of the leftmost tab (the default send target). Returns "chat"
-    // for the AI Chat tab, otherwise the web provider id.
+    // The id of the leftmost tab (the default send target).
     QString defaultTargetId() const;
-
-    // True when the leftmost tab is the "AI Chat" tab (i.e. the default send
-    // target is the API transport, not a web provider).
-    bool isDefaultTargetChat() const;
 
     // Make `providerId` the active tab.
     void activateWebProvider(const QString& providerId);
-
-    // Move the "AI Chat" tab to the last position (web providers first).
-    void moveChatTabToEnd();
     // True when the provider's WebView exists and has been navigated at least
     // once (i.e. reusing it won't trigger a fresh navigation).
     bool isProviderLoaded(const QString& providerId) const;
@@ -175,7 +159,7 @@ public:
     // never go there.
     void openBrowserTab(const QString& url);
 
-    // URL of the page the user is looking at (empty for the AI Chat tab).
+    // URL of the page the user is looking at (empty for non-provider tabs).
     QString currentUrl() const;
 
     // Close the most recently opened browsing tab. Fixed provider tabs are
@@ -216,12 +200,7 @@ public:
     void endResize();
     bool isResizing() const { return m_resizeEdges != ResizeNone; }
 
-public slots:
-    void onProviderEvent(const ChatEvent& event);
-
 signals:
-    // Emitted when the user wants to ask a follow-up text question.
-    void followUpRequested(const QString& text);
     // Forwarded from the current web provider's WebView2 host.
     void webNavigationCompleted(const QString& providerId, const QString& url);
     // Forwarded from the current web provider's WebView2 host (CDP result).
@@ -235,7 +214,6 @@ signals:
 
 private slots:
     void togglePin(bool pinned);
-    void sendMessage();
     void onTabChanged(int index);
     void closeTabAt(int index);
     void refreshSpinner();
@@ -275,7 +253,6 @@ private:
         bool loading = false;         // navigation in flight -> tab spinner
     };
 
-    void appendAssistantText(const QString& text);
     void saveGeometry();
     void restoreGeometry();
     // Re-rasterise every WebView2 surface when the monitor that owns this
@@ -345,10 +322,6 @@ private:
 
     QTabWidget* m_tabs;
     QTabBar* m_tabBar = nullptr;
-    QWidget* m_chatTab;
-    QTextEdit* m_transcript;
-    QLineEdit* m_input;
-    QPushButton* m_sendButton;
     QWidget* m_titleBar = nullptr;
     QLabel* m_titleLabel = nullptr;
     QToolButton* m_pinButton;
@@ -372,11 +345,8 @@ private:
     int m_spinnerFrame = 0;
     int m_browserSeq = 0;              // names browser profiles per session
     QString m_defaultProviderOverride; // see setDefaultWebProvider()
-    QString m_currentAssistantText;
-    int m_assistantBlockStart = -1;
     bool m_programmaticSwitch = false; // suppress webProviderSwitched during
                                        // programmatic setCurrentWidget
-    bool m_chatTabVisible = false;     // AI Chat tab is registered in m_tabs
     bool m_parked = false;             // window is offscreen for a capture
     bool m_captureActive = false;      // a capture overlay is open somewhere
     quint64 m_parkGeneration = 0;      // increments on every park

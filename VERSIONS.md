@@ -56,7 +56,7 @@ rm -rf build_newstage/_deps/*-subbuild build_newstage/_deps/*-build
 "<Visual Studio 安装目录>/Common7/IDE/CommonExtensions/Microsoft/CMake/CMake/bin/cmake.exe" \
   -S . -B build_newstage -G "Visual Studio 17 2022" -A x64 \
   -DCMAKE_PREFIX_PATH=C:/Qt/6.9.3/msvc2022_64 \
-  -DBUILD_AI_SELF_TEST=ON -DUSE_MP=ON -DUSE_BUNDLED_KDSINGLEAPPLICATION=ON \
+  -DUSE_MP=ON -DUSE_BUNDLED_KDSINGLEAPPLICATION=ON \
   -DFETCHCONTENT_FULLY_DISCONNECTED=ON
 ```
 

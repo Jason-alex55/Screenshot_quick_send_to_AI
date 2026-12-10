@@ -4,7 +4,6 @@
 #include "aiconversationwindow.h"
 
 #include "ai/ailogging.h"
-#include "ai/aisettings.h"
 #include "ai/webview2host.h"
 #include "utils/confighandler.h"
 #include "utils/pathinfo.h"
@@ -29,7 +28,6 @@
 #include <QMap>
 #include <QMouseEvent>
 #include <QPainter>
-#include <QPushButton>
 #include <QRect>
 #include <QScreen>
 #include <QSettings>
@@ -37,8 +35,6 @@
 #include <QStyle>
 #include <QTabBar>
 #include <QTabWidget>
-#include <QTextEdit>
-#include <QTextStream>
 #include <QTimer>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -50,7 +46,6 @@
 
 namespace {
 constexpr auto kGeometryKey = "conversationWindow/geometry";
-constexpr auto kChatTabId = "chat";
 
 // Frameless window: the border band (kWindowMargin + kCornerRadius wide on
 // the left, right and bottom) acts as the resize border. It has to stay free
@@ -257,9 +252,8 @@ AiConversationWindow::AiConversationWindow(QWidget* parent)
     m_tabs = new QTabWidget(this);
     m_tabs->setMovable(true);
     // Close buttons are enabled globally and then removed from every fixed tab
-    // (AI Chat / DeepSeek / Doubao). Only user-opened browsing tabs keep theirs:
-    // the two AI pages must never be closable, their conversations are the
-    // product.
+    // (DeepSeek / Doubao). Only user-opened browsing tabs keep theirs: the AI
+    // pages must never be closable, their conversations are the product.
     m_tabs->setTabsClosable(true);
     m_tabBar = m_tabs->findChild<QTabBar*>();
     if (m_tabBar) {
@@ -269,32 +263,6 @@ AiConversationWindow::AiConversationWindow(QWidget* parent)
         connect(m_tabBar, &QTabBar::tabMoved, this, [this](int, int) {
             m_defaultProviderOverride.clear();
         });
-    }
-
-    // --- Chat tab ---
-    m_chatTab = new QWidget();
-    m_transcript = new QTextEdit(m_chatTab);
-    m_transcript->setReadOnly(true);
-
-    m_input = new QLineEdit(m_chatTab);
-    m_input->setPlaceholderText(
-      tr("Ask a follow-up question about the screenshot..."));
-
-    m_sendButton = new QPushButton(tr("Send"), m_chatTab);
-
-    auto* inputRow = new QHBoxLayout();
-    inputRow->addWidget(m_input, 1);
-    inputRow->addWidget(m_sendButton);
-
-    auto* chatLayout = new QVBoxLayout(m_chatTab);
-    chatLayout->addWidget(m_transcript, 1);
-    chatLayout->addLayout(inputRow);
-
-    // The "AI Chat" (API) tab is shown only when enabled in settings.
-    m_chatTabVisible = AiSettings::instance().aiChatEnabled();
-    if (m_chatTabVisible) {
-        m_tabs->addTab(m_chatTab, tr("AI Chat"));
-        removeCloseButton(m_tabs->indexOf(m_chatTab));
     }
 
     auto* layout = new QVBoxLayout(this);
@@ -320,10 +288,6 @@ AiConversationWindow::AiConversationWindow(QWidget* parent)
     contentRow->addWidget(m_tabs);
     layout->addLayout(contentRow, 1);
 
-    connect(m_sendButton, &QPushButton::clicked, this,
-            &AiConversationWindow::sendMessage);
-    connect(m_input, &QLineEdit::returnPressed, this,
-            &AiConversationWindow::sendMessage);
     connect(m_tabs, &QTabWidget::currentChanged, this,
             &AiConversationWindow::onTabChanged);
     connect(m_tabs, &QTabWidget::tabCloseRequested, this,
@@ -1275,9 +1239,6 @@ void AiConversationWindow::switchToProvider(const QString& providerId)
 QString AiConversationWindow::webProviderIdForWidget(
   const QWidget* widget) const
 {
-    if (m_chatTabVisible && widget == m_chatTab) {
-        return QString::fromLatin1(kChatTabId);
-    }
     for (auto it = m_webTabs.constBegin(); it != m_webTabs.constEnd(); ++it) {
         if (it.value()->widget == widget) {
             return it.key();
@@ -1374,7 +1335,7 @@ QString AiConversationWindow::defaultWebProviderId() const
     // index.
     for (int i = 0; i < m_tabs->count(); ++i) {
         const QString id = webProviderIdForWidget(m_tabs->widget(i));
-        if (!id.isEmpty() && id != QString::fromLatin1(kChatTabId)) {
+        if (!id.isEmpty()) {
             return id;
         }
     }
@@ -1388,45 +1349,15 @@ void AiConversationWindow::setDefaultWebProvider(const QString& providerId)
 
 QString AiConversationWindow::defaultTargetId() const
 {
-    // The AI Chat (API) tab is the default only while it is the leftmost tab.
-    if (m_chatTabVisible && m_tabs->count() > 0 &&
-        m_tabs->widget(0) == m_chatTab) {
-        return QString::fromLatin1(kChatTabId);
-    }
-    // Otherwise the leftmost provider. defaultWebProviderId() already skips
+    // The leftmost provider tab. defaultWebProviderId() already skips
     // user-opened browsing tabs (they are not providers), so a screenshot can
     // never be sent to whatever page the user happens to be reading.
     return defaultWebProviderId();
 }
 
-bool AiConversationWindow::isDefaultTargetChat() const
-{
-    return defaultTargetId() == QString::fromLatin1(kChatTabId);
-}
-
 void AiConversationWindow::activateWebProvider(const QString& providerId)
 {
     switchToProvider(providerId);
-}
-
-void AiConversationWindow::moveChatTabToEnd()
-{
-    const int idx = tabIndexForProvider(QString::fromLatin1(kChatTabId));
-    if (idx < 0 || idx == m_tabs->count() - 1) {
-        return;
-    }
-    // QTabWidget::tabBar() is protected, so move the page through the public
-    // removeTab()/insertTab() API. removeTab() does not delete the widget.
-    const QString label = m_tabs->tabText(idx);
-    QWidget* page = m_tabs->widget(idx);
-    m_programmaticSwitch = true;
-    m_tabs->removeTab(idx);
-    const int newIndex = m_tabs->count();
-    m_tabs->insertTab(newIndex, page, label);
-    m_programmaticSwitch = false;
-    // insertTab() re-creates a close button because tabsClosable is on; the
-    // chat tab must stay permanent like the providers.
-    removeCloseButton(newIndex);
 }
 
 AiConversationWindow::WebTab*
@@ -1462,15 +1393,11 @@ AiConversationWindow::WebTab* AiConversationWindow::currentWebTab()
 
 QString AiConversationWindow::currentProviderId() const
 {
-    const QString id = webProviderIdForWidget(m_tabs->currentWidget());
-    return id == QString::fromLatin1(kChatTabId) ? QString() : id;
+    return webProviderIdForWidget(m_tabs->currentWidget());
 }
 
 int AiConversationWindow::tabIndexForProvider(const QString& providerId) const
 {
-    if (providerId == QString::fromLatin1(kChatTabId)) {
-        return m_chatTabVisible ? m_tabs->indexOf(m_chatTab) : -1;
-    }
     WebTab* tab = m_webTabs.value(providerId, nullptr);
     return tab ? m_tabs->indexOf(tab->widget) : -1;
 }
@@ -1588,44 +1515,6 @@ void AiConversationWindow::placeBeside(const QRect& anchor)
     notifyWebViewsHostMoved();
 }
 
-void AiConversationWindow::clearConversation()
-{
-    m_transcript->clear();
-    m_currentAssistantText.clear();
-    m_assistantBlockStart = -1;
-}
-
-void AiConversationWindow::onProviderEvent(const ChatEvent& event)
-{
-    switch (event.type) {
-        case ChatEventType::Started:
-            showForRequest();
-            m_currentAssistantText.clear();
-            m_transcript->moveCursor(QTextCursor::End);
-            m_transcript->insertPlainText(QStringLiteral("\n"));
-            m_assistantBlockStart = m_transcript->textCursor().position();
-            break;
-        case ChatEventType::Delta:
-            m_currentAssistantText += event.text;
-            appendAssistantText(m_currentAssistantText);
-            break;
-        case ChatEventType::Completed:
-            m_assistantBlockStart = -1;
-            break;
-        case ChatEventType::Failed:
-            m_assistantBlockStart = -1;
-            m_transcript->moveCursor(QTextCursor::End);
-            m_transcript->insertPlainText(
-              tr("\n[Error] %1\n").arg(event.error));
-            break;
-        case ChatEventType::Cancelled:
-            m_assistantBlockStart = -1;
-            m_transcript->moveCursor(QTextCursor::End);
-            m_transcript->insertPlainText(tr("\n[Cancelled]\n"));
-            break;
-    }
-}
-
 void AiConversationWindow::togglePin(bool pinned)
 {
     m_pinned = pinned;
@@ -1703,29 +1592,6 @@ void AiConversationWindow::enableTaskbarClickToggle()
                        0,
                        16));
 #endif
-}
-
-void AiConversationWindow::sendMessage()
-{
-    const QString text = m_input->text().trimmed();
-    if (text.isEmpty()) {
-        return;
-    }
-    m_input->clear();
-    emit followUpRequested(text);
-}
-
-void AiConversationWindow::appendAssistantText(const QString& text)
-{
-    if (m_assistantBlockStart < 0) {
-        m_assistantBlockStart = m_transcript->document()->characterCount() - 1;
-    }
-    QTextCursor cursor(m_transcript->document());
-    cursor.setPosition(m_assistantBlockStart);
-    cursor.movePosition(QTextCursor::End, QTextCursor::KeepAnchor);
-    cursor.insertText(text);
-    m_transcript->moveCursor(QTextCursor::End);
-    m_transcript->ensureCursorVisible();
 }
 
 void AiConversationWindow::restoreWebViewSurfaces()

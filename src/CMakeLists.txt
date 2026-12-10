@@ -6,7 +6,6 @@ find_package(
         Gui
         Widgets
         Network
-        Sql
         Svg
         LinguistTools
 )
@@ -198,7 +197,6 @@ target_link_libraries(
         project_options
         Qt${QT_VERSION_MAJOR}::Svg
         Qt${QT_VERSION_MAJOR}::Network
-        Qt${QT_VERSION_MAJOR}::Sql
         Qt${QT_VERSION_MAJOR}::Widgets
         QtColorWidgets
 )

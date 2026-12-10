@@ -1,0 +1,329 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 AIShot Contributors
+
+#include "aisession.h"
+
+#include "ai/aiconversationwindow.h"
+#include "ai/ailogging.h"
+#include "utils/confighandler.h"
+
+#include <QDateTime>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QStandardPaths>
+#include <QTimer>
+#include <QUuid>
+#include <QtGlobal>
+
+namespace {
+// How long an injected screenshot stays on disk after CDP attached it. The
+// page reads the file asynchronously while it uploads, so removing it right
+// away can make the site report a corrupt image.
+constexpr int kTempFileGraceMs = 30000;
+// Anything older than this is residue from a run whose grace timer never
+// fired (crash, kill, reboot).
+constexpr int kStaleTempFileAgeSecs = 3600;
+} // namespace
+
+AiSession::AiSession(QObject* parent)
+  : QObject(parent)
+{}
+
+AiSession::~AiSession()
+{
+    // Normally release() already ran from aboutToQuit. This is the safety net
+    // for a window that never got that far.
+    release();
+}
+
+void AiSession::init()
+{
+    if (m_window) {
+        return;
+    }
+
+    m_window = std::make_unique<AiConversationWindow>();
+
+    // Each provider has its own tab and an isolated WebView2 user data folder,
+    // so login cookies are never shared between them. The provider picked in
+    // the welcome wizard is registered first: it owns the leftmost tab, which
+    // is the default send target. Tabs are never reordered at runtime because
+    // that hides a WebView2 host and permanently kills its renderer.
+    const QString base =
+      QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
+    // User-opened browsing tabs get a throw-away profile each. None of them
+    // survives a restart, so wipe the directory before any environment exists
+    // (one environment per folder is a WebView2 rule).
+    QDir(base + QStringLiteral("/webview/tabs")).removeRecursively();
+
+    const WebProvider deepSeekProvider = {
+        QStringLiteral("deepseek"),
+        QStringLiteral("DeepSeek"),
+        QStringLiteral("https://chat.deepseek.com"),
+        base + QStringLiteral("/webview/deepseek")
+    };
+    const WebProvider doubaoProvider = { QStringLiteral("doubao"),
+                                         QStringLiteral("豆包"),
+                                         QStringLiteral("https://www.doubao.com/chat/"),
+                                         base + QStringLiteral("/webview/doubao") };
+
+    const bool doubaoFirst = ConfigHandler().defaultAiProvider() ==
+                             QStringLiteral("doubao");
+    m_window->registerWebProvider(doubaoFirst ? doubaoProvider
+                                              : deepSeekProvider);
+    m_window->registerWebProvider(doubaoFirst ? deepSeekProvider
+                                              : doubaoProvider);
+    // The tab order was just built, so the default target is overridden rather
+    // than re-moved: moving a tab at runtime hides a WebView2 host.
+    m_window->setDefaultWebProvider(doubaoFirst ? QStringLiteral("doubao")
+                                                : QStringLiteral("deepseek"));
+
+    connect(m_window.get(),
+            &AiConversationWindow::webNavigationCompleted,
+            this,
+            &AiSession::onProviderLoaded);
+    connect(m_window.get(),
+            &AiConversationWindow::webProviderSwitched,
+            this,
+            &AiSession::onProviderSwitched);
+    connect(m_window.get(),
+            &AiConversationWindow::webFileInjected,
+            this,
+            &AiSession::onFileInjected);
+
+    // Warm the default provider while the process sits in the tray. Creating
+    // the WebView2 environment and loading a chat page takes seconds, and the
+    // first screenshot used to pay for all of it. Delayed so the tray icon,
+    // the hotkey registration and the welcome wizard get the first slice of
+    // the event loop; the window stays offscreen and taskbar-less meanwhile.
+    QTimer::singleShot(
+      900, m_window.get(), &AiConversationWindow::preloadWebProviders);
+
+    cleanupStaleTempFiles();
+}
+
+void AiSession::release()
+{
+    if (!m_window) {
+        return;
+    }
+    // WebView2Host's destructor calls controller->Close(). Without an explicit
+    // teardown the per-provider user data folder stays locked and the next
+    // launch fails with "ENV CREATE FAILED".
+    AiLog::info(QStringLiteral("release: closing the conversation window"));
+    m_window.reset();
+
+    // A screenshot queued for delayed deletion is still on disk when the
+    // process exits inside the grace window. Screenshots are sensitive: never
+    // let one survive the session.
+    for (const QString& path : m_tempFiles) {
+        QFile::remove(path);
+    }
+    m_tempFiles.clear();
+    m_pendingFilePath.clear();
+    m_pendingImage = QImage();
+    AiLog::info(QStringLiteral("release: done"));
+}
+
+void AiSession::prepareForQuit()
+{
+    if (m_window) {
+        m_window->setQuitRequested(true);
+    }
+}
+
+void AiSession::submitScreenshot(const QImage& image, const QRect& besideAnchor)
+{
+    AiLog::debug(
+      QStringLiteral("submitScreenshot: null=%1").arg(image.isNull()));
+    if (image.isNull() || !m_window) {
+        return;
+    }
+    if (!savePendingImage(image)) {
+        return;
+    }
+    // A *new* shot is the only thing that may move the window: it opens next
+    // to the selection being sent. Re-sending the same shot to another
+    // provider (the user clicking a tab) must not move anything.
+    m_window->setBesideAnchor(besideAnchor);
+    const QString target = m_window->defaultTargetId();
+    AiLog::debug(QStringLiteral("submitScreenshot: default target=%1")
+                   .arg(target));
+    sendToTarget(target);
+}
+
+void AiSession::presentDefaultProvider()
+{
+    if (!m_window) {
+        return;
+    }
+    // Opened from the tray, not from a capture: no selection to sit beside, so
+    // the window goes to its default spot instead of an old capture's corner.
+    m_window->setBesideAnchor(QRect());
+    const QString providerId = m_window->defaultWebProviderId();
+    if (providerId.isEmpty()) {
+        return;
+    }
+    // Reuse the existing page. Navigating again would wipe the conversation
+    // history, which must survive across screenshots.
+    m_window->openWebProvider(providerId);
+}
+
+bool AiSession::savePendingImage(const QImage& image)
+{
+    // Web providers need a real file on disk for CDP DOM.setFileInputFiles.
+    // The image also stays in memory so it can be re-sent when the user
+    // switches tabs without re-capturing.
+    m_pendingFilePath = tempFilePath();
+    QImage normalized = image.convertToFormat(QImage::Format_RGB888);
+    if (!normalized.save(m_pendingFilePath, "JPEG", 90)) {
+        qWarning() << "AIShot: failed to save temporary screenshot";
+        m_pendingFilePath.clear();
+        return false;
+    }
+    m_pendingImage = image;
+    m_tempFiles.insert(m_pendingFilePath);
+    m_sentProviders.clear(); // new shot: reset which targets have received it
+    AiLog::debug(QStringLiteral("temp screenshot saved: %1 bytes=%2")
+                   .arg(QFileInfo(m_pendingFilePath).fileName())
+                   .arg(QFileInfo(m_pendingFilePath).size()));
+    return true;
+}
+
+QString AiSession::tempFilePath()
+{
+    const QString base =
+      QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
+    QDir().mkpath(base + QStringLiteral("/temp"));
+    return base + QStringLiteral("/temp/") +
+           QUuid::createUuid().toString(QUuid::WithoutBraces) +
+           QStringLiteral(".jpg");
+}
+
+void AiSession::sendToTarget(const QString& targetId)
+{
+    if (targetId.isEmpty() || !m_window) {
+        return;
+    }
+    // Each provider receives the current screenshot only once (DeepSeek
+    // appends instead of replacing, so repeated sends pile up duplicates).
+    if (m_sentProviders.contains(targetId)) {
+        // Already got this shot: only bring its tab to the front. Re-navigating
+        // would erase the conversation the user is having on that page.
+        m_window->activateWebProvider(targetId);
+        m_window->showForRequest();
+        return;
+    }
+    m_sentProviders.insert(targetId);
+    sendImageToProvider(targetId);
+}
+
+void AiSession::sendImageToProvider(const QString& providerId)
+{
+    if (!m_window) {
+        return;
+    }
+    // NOTE: the "open beside the capture" anchor is set by submitScreenshot()
+    // only. A re-send of the pending shot to another provider is a tab switch,
+    // not a new capture, and must leave the window alone.
+    if (m_pendingFilePath.isEmpty() || !QFile::exists(m_pendingFilePath)) {
+        if (m_pendingImage.isNull()) {
+            return;
+        }
+        if (!savePendingImage(m_pendingImage)) {
+            return;
+        }
+    }
+    // The window is parked offscreen while the user selects a region. It must
+    // be shown again BEFORE any CDP work: injecting into a window that is
+    // still outside the desktop silently hangs, which is exactly the "second
+    // screenshot shows a blank page" symptom.
+    m_window->showForRequest();
+
+    // Keep the current page alive. The whole point of web-mode chat is that
+    // the user can continue a conversation across screenshots, so an
+    // already-loaded provider must NEVER be re-navigated or rebuilt. Only the
+    // first open (or the user's explicit Refresh click) creates a new page.
+    if (m_window->isProviderLoaded(providerId)) {
+        AiLog::info(QStringLiteral("inject: reuse %1").arg(providerId));
+        m_window->activateWebProvider(providerId);
+        // Let the window move and the tab switch settle before issuing CDP
+        // commands. A zero-delay hop is not enough: SetWindowPos on the
+        // top-level window and the tab page's show/resize are still in flight,
+        // and DOM commands sent into that window are dropped.
+        const QString file = m_pendingFilePath;
+        QTimer::singleShot(120, this, [this, providerId, file]() {
+            if (m_window) {
+                m_window->injectWebFileTo(providerId, file);
+            }
+        });
+    } else {
+        AiLog::info(QStringLiteral("inject: first load %1").arg(providerId));
+        m_window->openWebProvider(providerId);
+    }
+}
+
+void AiSession::onProviderLoaded(const QString& providerId, const QString& url)
+{
+    AiLog::info(QStringLiteral("inject via navigationCompleted: %1 %2")
+                  .arg(providerId, AiLog::safeUrl(url)));
+    if (m_pendingFilePath.isEmpty() || !m_window) {
+        return;
+    }
+    m_window->injectWebFileTo(providerId, m_pendingFilePath);
+}
+
+void AiSession::onProviderSwitched(const QString& providerId)
+{
+    if (!m_window) {
+        return;
+    }
+    if (m_pendingImage.isNull()) {
+        // No shot pending: just bring the tab to the front, keep its history.
+        m_window->activateWebProvider(providerId);
+        m_window->showForRequest();
+        return;
+    }
+    // The user clicked a tab; re-send the pending screenshot to that target.
+    sendToTarget(providerId);
+}
+
+void AiSession::onFileInjected(const QString& providerId,
+                               const QString& resultJson)
+{
+    // Delay deletion: the page reads the injected file asynchronously during
+    // the upload, so removing it immediately can cause a "corrupt file" error.
+    const QString filePath = m_pendingFilePath;
+    QTimer::singleShot(kTempFileGraceMs, this, [this, filePath]() {
+        QFile::remove(filePath);
+        m_tempFiles.remove(filePath);
+    });
+    AiLog::debug(QStringLiteral("file injection result (%1): %2")
+                   .arg(providerId, resultJson));
+}
+
+void AiSession::cleanupStaleTempFiles()
+{
+    const QString base =
+      QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
+    const QDir dir(base + QStringLiteral("/temp"));
+    if (!dir.exists()) {
+        return;
+    }
+    const QDateTime cutoff =
+      QDateTime::currentDateTime().addSecs(-kStaleTempFileAgeSecs);
+    const QFileInfoList files =
+      dir.entryInfoList(QStringList{ QStringLiteral("*.jpg") }, QDir::Files);
+    int removed = 0;
+    for (const QFileInfo& info : files) {
+        if (info.lastModified() < cutoff &&
+            QFile::remove(info.absoluteFilePath())) {
+            ++removed;
+        }
+    }
+    if (removed > 0) {
+        AiLog::info(
+          QStringLiteral("removed stale temp screenshots: %1").arg(removed));
+    }
+}
