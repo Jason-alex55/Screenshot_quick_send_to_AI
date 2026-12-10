@@ -88,6 +88,11 @@ private:
         ResizeTop = 4,
         ResizeBottom = 8,
     };
+    // Width of the grab band along each border, in window pixels. Wider than
+    // the visual padding (m_inset) so the pointer does not have to hunt for a
+    // razor-thin edge; `corner` widens the perpendicular half so diagonal
+    // grabs are as easy as straight ones.
+    int resizeHotZone(bool corner) const;
     int resizeEdgesAt(const QPoint& pos) const;
     void applyResizeCursor(int edges);
     // The soft drop shadow is a graphics effect, i.e. every repaint goes through

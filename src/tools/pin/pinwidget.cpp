@@ -322,25 +322,50 @@ void PinWidget::updateLayoutMetrics()
     }
 }
 
+int PinWidget::resizeHotZone(bool corner) const
+{
+    // The visual padding (m_inset, 6-10 px) is only as thick as the tool
+    // buttons are, which made the border a target the pointer had to hunt for:
+    // the resize cursor only appeared after stopping almost exactly on the
+    // edge. The grab band therefore stops following the padding and reaches
+    // into the picture instead, which is the edge the user actually aims at.
+    const int band = qBound(14, m_inset + 10, 22) + (corner ? 6 : 0);
+    // A small pin still needs a body left to drag, so the band never covers
+    // more than a third of the shorter side.
+    const int limit = qMax(6, qMin(width(), height()) / 3);
+    return qMin(band, limit);
+}
+
 int PinWidget::resizeEdgesAt(const QPoint& pos) const
 {
     if (m_maximized) {
         return ResizeNone;
     }
-    // The hot zone is the transparent padding band around the picture. It is
-    // also where the buttons do NOT sit: those start one inset further in, so
-    // grabbing an edge never fights a button.
-    const int hot = qBound(4, m_inset, 8);
+    // The band overlaps the tool buttons on the top edge. That is deliberate
+    // and harmless: the buttons are child widgets, so they see the pointer
+    // before this window does and keep their own cursor and clicks.
+    const int band = resizeHotZone(false);
+    const int corner = resizeHotZone(true);
     int edges = ResizeNone;
-    if (pos.x() <= hot) {
+    if (pos.x() <= band) {
         edges |= ResizeLeft;
-    } else if (pos.x() >= width() - 1 - hot) {
+    } else if (pos.x() >= width() - 1 - band) {
         edges |= ResizeRight;
     }
-    if (pos.y() <= hot) {
+    if (pos.y() <= band) {
         edges |= ResizeTop;
-    } else if (pos.y() >= height() - 1 - hot) {
+    } else if (pos.y() >= height() - 1 - band) {
         edges |= ResizeBottom;
+    }
+    // Corners get a wider perpendicular half, turning the crossing of the two
+    // strips into a square target instead of a thin L, so the diagonal grab is
+    // as easy to hit as a straight edge.
+    if ((edges & (ResizeTop | ResizeBottom)) != 0) {
+        if (pos.x() <= corner) {
+            edges |= ResizeLeft;
+        } else if (pos.x() >= width() - 1 - corner) {
+            edges |= ResizeRight;
+        }
     }
     return edges;
 }
