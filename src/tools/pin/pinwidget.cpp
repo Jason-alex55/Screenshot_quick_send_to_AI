@@ -1209,6 +1209,11 @@ void PinWidget::applyScreenMetrics()
     m_dpr = dpr;
     if (m_maximized) {
         // A maximized pin has no size of its own: it fills the new monitor.
+        // Same stale-shadow-cache problem as in reassertContentSize().
+        const bool shadow = m_shadowEffect != nullptr;
+        if (shadow) {
+            setShadowEnabled(false);
+        }
         const QRect target = screen->availableGeometry();
         if (geometry() != target) {
             setGeometry(target);
@@ -1216,6 +1221,9 @@ void PinWidget::applyScreenMetrics()
         updateLayoutMetrics();
         applyMaximizedPixmap();
         repositionToolButtons();
+        if (shadow) {
+            setShadowEnabled(true);
+        }
         return;
     }
     if (m_resizing) {
@@ -1238,6 +1246,18 @@ void PinWidget::reassertContentSize()
     // suggested rect in a later message, and that resize must not be adopted as
     // if the user had dragged an edge.
     m_dpiGuard = true;
+    // Drop and rebuild the drop shadow. QGraphicsEffect renders the window into
+    // an offscreen pixmap that is cached at the density the effect was created
+    // with, and that cache is not discarded when the window changes monitor:
+    // the window is then painted from it at the old scale. That is why a pin
+    // carried from a 150% screen to a 100% one showed only its top-left part,
+    // one carried the other way came back at two thirds of its size, and why
+    // starting a new drag - which switches the effect off - appeared to fix it.
+    // Re-creating it is what makes the first paint after the change correct.
+    const bool shadow = m_shadowEffect != nullptr;
+    if (shadow) {
+        setShadowEnabled(false);
+    }
     m_contentSize = m_intendedContent;
     updateLayoutMetrics();
     m_layout->invalidate();
@@ -1253,6 +1273,9 @@ void PinWidget::reassertContentSize()
         setGeometry(QRect(pos(), target));
     }
     repositionToolButtons();
+    if (shadow) {
+        setShadowEnabled(true);
+    }
     QTimer::singleShot(150, this, [this]() { m_dpiGuard = false; });
 }
 
