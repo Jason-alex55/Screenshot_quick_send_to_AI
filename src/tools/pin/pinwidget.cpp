@@ -167,6 +167,7 @@ PinWidget::PinWidget(const QPixmap& pixmap,
     m_source = m_pixmap.toImage();
     m_source.setDevicePixelRatio(1.0);
     m_contentSize = m_pixmap.deviceIndependentSize().toSize();
+    m_intendedContent = m_contentSize;
     m_label->setAlignment(Qt::AlignCenter);
     // The picture is display-only: letting mouse events fall through to the
     // window keeps the edge/corner detection (and its cursor) alive over the
@@ -506,6 +507,9 @@ void PinWidget::finishResize()
     const QSize box(width() - 2 * m_inset, height() - 2 * m_inset);
     if (!box.isEmpty()) {
         m_contentSize = box;
+        // This is the size the user just chose by hand: the one the pin has to
+        // come back to after it is carried to another monitor.
+        m_intendedContent = box;
     }
     renderContent();
     // The wheel zoom is measured against the picture that is on screen now, so
@@ -628,6 +632,7 @@ void PinWidget::toggleMaximize()
         m_maximized = false;
         if (!m_restoreContent.isEmpty()) {
             m_contentSize = m_restoreContent;
+            m_intendedContent = m_restoreContent;
             renderContent();
         }
         // The layout still carries the maximized minimum size at this point
@@ -699,6 +704,16 @@ void PinWidget::resizeEvent(QResizeEvent* event)
     QWidget::resizeEvent(event);
     if (m_maximized) {
         applyMaximizedPixmap();
+    } else if (m_dpiGuard) {
+        // A monitor change is being absorbed. Qt can follow with the monitor's
+        // suggested rect in a later message; that resize is an artefact of the
+        // DPI transition, not a size the user asked for, so it is undone
+        // instead of adopted.
+        const QSize target(m_intendedContent.width() + 2 * m_inset,
+                           m_intendedContent.height() + 2 * m_inset);
+        if (!m_intendedContent.isEmpty() && size() != target) {
+            QTimer::singleShot(0, this, [this]() { reassertContentSize(); });
+        }
     } else if (!m_resizing) {
         // The window is authoritative for the box: anything that resizes it
         // from the outside (adjustSize after a zoom, a programmatic resize)
@@ -749,6 +764,7 @@ void PinWidget::applyZoom()
         return;
     }
     m_contentSize = target;
+    m_intendedContent = target;
     renderContent();
     updateLayoutMetrics();
     m_layout->invalidate();
@@ -1180,9 +1196,64 @@ void PinWidget::applyScreenMetrics()
     // The logical size of the window is intentionally kept: the picture should
     // occupy the same share of the desktop regardless of the monitor's scale.
     // What changes is how many real pixels it is drawn with.
+    //
+    // Keeping it needs re-applying, not just re-rendering. When the window
+    // lands on a monitor with another scale, Windows hands over a suggested
+    // rectangle expressed in *physical* pixels (a ratio conversion plus the
+    // border arithmetic), and Qt applies it. Whatever that rectangle turns out
+    // to be, the logical size is then whatever the conversion produced, and
+    // resizeEvent() would happily adopt it as the box: the picture comes back
+    // smaller, or letterboxed when the two axes rounded differently, until the
+    // next manual resize rebuilds the box from scratch. The size the user chose
+    // is kept separately in m_intendedContent for exactly this moment.
     m_dpr = dpr;
+    if (m_maximized) {
+        // A maximized pin has no size of its own: it fills the new monitor.
+        const QRect target = screen->availableGeometry();
+        if (geometry() != target) {
+            setGeometry(target);
+        }
+        updateLayoutMetrics();
+        applyMaximizedPixmap();
+        repositionToolButtons();
+        return;
+    }
+    if (m_resizing) {
+        // An edge drag owns the size right now, and its deltas are measured in
+        // logical pixels from where the drag started. Re-rendering at the new
+        // density is all that is safe mid-gesture; finishResize() re-reads the
+        // finished box from the window and records it as the intended size.
+        renderContent(true);
+        return;
+    }
+    reassertContentSize();
+}
+
+void PinWidget::reassertContentSize()
+{
+    if (m_intendedContent.isEmpty()) {
+        return;
+    }
+    // Held until this transition has settled: Qt can deliver the monitor's
+    // suggested rect in a later message, and that resize must not be adopted as
+    // if the user had dragged an edge.
+    m_dpiGuard = true;
+    m_contentSize = m_intendedContent;
+    updateLayoutMetrics();
+    m_layout->invalidate();
+    m_layout->activate();
+    // Render first: the label's pixmap is what the layout measures, so the
+    // window has to be sized after the picture is the right size again.
     renderContent();
+    const QSize target(m_contentSize.width() + 2 * m_inset,
+                       m_contentSize.height() + 2 * m_inset);
+    if (size() != target) {
+        // Only the size is re-applied; where the window landed (the position
+        // Qt/Windows chose for the new monitor) is left alone.
+        setGeometry(QRect(pos(), target));
+    }
     repositionToolButtons();
+    QTimer::singleShot(150, this, [this]() { m_dpiGuard = false; });
 }
 
 void PinWidget::showEvent(QShowEvent* event)

@@ -63,6 +63,11 @@ private:
     QScreen* screenForWindow() const;
     void trackScreen();
     void applyScreenMetrics();
+    // Re-applies the size the user gave the pin (m_intendedContent) after the
+    // window crossed to a monitor with another scale factor. Windows' suggested
+    // rect preserves physical pixels, so the logical size changes by the ratio
+    // and the picture came back smaller or letterboxed.
+    void reassertContentSize();
 
     // Draws the picture for the current monitor density. The source image is
     // kept at full resolution, so every screen gets a native-pixel copy instead
@@ -182,12 +187,18 @@ private:
     // Layout, in logical (DPI-independent) pixels.
     QSize m_contentSize;      // the box the picture lives in (window minus padding)
     QSize m_pictureSize;      // fitted picture inside that box (ratio kept)
+    // The box the user chose. m_contentSize follows the window and is rewritten
+    // by every resizeQt performs, including the one a monitor change triggers;
+    // this one only changes when the user resizes, zooms or restores, so it is
+    // the size the pin returns to after crossing screens.
+    QSize m_intendedContent;
     qreal m_dpr{ 1 };         // density of the monitor that owns the window
     int m_inset{ 7 };         // padding between picture and window edge
     int m_buttonSize{ 22 };
     int m_iconSize{ 0 };      // glyph size inside a button, 0 = not rendered yet
     QPointer<QScreen> m_trackedScreen;
     bool m_screenSignalConnected{ false };
+    bool m_dpiGuard{ false }; // a monitor change is being absorbed
 
 private slots:
     void showContextMenu(const QPoint& pos);
