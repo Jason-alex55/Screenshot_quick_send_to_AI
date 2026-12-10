@@ -148,6 +148,10 @@ protected:
 private:
     void createController();
     void resizeController();
+    // Keeps the rasterisation scale and the controller bounds derived from the
+    // same number. See the definition for why they must not be taken from two
+    // different sources.
+    void syncRasterScale(qreal scale);
     bool isAllowedInjectionTarget() const;
     void setFileInputFiles(const QString& filePath,
                            const QString& nodeId);
@@ -164,6 +168,13 @@ private:
     QString m_pendingUrl;
     QString m_expectedHost;        // host of the URL passed to navigate()
     bool m_repaintPending = false; // coalesce repeated forceRepaint() calls
+    // Density the controller is currently configured for. Bounds are in
+    // physical pixels and must be computed with exactly this value, never with
+    // the widget's own devicePixelRatioF(): the two are updated at different
+    // moments during a monitor change and mixing them makes the page render at
+    // the wrong scale (the "AI window proportions look wrong, fixed by
+    // resizing" bug). 0 means "not established yet".
+    qreal m_rasterScale = 0.0;
     Microsoft::WRL::ComPtr<ICoreWebView2Environment> m_environment;
     Microsoft::WRL::ComPtr<ICoreWebView2Controller> m_controller;
     Microsoft::WRL::ComPtr<ICoreWebView2> m_webView;

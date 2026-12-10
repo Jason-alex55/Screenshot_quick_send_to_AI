@@ -255,6 +255,12 @@ private:
 
     void saveGeometry();
     void restoreGeometry();
+    // Remembers the size the user last settled on, so the next start opens with
+    // that shape instead of a hard-coded default. Called when a border drag
+    // ends - waiting for closeEvent() was not enough: the window is normally
+    // parked, not closed, and a process that exits from the tray never saves.
+    void persistSize();
+    QSize storedSize() const;
     // Re-rasterise every WebView2 surface when the monitor that owns this
     // window changes density. Ownership is decided by the window body, so a
     // window straddling a monitor border does not flip back and forth.

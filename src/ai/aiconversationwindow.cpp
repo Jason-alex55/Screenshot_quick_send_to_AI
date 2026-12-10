@@ -46,6 +46,15 @@
 
 namespace {
 constexpr auto kGeometryKey = "conversationWindow/geometry";
+constexpr auto kSizeKey = "conversationWindow/size";
+
+// Opening size when nothing has been stored yet. Taken from the size the
+// window was actually being used at (396x658 logical pixels, read back from the
+// stored geometry); the old 420x520 opened visibly narrower than the user's
+// habit. A settled size is stored under kSizeKey, so this is only the first-run
+// fallback.
+constexpr int kDefaultWindowWidth = 396;
+constexpr int kDefaultWindowHeight = 658;
 
 // Frameless window: the border band (kWindowMargin + kCornerRadius wide on
 // the left, right and bottom) acts as the resize border. It has to stay free
@@ -235,9 +244,14 @@ AiConversationWindow::AiConversationWindow(QWidget* parent)
     if (!m_opaqueFrame) {
         setAttribute(Qt::WA_TranslucentBackground, true);
     }
-    // Back to the original 420x520 default; a fresh install only gets it
-    // centred instead of opening in the corner.
-    const QSize defaultSize(420, 520);
+    // Size is a user preference: the last settled size wins, the constant is
+    // only the first-run fallback. Position is not - placeBeside() decides it
+    // for every capture, and restoreGeometry() overrides it when it exists.
+    QSize defaultSize = storedSize();
+    if (defaultSize.isEmpty()) {
+        defaultSize = QSize(kDefaultWindowWidth, kDefaultWindowHeight);
+    }
+    defaultSize = defaultSize.expandedTo(QSize(kMinWindowWidth, kMinWindowHeight));
     resize(defaultSize);
     QScreen* primaryScreen = QGuiApplication::primaryScreen();
     if (primaryScreen != nullptr) {
@@ -414,6 +428,10 @@ void AiConversationWindow::toggleMaximize()
         m_maximized = false;
         if (m_restoreGeometry.isValid()) {
             setGeometry(m_restoreGeometry);
+            // Back to the size the window had before maximizing; that is a
+            // size the user chose, so it becomes the stored default again
+            // (saveGeometry() alone only ran on close, which never happens).
+            persistSize();
         }
     }
     updateCardMargins();
@@ -1829,6 +1847,8 @@ void AiConversationWindow::endResize()
     }
     m_resizeEdges = ResizeNone;
     applyResizeCursor(resizeEdgesAt(mapFromGlobal(QCursor::pos())));
+    // The user just chose this size: store it as the default for next start.
+    persistSize();
     // Dragging the left or top edge moved the top-level window: WebView2 only
     // learns about that through an explicit notification (see INVARIANTS.md -
     // skipping it leaves the page compositing for the old screen position).
@@ -2023,6 +2043,23 @@ void AiConversationWindow::saveGeometry()
     settings.setValue(QString::fromLatin1(kGeometryKey), QWidget::saveGeometry());
 }
 
+void AiConversationWindow::persistSize()
+{
+    // Neither of these is a size the user picked: a maximized window fills the
+    // monitor, and a parked one is off the desktop.
+    if (m_maximized || m_parked) {
+        return;
+    }
+    QSettings settings(ConfigHandler().configFilePath(), QSettings::IniFormat);
+    settings.setValue(QString::fromLatin1(kSizeKey), size());
+}
+
+QSize AiConversationWindow::storedSize() const
+{
+    QSettings settings(ConfigHandler().configFilePath(), QSettings::IniFormat);
+    return settings.value(QString::fromLatin1(kSizeKey)).toSize();
+}
+
 void AiConversationWindow::restoreGeometry()
 {
     QSettings settings(ConfigHandler().configFilePath(), QSettings::IniFormat);
@@ -2045,4 +2082,7 @@ void AiConversationWindow::restoreGeometry()
         resize(qMax(kMinWindowWidth, int(width() * ratio)),
                qMax(kMinWindowHeight, int(height() * ratio)));
     }
+    // Whatever came out of the stored geometry is the size in use from now on;
+    // record it so a lost/absent geometry entry still opens at this shape.
+    persistSize();
 }

@@ -840,6 +840,37 @@ void WebView2Host::autoSend()
     (*step)(kPolls);
 }
 
+void WebView2Host::syncRasterScale(qreal scale)
+{
+    if (scale <= 0.0) {
+        return;
+    }
+    if (m_rasterScale > 0.0 && qFuzzyCompare(scale, m_rasterScale)) {
+        return;
+    }
+    m_rasterScale = scale;
+    // The widget DPR is logged next to it on purpose: when they differ, the
+    // window is in the middle of a monitor change and any bounds computed from
+    // the widget value would have been wrong.
+    AiLog::info(QStringLiteral("raster scale %1 (widget dpr %2) size=%3x%4 [%5]")
+                  .arg(scale, 0, 'f', 3)
+                  .arg(devicePixelRatioF(), 0, 'f', 3)
+                  .arg(width())
+                  .arg(height())
+                  .arg(m_userDataFolder.section(QLatin1Char('/'), -1)));
+    Microsoft::WRL::ComPtr<ICoreWebView2Controller3> controller3;
+    if (SUCCEEDED(m_controller.As(&controller3)) && controller3) {
+        // The parent is a frameless Qt window whose density Qt reports
+        // exactly; letting WebView2 also guess from the monitor it believes it
+        // is on makes the two disagree right after a monitor switch.
+        controller3->put_ShouldDetectMonitorScaleChanges(FALSE);
+        controller3->put_RasterizationScale(scale);
+    } else {
+        AiLog::warn(QStringLiteral(
+          "dpi change: ICoreWebView2Controller3 unavailable, bounds only"));
+    }
+}
+
 void WebView2Host::resizeController()
 {
     if (m_controller) {
@@ -850,7 +881,24 @@ void WebView2Host::resizeController()
         if (!isVisible()) {
             return;
         }
-        const QSize sz = size() * devicePixelRatioF();
+        // The bounds below are physical pixels, so they have to be produced
+        // with the same density the controller is configured for. The widget's
+        // own DPR is NOT that number: during a monitor change Qt updates the
+        // screen first and the widget later, and updateScreenDpi() calls
+        // applyDpiChange() with the screen value - which sets the rasterisation
+        // scale to the new density while devicePixelRatioF() still returns the
+        // old one. Bounds computed from the stale value then disagree with the
+        // scale, the page is drawn too large or too small, and only the next
+        // resize re-derives bounds and repairs it.
+        //
+        // Using m_rasterScale here makes every path self-consistent, and the
+        // check below also repairs the opposite order: if the widget's DPR has
+        // moved ahead of the configured scale, follow it.
+        const qreal dpr = devicePixelRatioF();
+        if (m_rasterScale <= 0.0 || !qFuzzyCompare(dpr, m_rasterScale)) {
+            syncRasterScale(dpr);
+        }
+        const QSize sz = size() * m_rasterScale;
         // QTabWidget shrinks an inactive page to ~100x30. Ignore any
         // degenerate geometry regardless of whether hide() or resize() came
         // first, so the controller never renders into a tiny box.
@@ -914,17 +962,7 @@ void WebView2Host::applyDpiChange(qreal scale)
     // Both live on ICoreWebView2Controller3 (runtime 1.0.774+). On an older
     // runtime nothing is lost: the bounds are still recomputed below, and the
     // page keeps the scale it had.
-    Microsoft::WRL::ComPtr<ICoreWebView2Controller3> controller3;
-    if (SUCCEEDED(m_controller.As(&controller3)) && controller3) {
-        // The parent is a frameless Qt window whose density Qt reports
-        // exactly; letting WebView2 also guess from the monitor it believes it
-        // is on makes the two disagree right after a monitor switch.
-        controller3->put_ShouldDetectMonitorScaleChanges(FALSE);
-        controller3->put_RasterizationScale(scale);
-    } else {
-        AiLog::warn(QStringLiteral(
-          "dpi change: ICoreWebView2Controller3 unavailable, bounds only"));
-    }
+    syncRasterScale(scale);
     resizeController();
     // Moving a window across monitors is also a move as far as WebView2's
     // occlusion/composition bookkeeping is concerned.
@@ -1001,7 +1039,9 @@ void WebView2Host::forceRepaint()
     if (!m_controller || !isVisible() || m_repaintPending) {
         return;
     }
-    const QSize sz = size() * devicePixelRatioF();
+    // Same density the bounds were last derived with; see resizeController().
+    const qreal scale = m_rasterScale > 0.0 ? m_rasterScale : devicePixelRatioF();
+    const QSize sz = size() * scale;
     const int w = std::max(2, sz.width());
     const int h = std::max(2, sz.height());
     AiLog::debug(QStringLiteral("forceRepaint [%1]: %2x%3")
