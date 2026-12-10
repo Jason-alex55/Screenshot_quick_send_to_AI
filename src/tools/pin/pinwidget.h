@@ -68,10 +68,6 @@ private:
     // rect preserves physical pixels, so the logical size changes by the ratio
     // and the picture came back smaller or letterboxed.
     void reassertContentSize();
-    // Diagnostic: dumps every value that decides what the pin paints (window
-    // DPR, Qt's DPR, geometry, content/picture sizes, label pixmap) into
-    // <AppLocalData>/logs/pin-dpi.log. Only active with AISHOT_PIN_DPI set.
-    void logSurfaceState(const char* where) const;
 
     // Draws the picture for the current monitor density. The source image is
     // kept at full resolution, so every screen gets a native-pixel copy instead

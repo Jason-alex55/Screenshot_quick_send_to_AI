@@ -107,7 +107,12 @@ signals:
     void colorChanged(const QColor& c);
     void toolSizeChanged(int size);
     void selectionCommitted(const QImage& image);
-    void aiSearchRequested(const QImage& image);
+    // `selection` is the box the user picked, in global logical pixels: the AI
+    // window is placed beside it. It has to travel with the signal - the cached
+    // "last region" is only written when a capture completes, is stored in
+    // device pixels, and is empty on the very first run, so it described a
+    // previous selection (or none) instead of this one.
+    void aiSearchRequested(const QImage& image, const QRect& selection);
     // AIShot: the user aborted with Escape. Emitted right before close() so
     // the owner can dismiss the AI chat window instead of restoring it.
     void captureCancelled();

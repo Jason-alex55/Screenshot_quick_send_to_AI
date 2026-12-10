@@ -1144,9 +1144,9 @@ CaptureWidget* Flameshot::gui(const CaptureRequest& req)
         connect(m_captureWindow,
                 &CaptureWidget::aiSearchRequested,
                 this,
-                [this](const QImage& image) {
+                [this](const QImage& image, const QRect& selection) {
                     if (m_aiSession) {
-                        m_aiSession->submitScreenshot(image, getLastRegion());
+                        m_aiSession->submitScreenshot(image, selection);
                     }
                 });
         // The overlay follows the monitor under the cursor until a selection

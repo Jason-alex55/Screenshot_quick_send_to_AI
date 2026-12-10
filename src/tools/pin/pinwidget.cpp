@@ -723,7 +723,6 @@ void PinWidget::resizeEvent(QResizeEvent* event)
             repositionToolButtons();
             return;
         }
-        logSurfaceState("resize(guarded)");
         const QSize target(m_intendedContent.width() + 2 * m_inset,
                            m_intendedContent.height() + 2 * m_inset);
         if (!m_intendedContent.isEmpty() && size() != target &&
@@ -736,7 +735,6 @@ void PinWidget::resizeEvent(QResizeEvent* event)
         // must not leave the picture drawn for an older box.
         const QSize box(width() - 2 * m_inset, height() - 2 * m_inset);
         if (!box.isEmpty() && box != m_contentSize) {
-            logSurfaceState("resize(adopt)");
             m_contentSize = box;
             renderContent();
         }
@@ -927,7 +925,6 @@ void PinWidget::beginDrag(const QPoint& cursor)
         RopeWindow::instance()->applySettings();
     }
     m_dragging = true;
-    logSurfaceState("drag(begin)");
     m_dragDistance = 0;
     m_ropeDropReady = false;
     m_dragStartCursor = cursor;
@@ -1009,7 +1006,6 @@ void PinWidget::finishDrag(const QPoint& cursor)
     m_dragging = false;
     m_ropeDropReady = false;
     setShadowEnabled(true);
-    logSurfaceState("drag(pressed off->shadow on)");
 
     RopeDragGhost* ghost = RopeDragGhost::instance();
     if (!ghost->isActive()) {
@@ -1040,7 +1036,6 @@ void PinWidget::finishDrag(const QPoint& cursor)
         move(m_dragTargetTopLeft);
     }
     setWindowOpacity(m_opacity);
-    logSurfaceState("drag(end)");
 }
 
 void PinWidget::hangOnRopeAt(const QRect& from)
@@ -1213,7 +1208,6 @@ void PinWidget::applyScreenMetrics()
     if (qFuzzyCompare(dpr, m_dpr)) {
         return;
     }
-    logSurfaceState("dpr(before)");
     // Budget for the settling passes below. A monitor change can legitimately
     // need one or two extra rounds (the platform's suggested rect can arrive a
     // message later), but an unbounded chain of them is a feedback loop that
@@ -1243,7 +1237,6 @@ void PinWidget::applyScreenMetrics()
         updateLayoutMetrics();
         applyMaximizedPixmap();
         repositionToolButtons();
-        logSurfaceState("dpr(after,max)");
         return;
     }
     if (m_resizing) {
@@ -1252,11 +1245,9 @@ void PinWidget::applyScreenMetrics()
         // density is all that is safe mid-gesture; finishResize() re-reads the
         // finished box from the window and records it as the intended size.
         renderContent(true);
-        logSurfaceState("dpr(after,resizing)");
         return;
     }
     reassertContentSize();
-    logSurfaceState("dpr(after)");
 }
 
 void PinWidget::reassertContentSize()
@@ -1264,7 +1255,6 @@ void PinWidget::reassertContentSize()
     if (m_intendedContent.isEmpty()) {
         return;
     }
-    logSurfaceState("reassert(in)");
     ++m_dpiReasserts;
     // Held until this transition has settled: Qt can deliver the monitor's
     // suggested rect in a later message, and that resize must not be adopted as
@@ -1298,93 +1288,6 @@ void PinWidget::reassertContentSize()
     m_surfaceNudge = false;
     repositionToolButtons();
     QTimer::singleShot(150, this, [this]() { m_dpiGuard = false; });
-    logSurfaceState("reassert(out)");
-}
-
-void PinWidget::logSurfaceState(const char* where) const
-{
-    // A monitor-change bug cannot be reasoned about from a single machine with
-    // one monitor. Every value that decides what the pin actually paints is
-    // dumped instead, so a mis-scaled picture can be traced to the one that
-    // disagrees with the rest. Only transition points write here - a monitor
-    // change, a resize that is being adopted, the ends of a drag - so the file
-    // stays small; it is capped anyway.
-    const QString dir = QStandardPaths::writableLocation(
-                          QStandardPaths::AppLocalDataLocation) +
-                        QStringLiteral("/logs");
-    QDir().mkpath(dir);
-    QFile file(dir + QStringLiteral("/pin-dpi.log"));
-    if (!file.open(QIODevice::WriteOnly | QIODevice::Append)) {
-        return;
-    }
-    // A forgotten run must not grow this without bound.
-    if (file.size() > 200 * 1024) {
-        file.close();
-        if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
-            return;
-        }
-    }
-    const QWindow* handle = windowHandle();
-    QScreen* owner = screenForWindow();
-    const QPixmap pixmap =
-      m_label != nullptr ? m_label->pixmap(Qt::ReturnByValue) : QPixmap();
-    const QSize labelSize = m_label != nullptr ? m_label->size() : QSize();
-    const QRect geo = geometry();
-    QString line;
-    line += QDateTime::currentDateTime().toString(QStringLiteral("HH:mm:ss.zzz"));
-    line += QLatin1Char(' ') + QLatin1String(where);
-    line += QStringLiteral(" | dpr win=%1 scr=%2 my=%3")
-              .arg(handle != nullptr ? double(handle->devicePixelRatio()) : -1.0,
-                   0,
-                   'g',
-                   3)
-              .arg(owner != nullptr ? double(owner->devicePixelRatio()) : -1.0,
-                   0,
-                   'g',
-                   3)
-              .arg(m_dpr, 0, 'g', 3);
-    line += QStringLiteral(" scr=%1")
-              .arg(owner != nullptr ? owner->name() : QStringLiteral("?"));
-#ifdef Q_OS_WIN
-    if (const HWND native = reinterpret_cast<HWND>(const_cast<PinWidget*>(this)->winId());
-        native != nullptr) {
-        RECT rect{};
-        if (GetWindowRect(native, &rect)) {
-            line += QStringLiteral(" | native %1x%2 px")
-                      .arg(rect.right - rect.left)
-                      .arg(rect.bottom - rect.top);
-        }
-    }
-#endif
-    line += QStringLiteral(" | geo %1,%2 %3x%4")
-              .arg(geo.x())
-              .arg(geo.y())
-              .arg(geo.width())
-              .arg(geo.height());
-    line += QStringLiteral(" | content %1x%2 intended %3x%4 pic %5x%6")
-              .arg(m_contentSize.width())
-              .arg(m_contentSize.height())
-              .arg(m_intendedContent.width())
-              .arg(m_intendedContent.height())
-              .arg(m_pictureSize.width())
-              .arg(m_pictureSize.height());
-    line += QStringLiteral(" | label %1x%2 pix %3x%4 pixDpr=%5 dip %6x%7")
-              .arg(labelSize.width())
-              .arg(labelSize.height())
-              .arg(pixmap.width())
-              .arg(pixmap.height())
-              .arg(pixmap.devicePixelRatio(), 0, 'g', 3)
-              .arg(qRound(pixmap.deviceIndependentSize().width()))
-              .arg(qRound(pixmap.deviceIndependentSize().height()));
-    line += QStringLiteral(" | max=%1 drag=%2 resize=%3 guard=%4 shadow=%5")
-              .arg(m_maximized ? 1 : 0)
-              .arg(m_dragging ? 1 : 0)
-              .arg(m_resizing ? 1 : 0)
-              .arg(m_dpiGuard ? 1 : 0)
-              .arg(m_shadowEffect != nullptr ? 1 : 0);
-    line += QLatin1Char('\n');
-    file.write(line.toUtf8());
-    file.close();
 }
 
 void PinWidget::showEvent(QShowEvent* event)

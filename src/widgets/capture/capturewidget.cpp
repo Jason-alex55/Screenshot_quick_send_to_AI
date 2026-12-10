@@ -1897,7 +1897,18 @@ void CaptureWidget::handleToolSignal(CaptureTool::Request r)
             // was selected. Do NOT close() here - a leftover overlay no longer
             // swallows the shortcut, because Flameshot::gui() replaces it with
             // a fresh capture on the next Alt+A (INVARIANTS §2.5).
-            emit aiSearchRequested(editedSelectionImage());
+            {
+                // The window opens next to what was just selected, so the
+                // selection has to be handed over with the shot: m_selection
+                // lives in this overlay's coordinates, mapToGlobal() turns it
+                // into the global logical space the window manager uses.
+                QRect selected;
+                if (m_selection != nullptr) {
+                    const QRect local = m_selection->geometry();
+                    selected = QRect(mapToGlobal(local.topLeft()), local.size());
+                }
+                emit aiSearchRequested(editedSelectionImage(), selected);
+            }
             break;
         case CaptureTool::REQ_ADD_CHILD_WIDGET:
             if (!m_activeTool) {
