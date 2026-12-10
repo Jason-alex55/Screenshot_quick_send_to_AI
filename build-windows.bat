@@ -15,14 +15,19 @@ if not exist "%QT_PREFIX%\lib\cmake\Qt6\Qt6Config.cmake" (
     exit /b 1
 )
 
-set "CMAKE=cmake"
+rem Prefer the CMake that ships with VS Build Tools: it is the version the
+rem project is known to build with (3.31). A newer CMake from PATH (4.x) rejects
+rem FetchContent_Populate(name) in CMakeLists.txt under policy CMP0169.
+set "CMAKE=C:\Program Files\Microsoft Visual Studio\2022\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe"
+if not exist "%CMAKE%" set "CMAKE=cmake"
 where cmake >nul 2>nul
-if errorlevel 1 (
-    set "CMAKE=C:\Program Files\Microsoft Visual Studio\2022\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe"
-    if not exist "%CMAKE%" (
-        echo [ERROR] cmake not found in PATH nor in the VS Build Tools tree.
-        exit /b 1
-    )
+if errorlevel 1 if "%CMAKE%"=="cmake" (
+    echo [ERROR] cmake not found: neither in the VS Build Tools tree nor in PATH.
+    exit /b 1
+)
+if not exist "%CMAKE%" if "%CMAKE%"=="cmake" (
+    echo [ERROR] cmake not found.
+    exit /b 1
 )
 
 rem The VS generator does not need vcvars, but it does need the MSVC toolset.
