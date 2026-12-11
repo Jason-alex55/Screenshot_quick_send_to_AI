@@ -681,6 +681,13 @@ static int runPinDpiTest()
                             .arg(rectText(seen), rectText(promisedMarkers))
                             .arg(content.blueFill, 0, 'f', 2)
                             .arg(content.redQuadrants);
+            // With tracing on, keep every capture: the report says the numbers
+            // are right, and the PNGs let a human check the same states.
+            if (!grab.isNull() && qEnvironmentVariableIsSet("AISHOT_PIN_TRACE")) {
+                grab.save(QDir::tempPath() +
+                          QStringLiteral("/aishot-pin-shot-%1.png")
+                            .arg(++(*savedGrabs), 2, 10, QLatin1Char('0')));
+            }
             if (!contentOk && !grab.isNull()) {
                 const QString file =
                   QDir::tempPath() +
