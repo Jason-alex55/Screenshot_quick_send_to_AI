@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <QElapsedTimer>
 #include <QImage>
 #include <QPixmap>
 #include <QPointer>
@@ -72,8 +73,19 @@ private:
     // Applies the logical size the user chose (m_intendedContent) to the window.
     // Idempotent: returning the same geometry is a no-op, so the platform's
     // suggested rectangle for a new monitor is corrected exactly once and can
-    // never start a resize/DPI feedback loop.
-    void applyIntendedSize();
+    // never start a resize/DPI feedback loop. `observed` is the size the resize
+    // event announced, which is not always what geometry() already reports.
+    void applyIntendedSize(const QSize& observed = QSize());
+    // The window size the user's box implies, or an empty size when nothing has
+    // been chosen yet.
+    QSize intendedWindowSize() const;
+
+    // Diagnostic trace of everything that decides what the user sees: window
+    // geometry, client area, label box, the rectangle the picture is drawn in,
+    // the pixmap the label holds (and its own DPR), the densities Qt and Windows
+    // report, and who last wrote the size. Silent unless AISHOT_PIN_TRACE is
+    // set, and it never changes geometry itself.
+    void trace(const QString& where) const;
 
     // Draws the picture for the current monitor density. The source image is
     // kept at full resolution, so every screen gets a native-pixel copy instead
@@ -212,6 +224,16 @@ private:
     // back as a resizeEvent, and without the latch a window manager that
     // refuses the requested size would turn the correction into a loop.
     bool m_fixingSize{ false };
+    // Corrections applied in the current burst. A platform that keeps refusing
+    // would otherwise ping-pong forever; the count is scoped to a burst (see
+    // applyIntendedSize), never to the lifetime of the window, because every
+    // monitor crossing legitimately needs a few corrections.
+    int m_sizeCorrections{ 0 };
+    QElapsedTimer m_lastSizeCorrection;
+    // Last code path that asked for a window size, for the trace: the trace is
+    // only useful if it names the first writer of a wrong size, not just the
+    // value.
+    const char* m_sizeWriter{ "platform" };
 
 private slots:
     void showContextMenu(const QPoint& pos);

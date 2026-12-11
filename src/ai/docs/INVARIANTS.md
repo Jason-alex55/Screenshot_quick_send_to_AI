@@ -496,9 +496,15 @@ round 3: close（双双 LOW）→ re-open（NORMAL）→ restoreSurface ×2 → 
 
 | 位置 | 现状 | 不能改成 | 破坏后症状 |
 |---|---|---|---|
-| 归属屏判定 | 两个窗口都用**窗口主体中心**（`frameGeometry().center()`）调 `QGuiApplication::screenAt()`，取不到再退回 `windowHandle()->screen()` | 用光标位置 / 窗口左上角 / 窗口矩形是否相交 | 窗口骑在两屏交界时 DPR 反复翻转，拖动过程中画面来回缩放抖动 |
+| 归属屏判定 | **原生窗口自己的屏**：`windowHandle()->screen()`，取不到才退回 `screenAt(中心)`；AI 窗口同理 | 用窗口中心 / 光标位置 / 窗口矩形是否相交（2026-12-11 之前用的中心，已废） | 中心点随窗口尺寸变化，尺寸又被归属屏的 DPR 决定，两者互相喂养：跨屏拖动时尺寸来回跳、骑在交界上直接卡死 |
 | `PinWidget` 渲染 | 保留**原图** `m_source`（DPR 归 1）；`renderContent()` 按 `m_contentSize × 当前屏 DPR` 重采样并 `setDevicePixelRatio()`，逻辑尺寸不变 | 把已经缩过的 pixmap 再缩放（`m_pixmap` 只用于保存/复制/入绳） | 跨屏后图变糊、越缩越糊 |
 | `PinWidget` 尺寸 | 布局全部由 `uiUnit()` 派生（内容短边的 4.4%，夹在 18–30 逻辑像素），图标按 2× 渲染 + DPR 2 | 固定像素的边距/按钮（22px 时代） | 大图钉的按钮过小、小图钉被按钮盖满 |
+| `PinWidget` 尺寸权威（2026-12-11） | `m_intendedContent` 是唯一权威。`resizeEvent` 用 **`event->size()`**（不是 `geometry()`，Qt 送 resize 事件时 `geometry()` 可能还是旧值）与 `intendedWindowSize()` 比较，任何平台 resize（**包括拖动过程中的**）立刻 `applyIntendedSize(event->size())` 断言回来 | 手势中拒绝修正（旧行为）；用 `size()`/`width()` 判断 | 平台把 WM_DPICHANGED 的建议矩形（物理像素）当成逻辑尺寸：200%→100% 时窗口一下子变成两倍逻辑大小、图在中间缩成一小块，松手后再也不会回来（只能靠下一次拖动"恢复"） |
+| `PinWidget` 松手采纳显示器 | `finishDrag()` **两条路径**都 `trackScreen()`：挂绳分支和"纯移动"分支（`!ghost->isActive()`）都要 | 纯移动分支 early-return（旧行为） | 拖动中 `applyScreenMetrics()` 按设计让位，松手又不补，`m_dpr` 永远停在上一个屏：图按旧密度栅格化、尺寸停留在平台给的错值 |
+| `PinWidget` 渲染密度 | `m_dpr` 必须等于当前屏 `devicePixelRatio()`；label 持有的 pixmap `devicePixelRatio()` 必须等于 `m_dpr`（自检直接断言 `pmDpr == dpr`） | 用 `m_pixmap` 自己的 DPR / 只改窗口不改图 | 跨屏后图变成 2× 或 ½ 尺寸（QLabel 按 pixmap 的 `deviceIndependentSize()` 画，比例一错就是"只看得到左上角"或"图缩小了"） |
+| `PinWidget` 最大化还原 | 还原分支里 `updateLayoutMetrics()` 必须在 `setGeometry(m_restoreGeometry)` **之前**（内边距由内容盒派生，最大化时是另一套值） | 先 `setGeometry` 再算布局（旧顺序） | 每往返一次宽高各长 4 逻辑像素，反复最大化/还原尺寸越来越大 |
+| `PinWidget` 修正预算 | `m_sizeCorrections` 按 **250ms 突发窗口**计数（超过 8 次放弃），平静后自动清零 | 全生命周期计数器 | 几次跨屏之后引脚"放弃防守"，某一趟的错尺寸就留下来了 |
+| `PinWidget` 诊断通道 | `AISHOT_PIN_TRACE=1` → `%TEMP%\aishot-pin-trace.txt`（每次 resize/move/DPR/render/paint 一行：hwnd、屏 DPR、Qt DPR、`GetDpiForWindow`、geom/contents、box/intended/picture/inset、label 几何与 pixmap DPR/sizeHint、`m_dpr`、最后一个尺寸写入者）；`AIShot.exe --pin-dpi-test` 驱动真实 20 次往返 + 滚轮 + 拖边 + 骑边界，并用 GDI 抓屏比对四个红色角标的位置/覆盖率 | 只在肉眼确认"看起来正常"；用 `grab()` 代替抓屏（`grab()` 不过合成器、也不含阴影层） | 之前正因为只比窗口几何，所以 `24/24 通过` 而用户看到的是错的图 |
 | `PinWidget` 初始位置 | 传入的 `geometry` 是**设备像素**（截图选区同时是裁图矩形），按光标所在屏的原点换算成逻辑坐标：`(x-origin)/dpr+origin` | 直接当逻辑坐标用（2026-12-09 一度改错，150% 屏上整体偏移） | 钉出来的窗口不在选区上 |
 | `PinWidget` 四边缩放 | 内边距带（`qBound(4, m_inset, 8)` px）命中边或角即 `beginResize()`：**只动被拖的那条边**（拖右/左只改宽，拖上/下只改高），对面那条边不动 | 比例锁定式缩放（拖一边另一条跟着变，2026-12-09 第一版，用户否掉）；自由拉伸图片；`startSystemResize()` | 比例锁定很怪（只想要宽变化，高却变了）；拉伸把截图拉变形；原生循环独占几何，中途无法重排图片 |
 | `PinWidget` 内缩留白 | `renderContent()` 用 `KeepAspectRatio` 把图装进内容盒，图与盒等比不一致时留白（`paintEvent` 填白 + 黑细线画在**图片**矩形上，不是盒子矩形） | 让图填满盒子（`IgnoreAspectRatio`）；留白不画（窗口是半透明的，会透出桌面） | 前者把截图拉变形；后者留白处是"洞"，看见壁纸 |

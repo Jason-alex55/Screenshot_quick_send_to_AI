@@ -34,6 +34,8 @@
 #include <QApplication>
 #include <QDir>
 #include <QEventLoop>
+#include <QImage>
+#include <QLabel>
 #include <QMouseEvent>
 #include <QScreen>
 #include <QWheelEvent>
@@ -268,6 +270,158 @@ static void enablePerMonitorDpiAwareness()
 #endif
 }
 
+// ---------------------------------------------------------------------------
+// Ground truth for the pinned picture: what is actually on screen.
+//
+// The previous check only compared window geometry, which is exactly how a
+// wrong picture passed as "OK": the window was the right size, the pixels
+// inside it were not. This grabs the window's pixels with GDI (physical
+// coordinates - the process is per-monitor DPI aware, so GetWindowRect already
+// speaks them) and looks for the test picture's own markers.
+// ---------------------------------------------------------------------------
+#ifdef Q_OS_WIN
+static QImage grabDesktopRect(const QRect& rect)
+{
+    if (rect.width() <= 0 || rect.height() <= 0) {
+        return QImage();
+    }
+    HDC screenDc = ::GetDC(nullptr);
+    if (screenDc == nullptr) {
+        return QImage();
+    }
+    HDC memoryDc = ::CreateCompatibleDC(screenDc);
+    HBITMAP bitmap =
+      ::CreateCompatibleBitmap(screenDc, rect.width(), rect.height());
+    QImage image;
+    if (memoryDc != nullptr && bitmap != nullptr) {
+        HGDIOBJ previous = ::SelectObject(memoryDc, bitmap);
+        ::BitBlt(memoryDc,
+                 0,
+                 0,
+                 rect.width(),
+                 rect.height(),
+                 screenDc,
+                 rect.left(),
+                 rect.top(),
+                 SRCCOPY | CAPTUREBLT);
+        image = QImage(rect.width(), rect.height(), QImage::Format_RGB32);
+        BITMAPINFO info{};
+        info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+        info.bmiHeader.biWidth = rect.width();
+        info.bmiHeader.biHeight = -rect.height(); // top-down rows
+        info.bmiHeader.biPlanes = 1;
+        info.bmiHeader.biBitCount = 32;
+        info.bmiHeader.biCompression = BI_RGB;
+        if (::GetDIBits(memoryDc,
+                        bitmap,
+                        0,
+                        rect.height(),
+                        image.bits(),
+                        &info,
+                        DIB_RGB_COLORS) == 0) {
+            image = QImage();
+        }
+        ::SelectObject(memoryDc, previous);
+    }
+    if (bitmap != nullptr) {
+        ::DeleteObject(bitmap);
+    }
+    if (memoryDc != nullptr) {
+        ::DeleteDC(memoryDc);
+    }
+    ::ReleaseDC(nullptr, screenDc);
+    return image;
+}
+#endif
+
+// The test picture is a solid blue frame with a red square in each corner: a
+// clipped or wrongly scaled copy shows up immediately, because one of the four
+// markers is missing or sits outside the rectangle the box promises.
+static inline bool isMarkerRed(QRgb c)
+{
+    return qRed(c) > 140 && qGreen(c) < 100 && qBlue(c) < 100;
+}
+
+static inline bool isPictureBlue(QRgb c)
+{
+    // The test picture's exact fill (38, 92, 160). A loose "anything bluish"
+    // test also matches the desktop wallpaper and the taskbar, which are
+    // visible through the window's translucent padding.
+    return qAbs(qRed(c) - 38) < 16 && qAbs(qGreen(c) - 92) < 16 &&
+           qAbs(qBlue(c) - 160) < 16;
+}
+
+// Compact x,y WxH formatting for the report lines.
+static QString rectText(const QRect& rect)
+{
+    return QStringLiteral("%1,%2 %3x%4")
+      .arg(rect.x())
+      .arg(rect.y())
+      .arg(rect.width())
+      .arg(rect.height());
+}
+
+struct ScreenContent
+{
+    // Bounding box of the four red corner markers. Their positions are fixed in
+    // the picture, so this box is a scale measurement: the desktop visible
+    // through the window's translucent padding can be any colour, but it cannot
+    // produce this box.
+    QRect markerBox;
+    int redQuadrants{ 0 }; // which quadrants of the expected rect hold a marker
+    int redOutside{ 0 };   // marker pixels outside the expected rect
+    qreal blueFill{ 0.0 }; // share of the expected rect covered by picture blue
+};
+
+static ScreenContent analyseOnScreen(const QImage& image, const QRect& expected)
+{
+    ScreenContent result;
+    if (image.isNull() || expected.isEmpty()) {
+        return result;
+    }
+    const QRect bounds = expected.adjusted(-2, -2, 2, 2);
+    // Everything is measured strictly inside the promised rectangle. The
+    // window's padding band is translucent, so it shows the desktop, and an
+    // app with a red toolbar a few pixels above the picture produced a fake
+    // "marker" there. Markers belong inside the picture by construction; a copy
+    // drawn too large puts them outside and then they are simply not found,
+    // which is what the quadrant check reports.
+    QRect markers;
+    int blueInside = 0;
+    int blueTotal = 0;
+    for (int y = qMax(0, expected.top()); y <= qMin(image.height() - 1, expected.bottom()); ++y) {
+        const QRgb* row = reinterpret_cast<const QRgb*>(image.constScanLine(y));
+        for (int x = qMax(0, expected.left()); x <= qMin(image.width() - 1, expected.right()); ++x) {
+            ++blueTotal;
+            if (isPictureBlue(row[x])) {
+                ++blueInside;
+            }
+        }
+    }
+    const int top = qMax(0, expected.top());
+    const int bottom = qMin(image.height() - 1, expected.bottom());
+    const int left = qMax(0, expected.left());
+    const int right = qMin(image.width() - 1, expected.right());
+    for (int y = top; y <= bottom; ++y) {
+        const QRgb* row = reinterpret_cast<const QRgb*>(image.constScanLine(y));
+        for (int x = left; x <= right; ++x) {
+            const QRgb pixel = row[x];
+            if (!isMarkerRed(pixel)) {
+                continue;
+            }
+            const QRect at(x, y, 1, 1);
+            markers = markers.isNull() ? at : markers.united(at);
+            Q_UNUSED(bounds)
+            const int quadrant = (y >= expected.center().y() ? 2 : 0) |
+                                 (x >= expected.center().x() ? 1 : 0);
+            result.redQuadrants |= 1 << quadrant;
+        }
+    }
+    result.markerBox = markers;
+    result.blueFill = blueTotal > 0 ? qreal(blueInside) / blueTotal : 0.0;
+    return result;
+}
+
 int main(int argc, char* argv[]);
 
 namespace {
@@ -291,12 +445,32 @@ static int runPinDpiTest()
         return 2;
     }
 
-    QPixmap shot(1200, 800);
+    // 900x600 rather than a full-screen capture: the window has to fit, in
+    // physical pixels, on the densest monitor (200% here), otherwise the grab
+    // would run off the bottom of the screen and the corner markers could not
+    // be checked.
+    QPixmap shot(900, 600);
     shot.fill(QColor(38, 92, 160));
     {
         QPainter painter(&shot);
         painter.setPen(Qt::white);
-        painter.drawRect(0, 0, shot.width() - 1, shot.height() - 1);
+        const QRect frame = shot.rect().adjusted(0, 0, -1, -1);
+        painter.drawRect(frame);
+        painter.drawRect(frame.adjusted(3, 3, -3, -3));
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(QColor(200, 30, 30));
+        const int marker = 46;
+        const int pad = 10;
+        painter.drawRect(QRect(pad, pad, marker, marker));
+        painter.drawRect(
+          QRect(shot.width() - pad - marker, pad, marker, marker));
+        painter.drawRect(
+          QRect(pad, shot.height() - pad - marker, marker, marker));
+        painter.drawRect(QRect(shot.width() - pad - marker,
+                               shot.height() - pad - marker,
+                               marker,
+                               marker));
+        painter.setPen(Qt::white);
         painter.drawText(shot.rect(), Qt::AlignCenter,
                          QStringLiteral("AIShot DPI test"));
         painter.end();
@@ -304,8 +478,12 @@ static int runPinDpiTest()
 
     // fromRope = true: the rope drop path moves a ghost card instead of the
     // window, which would test the rope, not the monitor crossing.
-    auto* pin = new PinWidget(shot, QRect(0, 0, 1200, 800), true);
+    auto* pin = new PinWidget(shot, QRect(0, 0, 900, 600), true);
     pin->show();
+    // Fully inside the monitor: the constructor leaves the window where the
+    // selection was, which can hang over the screen edge, and a partly off-screen
+    // window cannot have its pixels judged.
+    pin->move(QPoint(40, 40));
 
     QList<QPointF> centers;
     for (QScreen* screen : screens) {
@@ -316,12 +494,37 @@ static int runPinDpiTest()
     QStringList log;
     QSize baseline = pin->size();
 
-    auto sendPress = [pin](const QPointF& global) {
+    // `local` matters: which part of the window was grabbed decides whether the
+    // press starts a move or an edge resize, and the handlers look at exactly
+    // that point.
+    auto sendPressAt = [pin](const QPointF& local, const QPointF& global) {
         QMouseEvent event(QEvent::MouseButtonPress,
-                          QPointF(pin->rect().center()),
+                          local,
                           global,
                           Qt::LeftButton,
                           Qt::LeftButton,
+                          Qt::NoModifier);
+        QApplication::sendEvent(pin, &event);
+    };
+    auto sendPress = [sendPressAt,
+                      pin](const QPointF& global) {
+        sendPressAt(QPointF(pin->rect().center()), global);
+    };
+    auto sendMoveAt = [pin](const QPointF& local, const QPointF& global) {
+        QMouseEvent event(QEvent::MouseMove,
+                          local,
+                          global,
+                          Qt::NoButton,
+                          Qt::LeftButton,
+                          Qt::NoModifier);
+        QApplication::sendEvent(pin, &event);
+    };
+    auto sendReleaseAt = [pin](const QPointF& local, const QPointF& global) {
+        QMouseEvent event(QEvent::MouseButtonRelease,
+                          local,
+                          global,
+                          Qt::LeftButton,
+                          Qt::NoButton,
                           Qt::NoModifier);
         QApplication::sendEvent(pin, &event);
     };
@@ -344,8 +547,11 @@ static int runPinDpiTest()
         QApplication::sendEvent(pin, &event);
     };
     // Grabs the window by its centre and drags it until that centre sits on
-    // `target`. Eight intermediate moves reproduce the crossing of the border
-    // instead of teleporting over it.
+    // `target`. One move per event-loop turn, with a pause between them: a real
+    // pointer delivers WM_DPICHANGED, the resize it triggers and a repaint
+    // *between* two mouse moves. Firing them back to back in one turn hides the
+    // whole crossing from Qt and made the earlier version of this test pass on
+    // code that was visibly broken.
     auto dragTo = [pin, sendPress, sendMove, sendRelease](const QPointF& target,
                                                       int steps) {
         const QPointF start =
@@ -356,31 +562,65 @@ static int runPinDpiTest()
         for (int step = 1; step <= count; ++step) {
             const qreal t = qreal(step) / count;
             sendMove(start + (target - start) * t);
+            QEventLoop turn;
+            QTimer::singleShot(8, &turn, &QEventLoop::quit);
+            turn.exec();
         }
         sendRelease(target);
+        QEventLoop settle;
+        QTimer::singleShot(40, &settle, &QEventLoop::quit);
+        settle.exec();
     };
+    // The rectangle the label claims for the picture, in window-local logical
+    // pixels: the label's box with the picture centred inside it.
+    auto expectedPicture = [pin]() -> QRectF {
+        QLabel* label = pin->findChild<QLabel*>();
+        if (label == nullptr) {
+            return QRectF();
+        }
+        const QRect box = label->geometry();
+        const QPixmap pixmap = label->pixmap(Qt::ReturnByValue);
+        const QSizeF picture = pixmap.deviceIndependentSize();
+        return QRectF(
+          QPointF(box.x() + (box.width() - picture.width()) / 2.0,
+                  box.y() + (box.height() - picture.height()) / 2.0),
+          picture);
+    };
+    auto savedGrabs = std::make_shared<int>(0);
     auto check = [&](const QString& tag) {
-        const QSize now = pin->size();
+        QLabel* label = pin->findChild<QLabel*>();
         QScreen* screen = pin->windowHandle() != nullptr
                             ? pin->windowHandle()->screen()
                             : nullptr;
         const qreal dpr = screen != nullptr ? screen->devicePixelRatio() : 0.0;
+        const QSize now = pin->size();
         const bool sizeOk = now == baseline;
-        // The density must match the monitor the window ended up on.
-        const bool dprOk = screen != nullptr &&
-                           qFuzzyCompare(dpr, screen->devicePixelRatio());
+        // A label clamped by the layout to the pixmap's own hint sticks out of
+        // the window, and the picture is then painted clipped.
+        const bool labelFits =
+          label != nullptr && pin->rect().contains(label->geometry());
+        // The rasterised copy must be made for this monitor. A stale ratio here
+        // means the picture keeps the density of the screen it came from while
+        // the surface already has the new one.
+        const qreal pmDpr = label != nullptr
+                              ? label->pixmap(Qt::ReturnByValue)
+                                  .devicePixelRatio()
+                              : 0.0;
+        const bool renderDprOk = label != nullptr && qFuzzyCompare(pmDpr, dpr);
         // The contract is "same logical size, physical pixels follow the DPI".
         // Checked against the native window, because that is the surface the
         // user sees; a mismatch here would mean the window is drawn at one
         // density while occupying another.
         int physW = 0;
         int physH = 0;
+        QRect windowPhysical;
 #ifdef Q_OS_WIN
         if (HWND handle = reinterpret_cast<HWND>(pin->winId())) {
             RECT rect{};
             if (GetWindowRect(handle, &rect)) {
                 physW = rect.right - rect.left;
                 physH = rect.bottom - rect.top;
+                windowPhysical = QRect(rect.left, rect.top, physW, physH);
             }
         }
 #endif
@@ -388,11 +628,79 @@ static int runPinDpiTest()
           physW == 0 ||
           (qAbs(physW - qRound(now.width() * dpr)) <= 1 &&
            qAbs(physH - qRound(now.height() * dpr)) <= 1);
-        if (!sizeOk || !dprOk || !physOk) {
+
+        // Pixels: the only evidence that answers "did the user see the whole
+        // picture". Expected rect converted with the monitor's density, because
+        // the grab speaks physical pixels.
+        const QRectF wanted = expectedPicture();
+        const QRect wantedPhysical(qRound(wanted.x() * dpr),
+                                   qRound(wanted.y() * dpr),
+                                   qRound(wanted.width() * dpr),
+                                   qRound(wanted.height() * dpr));
+        QImage grab;
+        ScreenContent content;
+        QString contentNote = QStringLiteral("no-grab");
+        bool contentOk = true;
+#ifdef Q_OS_WIN
+        // A window straddling two monitors is partly drawn by the other
+        // monitor's surface (Windows scales that part), so its pixels are not
+        // evidence about this window's own drawing. Geometry is still checked.
+        const bool singleMonitor =
+          screen != nullptr && screen->geometry().contains(pin->frameGeometry());
+        if (!windowPhysical.isEmpty() && singleMonitor) {
+            grab = grabDesktopRect(windowPhysical);
+            content = analyseOnScreen(grab, wantedPhysical);
+            // Where the four markers have to be for the picture to be drawn
+            // whole and at the promised size: the source ones sit 10px inside
+            // its edge, so their box spans the picture minus 20px a side, scaled
+            // by however large the picture ends up being drawn.
+            const qreal mx = wantedPhysical.width() / 900.0;
+            const qreal my = wantedPhysical.height() / 600.0;
+            const QRect promisedMarkers(wantedPhysical.left() + qRound(10 * mx),
+                                        wantedPhysical.top() + qRound(10 * my),
+                                        wantedPhysical.width() - qRound(20 * mx),
+                                        wantedPhysical.height() - qRound(20 * my));
+            const int tolX = qMax(8, qRound(promisedMarkers.width() * 0.02));
+            const int tolY = qMax(8, qRound(promisedMarkers.height() * 0.02));
+            const QRect seen = content.markerBox;
+            // Scale and placement: a copy drawn at half size, at twice the size,
+            // or clipped to a corner all move this box by far more than 2%.
+            const bool scaleOk =
+              seen.isValid() &&
+              qAbs(seen.left() - promisedMarkers.left()) <= tolX &&
+              qAbs(seen.right() - promisedMarkers.right()) <= tolX &&
+              qAbs(seen.top() - promisedMarkers.top()) <= tolY &&
+              qAbs(seen.bottom() - promisedMarkers.bottom()) <= tolY;
+            // The promised rectangle really is picture, not letterbox band or
+            // desktop shining through.
+            const bool fillOk = content.blueFill > 0.6;
+            // All four markers inside it: the picture is whole, not a crop.
+            const bool markersOk = content.redQuadrants == 0xF;
+            contentOk = scaleOk && fillOk && markersOk;
+            contentNote = QStringLiteral("markers=%1 want=%2 fill=%3 quad=%4")
+                            .arg(rectText(seen), rectText(promisedMarkers))
+                            .arg(content.blueFill, 0, 'f', 2)
+                            .arg(content.redQuadrants);
+            if (!contentOk && !grab.isNull()) {
+                const QString file =
+                  QDir::tempPath() +
+                  QStringLiteral("/aishot-pin-fail-%1.png").arg(++(*savedGrabs));
+                grab.save(file);
+                contentNote += QStringLiteral(" saved=%1").arg(file);
+            }
+        } else if (!singleMonitor) {
+            contentNote = QStringLiteral("straddling, pixels not judged");
+        }
+#endif
+
+        const bool allOk =
+          sizeOk && labelFits && renderDprOk && physOk && contentOk;
+        if (!allOk) {
             ++failures;
         }
         log << QStringLiteral(
-                 "%1 size=%2x%3 want=%4x%5 physical=%6x%7 dpr=%8 screen=%9 %10")
+                 "%1 size=%2x%3 want=%4x%5 physical=%6x%7 dpr=%8 pmDpr=%9 "
+                 "labelFits=%10 %11 screen=%12 %13")
                  .arg(tag)
                  .arg(now.width())
                  .arg(now.height())
@@ -401,10 +709,12 @@ static int runPinDpiTest()
                  .arg(physW)
                  .arg(physH)
                  .arg(dpr, 0, 'f', 2)
+                 .arg(pmDpr, 0, 'f', 2)
+                 .arg(labelFits ? 1 : 0)
+                 .arg(contentNote)
                  .arg(screen != nullptr ? screen->name()
                                         : QStringLiteral("?"))
-                 .arg(sizeOk && dprOk && physOk ? QStringLiteral("OK")
-                                                : QStringLiteral("FAIL"));
+                 .arg(allOk ? QStringLiteral("OK") : QStringLiteral("FAIL"));
     };
 
     QEventLoop loop;
@@ -445,13 +755,29 @@ static int runPinDpiTest()
             QTimer::singleShot(200, [&, step]() {
                 check(QStringLiteral("after wheel zoom -> screen 2"));
 
-                // Edge resize: grab the right border and pull it 80px.
+                // Edge resize: grab the right border (not the body - a press on
+                // the body moves the window) and pull it 80px.
+                const QPointF grabLocal(pin->width() - 2, pin->height() / 2.0);
                 const QPointF grabGlobal =
-                  QPointF(pin->frameGeometry().topLeft()) +
-                  QPointF(pin->width() - 2, pin->height() / 2);
-                sendPress(grabGlobal);
-                sendMove(grabGlobal + QPointF(80, 0));
-                sendRelease(grabGlobal + QPointF(80, 0));
+                  QPointF(pin->frameGeometry().topLeft()) + grabLocal;
+                const QSize beforeResize = pin->size();
+                sendPressAt(grabLocal, grabGlobal);
+                sendMoveAt(grabLocal + QPointF(80, 0), grabGlobal + QPointF(80, 0));
+                sendReleaseAt(grabLocal + QPointF(80, 0),
+                              grabGlobal + QPointF(80, 0));
+                const QSize afterResize = pin->size();
+                if (afterResize.width() <= beforeResize.width()) {
+                    // The grab missed the border band: that would silently turn
+                    // this check into a second move test.
+                    log << QStringLiteral(
+                             "edge resize did not change the width: %1x%2 -> "
+                             "%3x%4")
+                             .arg(beforeResize.width())
+                             .arg(beforeResize.height())
+                             .arg(afterResize.width())
+                             .arg(afterResize.height());
+                    ++failures;
+                }
                 baseline = pin->size();
                 dragTo(centers[0], 8);
                 QTimer::singleShot(200, [&, step]() {
@@ -506,7 +832,12 @@ static int runPinDpiTest()
         });
     };
 
-    QTimer::singleShot(600, [&, step]() { (*step)(); });
+    QTimer::singleShot(600, [&, step]() {
+        // The state before any gesture: if this one is already wrong, the
+        // starting point is the problem, not the crossing.
+        check(QStringLiteral("initial"));
+        (*step)();
+    });
     // Hard cap: a feedback loop would otherwise hang here forever.
     QTimer::singleShot(120000, [&]() {
         if (loop.isRunning()) {

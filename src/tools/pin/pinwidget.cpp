@@ -39,6 +39,7 @@
 #include <QWheelEvent>
 
 #include <algorithm>
+#include <QElapsedTimer>
 #include <QWindow>
 
 namespace {
@@ -118,7 +119,102 @@ QPixmap pinPixmap(bool onTop, int size)
     pixmap.setDevicePixelRatio(2.0);
     return pixmap;
 }
+
+// ---------------------------------------------------------------------------
+// Diagnostic trace
+//
+// Off unless AISHOT_PIN_TRACE is set, and strictly read-only: it samples the
+// state and formats it. It never touches geometry, never calls processEvents,
+// never repaints, so switching it on cannot change the behaviour it observes.
+// ---------------------------------------------------------------------------
+bool pinTraceEnabled()
+{
+    static const bool enabled = qEnvironmentVariableIsSet("AISHOT_PIN_TRACE");
+    return enabled;
+}
+
+qint64 pinTraceClock()
+{
+    static QElapsedTimer timer = [] {
+        QElapsedTimer started;
+        started.start();
+        return started;
+    }();
+    return timer.elapsed();
+}
+
+// A GUI-subsystem process has no console for qInfo(), so the trace goes to a
+// file: %TEMP%\aishot-pin-trace.txt, truncated when the process starts.
+QFile* pinTraceFile()
+{
+    static QFile* file = [] {
+        auto* opened =
+          new QFile(QDir::tempPath() + QStringLiteral("/aishot-pin-trace.txt"));
+        opened->open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text);
+        return opened;
+    }();
+    return file;
+}
+
+#ifdef Q_OS_WIN
+// The density Windows itself reports for the window. Qt's own idea can differ
+// (and can lag by an event), and telling the two apart is the point of the
+// trace: a scaled-by-2 picture under an unchanged window geometry means the
+// drawing path believes a density the window no longer has.
+UINT windowDpiFor(WId id)
+{
+    static auto getDpiForWindow = []() -> UINT(WINAPI*)(HWND) {
+        const HMODULE user32 = ::GetModuleHandleW(L"user32.dll");
+        if (user32 == nullptr) {
+            return nullptr;
+        }
+        return reinterpret_cast<UINT(WINAPI*)(HWND)>(
+          reinterpret_cast<void*>(::GetProcAddress(user32, "GetDpiForWindow")));
+    }();
+    if (getDpiForWindow == nullptr || id == 0) {
+        return 0;
+    }
+    return getDpiForWindow(reinterpret_cast<HWND>(id));
+}
+#endif
+
+// Compact formatting for the trace: x,y WxH for rectangles, WxH otherwise.
+QString geoText(const QRect& rect)
+{
+    return QStringLiteral("%1,%2 %3x%4")
+      .arg(rect.x())
+      .arg(rect.y())
+      .arg(rect.width())
+      .arg(rect.height());
+}
+
+QString geoText(const QSize& size)
+{
+    return QStringLiteral("%1x%2").arg(size.width()).arg(size.height());
+}
+
+QString geoText(const QSizeF& size)
+{
+    return QStringLiteral("%1x%2")
+      .arg(size.width(), 0, 'f', 1)
+      .arg(size.height(), 0, 'f', 1);
+}
+
+QString geoText(const QPoint& point)
+{
+    return QStringLiteral("%1,%2").arg(point.x()).arg(point.y());
+}
 } // namespace
+
+// Every trace call site goes through this: with the variable unset the
+// string is never built, so an ordinary run pays nothing for a diagnostic
+// that samples several rectangles per mouse move.
+#define PINTRACE(where)                                                        \
+    do {                                                                      \
+        if (pinTraceEnabled()) {                                              \
+            trace(where);                                                     \
+        }                                                                     \
+    } while (false)
 
 PinWidget::PinWidget(const QPixmap& pixmap,
                      const QRect& geometry,
@@ -202,6 +298,7 @@ PinWidget::PinWidget(const QPixmap& pixmap,
     }
     updateLayoutMetrics();
     renderContent();
+    m_sizeWriter = "ctor/adjustSize";
     adjustSize();
     move(logicalTopLeft - QPoint(m_inset, m_inset));
 
@@ -223,6 +320,7 @@ PinWidget::PinWidget(const QPixmap& pixmap,
 
     createToolButtons();
     repositionToolButtons();
+    PINTRACE(QStringLiteral("ctor done startScreenDpr=%1").arg(m_dpr, 0, 'f', 2));
 }
 
 void PinWidget::createToolButtons()
@@ -396,6 +494,9 @@ void PinWidget::applyResizeCursor(int edges)
 
 void PinWidget::setShadowEnabled(bool enabled)
 {
+    PINTRACE(QStringLiteral("setShadowEnabled(%1) currentEffect=%2")
+            .arg(enabled ? 1 : 0)
+            .arg(m_shadowEffect != nullptr ? 1 : 0));
     if (enabled == (m_shadowEffect != nullptr)) {
         return;
     }
@@ -494,6 +595,7 @@ void PinWidget::updateResize(const QPointF& cursor)
     renderContent(true);
     m_layout->invalidate();
     m_layout->activate();
+    m_sizeWriter = "updateResize";
     setGeometry(target);
     repositionToolButtons();
 }
@@ -506,6 +608,7 @@ void PinWidget::finishResize()
     m_resizing = false;
     m_resizeEdges = ResizeNone;
     setShadowEnabled(true);
+    PINTRACE(QStringLiteral("finishResize begin"));
     // Chrome metrics are recomputed once, at the end: changing the padding on
     // every mouse move would make the window jitter under the cursor.
     updateLayoutMetrics();
@@ -531,6 +634,7 @@ void PinWidget::finishResize()
     applyResizeCursor(resizeEdgesAt(mapFromGlobal(QCursor::pos())));
     // Same as a drag: the density is adopted once the gesture is over.
     trackScreen();
+    PINTRACE(QStringLiteral("finishResize done"));
 }
 
 void PinWidget::repositionToolButtons()
@@ -649,8 +753,13 @@ void PinWidget::toggleMaximize()
         // setGeometry() is clamped and the pin stays screen-sized.
         m_layout->invalidate();
         m_layout->activate();
-        setGeometry(m_restoreGeometry);
+        // Chrome metrics have to follow the restored box BEFORE the window is
+        // sized: the padding is derived from the content (a maximized pin has a
+        // wider one), and resizeEvent derives the window size from it. Restoring
+        // with the maximized padding grew the window by 8 logical pixels every
+        // round trip - the size drift the user sees after maximize/restore.
         updateLayoutMetrics();
+        setGeometry(m_restoreGeometry);
         m_maxButton->setIcon(
           QIcon(glyphPixmap(1, m_maxButton->iconSize().width())));
         m_maxButton->setToolTip(tr("Maximize"));
@@ -706,47 +815,72 @@ void PinWidget::renderContent(bool fast)
     rendered.setDevicePixelRatio(m_dpr);
     m_label->setPixmap(rendered);
     update();
+    PINTRACE(QStringLiteral("renderContent fast=%1 src=%2 device=%3")
+            .arg(fast ? 1 : 0)
+            .arg(geoText(m_source.size()), geoText(deviceSize)));
 }
 
 void PinWidget::resizeEvent(QResizeEvent* event)
 {
     QWidget::resizeEvent(event);
+    // `writer` is who asked for this resize. Anything the platform did on its
+    // own (WM_DPICHANGED's suggested rectangle, a monitor change) arrives with
+    // "platform" here, which is the first thing worth knowing when the size goes
+    // wrong after the button is released.
+    const QString incoming =
+      QStringLiteral("resizeEvent %1 -> %2 by=%3")
+        .arg(geoText(event->oldSize()), geoText(event->size()))
+        .arg(QString::fromLatin1(m_sizeWriter));
+    m_sizeWriter = "platform";
     if (m_maximized) {
         applyMaximizedPixmap();
         repositionToolButtons();
+        PINTRACE(incoming + QStringLiteral(" [maximized]"));
         return;
     }
     if (m_resizing) {
         // The edge drag owns the size; updateResize() set it deliberately.
         repositionToolButtons();
+        PINTRACE(incoming + QStringLiteral(" [resizing]"));
         return;
     }
     if (m_fixingSize) {
+        PINTRACE(incoming + QStringLiteral(" [own correction]"));
         return; // our own correction arriving back
     }
-    // The platform may resize the window by itself, e.g. the suggested
-    // rectangle it hands over when the window lands on a monitor with another
-    // scale. That rectangle is expressed in physical pixels, so its logical
-    // interpretation is not a size the user asked for. The user's size wins and
-    // is asserted once: applying an identical geometry is a no-op, so this
-    // cannot start a resize/DPI feedback loop.
-    if (!m_intendedContent.isEmpty()) {
-        const QSize target(m_intendedContent.width() + 2 * m_inset,
-                           m_intendedContent.height() + 2 * m_inset);
-        if (size() != target) {
-            applyIntendedSize();
+    // The user's logical size is the only authority, and it is asserted here for
+    // every resize the platform performs - including the ones that land in the
+    // middle of a drag. Windows hands over a suggested rectangle when the window
+    // reaches a monitor with another scaling, in physical pixels: for 200% ->
+    // 100% that rectangle is the old *physical* size, so accepting it doubles the
+    // window's logical size, and the picture (still drawn for the old box) ends
+    // up shrunk inside a bigger frame. Refusing it while the pointer is down is
+    // not an option either: the release path is exactly where the correction used
+    // to be skipped, which is how the wrong size survived the gesture.
+    //
+    // The comparison uses the size the event announces, not geometry(): Qt
+    // delivers a resize event while geometry() can still hold the previous size,
+    // and comparing against that stale value let the suggested rectangle through.
+    const QSize target = intendedWindowSize();
+    if (!target.isEmpty()) {
+        if (event->size() != target || geometry().size() != target) {
+            PINTRACE(incoming + QStringLiteral(" [platform size != intended %1]")
+                               .arg(geoText(target)));
+            applyIntendedSize(event->size());
             return;
         }
+        m_sizeCorrections = 0;
     }
     // The window is authoritative for the box when it changed for a legitimate
     // reason (first show, zoom, maximize restore): never leave the picture
     // drawn for an older box.
-    const QSize box(width() - 2 * m_inset, height() - 2 * m_inset);
+    const QSize box = event->size() - QSize(2 * m_inset, 2 * m_inset);
     if (!box.isEmpty() && box != m_contentSize) {
         m_contentSize = box;
         renderContent();
     }
     repositionToolButtons();
+    PINTRACE(incoming + QStringLiteral(" [accepted box=%1]").arg(geoText(box)));
 }
 
 void PinWidget::closePin()
@@ -794,6 +928,7 @@ void PinWidget::applyZoom()
     // Explicit geometry instead of adjustSize(): adjustSize() derives the window
     // from the pixmap's size hint, which is the picture's own ratio - the very
     // thing this must not impose. The top-left corner stays put.
+    m_sizeWriter = "applyZoom";
     setGeometry(QRect(pos(),
                       QSize(target.width() + 2 * m_inset,
                             target.height() + 2 * m_inset)));
@@ -1016,9 +1151,18 @@ void PinWidget::finishDrag(const QPointF& cursor)
     m_dragging = false;
     m_ropeDropReady = false;
     setShadowEnabled(true);
+    PINTRACE(QStringLiteral("finishDrag begin"));
 
     RopeDragGhost* ghost = RopeDragGhost::instance();
     if (!ghost->isActive()) {
+        // Plain move (the window followed the pointer on every mouse move). The
+        // gesture is over, so this is where the density is adopted and the
+        // user's logical size is re-asserted. Returning without it left the
+        // 1x/2x picture and the platform's suggested rectangle in place for
+        // good, which is the state the next drag then had to repair.
+        PINTRACE(QStringLiteral("finishDrag -> plain move, adopting monitor"));
+        trackScreen();
+        PINTRACE(QStringLiteral("finishDrag plain move done"));
         return; // never left the "click" state
     }
     const QRect card = ghost->cardRect();
@@ -1049,6 +1193,7 @@ void PinWidget::finishDrag(const QPointF& cursor)
     // The density was deliberately not applied while the gesture was running;
     // this is where the pin adopts the monitor it was dropped on.
     trackScreen();
+    PINTRACE(QStringLiteral("finishDrag done"));
 }
 
 void PinWidget::hangOnRopeAt(const QRect& from)
@@ -1116,6 +1261,10 @@ void PinWidget::rotateLeft()
     m_contentSize =
       QSize(qMax(static_cast<int>(MIN_SIZE), qRound(base.width() * zoom)),
             qMax(static_cast<int>(MIN_SIZE), qRound(base.height() * zoom)));
+    // The rotated picture is the size the user now has: it has to become the
+    // intended box as well, otherwise the assertion in resizeEvent would put the
+    // pre-rotation size back.
+    m_intendedContent = m_contentSize;
     if (m_maximized) {
         applyMaximizedPixmap();
     } else {
@@ -1139,6 +1288,10 @@ void PinWidget::rotateRight()
     m_contentSize =
       QSize(qMax(static_cast<int>(MIN_SIZE), qRound(base.width() * zoom)),
             qMax(static_cast<int>(MIN_SIZE), qRound(base.height() * zoom)));
+    // The rotated picture is the size the user now has: it has to become the
+    // intended box as well, otherwise the assertion in resizeEvent would put the
+    // pre-rotation size back.
+    m_intendedContent = m_contentSize;
     if (m_maximized) {
         applyMaximizedPixmap();
     } else {
@@ -1168,6 +1321,69 @@ void PinWidget::decreaseOpacity()
     }
 
     setWindowOpacity(m_opacity);
+}
+
+void PinWidget::trace(const QString& where) const
+{
+    if (!pinTraceEnabled()) {
+        return;
+    }
+    QWindow* handle = windowHandle();
+    QScreen* screen = handle != nullptr ? handle->screen() : nullptr;
+    const QPixmap picture =
+      m_label != nullptr ? m_label->pixmap(Qt::ReturnByValue) : QPixmap();
+    const QSizeF pictureLogical =
+      picture.isNull() ? QSizeF() : picture.deviceIndependentSize();
+
+    QString line = QStringLiteral("PINTRACE %1 | %2")
+                     .arg(pinTraceClock(), 6)
+                     .arg(where);
+    line += QStringLiteral(" | hwnd=%1 hmon=scr%2 scrDpr=%3 qtDpr=%4")
+              .arg(winId() != 0 ? QString::number(quintptr(winId()), 16)
+                                 : QStringLiteral("none"))
+              .arg(screen != nullptr ? QGuiApplication::screens().indexOf(screen)
+                                     : -1)
+              .arg(screen != nullptr ? screen->devicePixelRatio() : 0.0, 0, 'f',
+                   2)
+              .arg(devicePixelRatioF(), 0, 'f', 2);
+#ifdef Q_OS_WIN
+    line += QStringLiteral(" winDpi=%1").arg(windowDpiFor(winId()));
+#endif
+    line += QStringLiteral(" | geom=%1 frame=%2 contents=%3")
+              .arg(geoText(geometry()), geoText(frameGeometry()),
+                   geoText(contentsRect()));
+    line += QStringLiteral(
+              " | box=%1 intended=%2 picture=%3 inset=%4 btn=%5 m_dpr=%6")
+              .arg(geoText(m_contentSize), geoText(m_intendedContent),
+                   geoText(m_pictureSize))
+              .arg(m_inset)
+              .arg(m_buttonSize)
+              .arg(m_dpr, 0, 'f', 2);
+    line += QStringLiteral(" | lbl=%1 pm=%2 pmDpr=%3 pmLogical=%4 hint=%5 "
+                           "minHint=%6")
+              .arg(m_label != nullptr ? geoText(m_label->geometry())
+                                      : QStringLiteral("none"),
+                   geoText(picture.size()))
+              .arg(picture.isNull() ? 0.0 : picture.devicePixelRatio(), 0, 'f',
+                   2)
+              .arg(geoText(pictureLogical))
+              .arg(m_label != nullptr ? geoText(m_label->sizeHint())
+                                      : QStringLiteral("none"),
+                   m_label != nullptr ? geoText(m_label->minimumSizeHint())
+                                      : QStringLiteral("none"));
+    line += QStringLiteral(" | st drag=%1 rs=%2 max=%3 fix=%4 shadow=%5 "
+                           "writer=%6")
+              .arg(m_dragging ? 1 : 0)
+              .arg(m_resizing ? 1 : 0)
+              .arg(m_maximized ? 1 : 0)
+              .arg(m_fixingSize ? 1 : 0)
+              .arg(m_shadowEffect != nullptr ? 1 : 0)
+              .arg(QString::fromLatin1(m_sizeWriter));
+    if (QFile* file = pinTraceFile(); file != nullptr && file->isOpen()) {
+        file->write(line.toUtf8());
+        file->write("\n");
+        file->flush();
+    }
 }
 
 QScreen* PinWidget::screenForWindow() const
@@ -1231,6 +1447,7 @@ void PinWidget::applyScreenMetrics()
     // back, and the pair repeated forever. The density is applied once, when
     // the gesture ends (finishDrag()/finishResize() call trackScreen() again).
     if (m_dragging || m_resizing) {
+        PINTRACE(QStringLiteral("applyScreenMetrics -> deferred (gesture)"));
         return;
     }
     QScreen* screen = screenForWindow();
@@ -1238,6 +1455,9 @@ void PinWidget::applyScreenMetrics()
         return;
     }
     const qreal dpr = screen->devicePixelRatio();
+    PINTRACE(QStringLiteral("applyScreenMetrics screenDpr=%1 widgetDpr=%2")
+            .arg(dpr, 0, 'f', 2)
+            .arg(devicePixelRatioF(), 0, 'f', 2));
     if (qFuzzyCompare(dpr, m_dpr)) {
         return;
     }
@@ -1262,29 +1482,67 @@ void PinWidget::applyScreenMetrics()
     renderContent();
     applyIntendedSize();
     repositionToolButtons();
+    PINTRACE(QStringLiteral("applyScreenMetrics adopted dpr=%1").arg(m_dpr, 0, 'f', 2));
 }
 
-void PinWidget::applyIntendedSize()
+QSize PinWidget::intendedWindowSize() const
 {
-    if (m_intendedContent.isEmpty() || m_maximized || m_dragging ||
-        m_resizing) {
+    if (m_intendedContent.isEmpty()) {
+        return QSize();
+    }
+    return QSize(m_intendedContent.width() + 2 * m_inset,
+                 m_intendedContent.height() + 2 * m_inset);
+}
+
+void PinWidget::applyIntendedSize(const QSize& observed)
+{
+    // An edge drag owns the size (updateResize writes it). A plain move does
+    // not: the pointer is moving the window, never its size, so the user's box
+    // stays authoritative even while the button is down.
+    if (m_maximized || m_resizing) {
         return;
     }
-    const QSize target(m_intendedContent.width() + 2 * m_inset,
-                       m_intendedContent.height() + 2 * m_inset);
-    if (size() == target) {
+    const QSize target = intendedWindowSize();
+    if (target.isEmpty()) {
         return;
     }
-    // Only the size is asserted; the position stays where the platform put the
-    // window when it landed on the new monitor.
+    const QSize announced = observed.isValid() ? observed : size();
+    if (announced == target && geometry().size() == target) {
+        return;
+    }
+    // A platform that insists on its own rectangle would otherwise turn this
+    // into a ping-pong. The budget is scoped to a burst of corrections: a real
+    // monitor crossing needs a handful of them within a few milliseconds, while
+    // a fight with the window manager produces them back to back forever. Once
+    // 250 ms have passed without a correction the burst is over and the budget is
+    // fresh again - a plain counter that never reset disarmed the pin after a
+    // few crossings, which is exactly how one round trip still ended up with the
+    // doubled size.
+    if (!m_lastSizeCorrection.isValid() ||
+        m_lastSizeCorrection.elapsed() > 250) {
+        m_sizeCorrections = 0;
+    }
+    if (++m_sizeCorrections > 8) {
+        PINTRACE(QStringLiteral("applyIntendedSize giving up, corrections=%1")
+                .arg(m_sizeCorrections));
+        return;
+    }
+    m_lastSizeCorrection.restart();
+    // Only the size is asserted; the position stays where the platform (or the
+    // drag) put the window.
+    m_sizeWriter = "applyIntendedSize";
     m_fixingSize = true;
     setGeometry(QRect(pos(), target));
     m_fixingSize = false;
+    PINTRACE(QStringLiteral("applyIntendedSize applied %1 observed=%2 n=%3")
+            .arg(geoText(target), geoText(announced))
+            .arg(m_sizeCorrections));
 }
 
 void PinWidget::showEvent(QShowEvent* event)
 {
     QWidget::showEvent(event);
+    PINTRACE(QStringLiteral("showEvent"));
     if (m_screenSignalConnected == false) {
         if (QWindow* handle = windowHandle()) {
             connect(handle,
@@ -1302,14 +1560,21 @@ void PinWidget::moveEvent(QMoveEvent* event)
     QWidget::moveEvent(event);
     // Cheap (a point lookup and a pointer compare) and only acts when the body
     // of the window really entered another monitor.
+    PINTRACE(QStringLiteral("moveEvent %1 -> %2")
+            .arg(geoText(event->oldPos()), geoText(event->pos())));
     trackScreen();
+    PINTRACE(QStringLiteral("moveEvent done"));
 }
 
 bool PinWidget::event(QEvent* event)
 {
     switch (event->type()) {
         case QEvent::ScreenChangeInternal:
+            PINTRACE(QStringLiteral("event ScreenChangeInternal"));
+            trackScreen();
+            break;
         case QEvent::DevicePixelRatioChange:
+            PINTRACE(QStringLiteral("event DevicePixelRatioChange"));
             trackScreen();
             break;
         case QEvent::Gesture:
@@ -1371,6 +1636,17 @@ void PinWidget::paintEvent(QPaintEvent* event)
     painter.drawLine(left, bottom, right, bottom);
     painter.drawLine(left, top, left, bottom);
     painter.drawLine(right, top, right, bottom);
+    if (pinTraceEnabled()) {
+        // The rectangles the frame really painted this time, plus the clip the
+        // backing store handed over: if the picture is clipped while the window
+        // is the right size, the difference shows up here.
+        const QRect clip = painter.clipRegion().boundingRect();
+        PINTRACE(QStringLiteral("paint box=%1 pictureRect=%2 label=%3 clip=%4")
+                .arg(geoText(box),
+                     geoText(pictureRect),
+                     geoText(m_label->geometry()),
+                     geoText(clip)));
+    }
 }
 
 void PinWidget::pinchTriggered(QPinchGesture* gesture)
