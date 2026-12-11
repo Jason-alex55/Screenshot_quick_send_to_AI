@@ -53,10 +53,6 @@ constexpr int kMinButtonSize = 18;
 constexpr int kMaxButtonSize = 30;
 constexpr int kButtonGap = 2;
 
-// Upper bound on the "settle the size after a monitor change" passes. Two are
-// normal; a chain longer than this is a feedback loop, not progress.
-constexpr int kMaxDpiReasserts = 3;
-
 // Hairline drawn around the capture. A frameless window with a soft drop
 // shadow is indistinguishable from the desktop behind it when the screenshot
 // is mostly one color, so the pinned image gets a hard black edge.
@@ -420,7 +416,7 @@ void PinWidget::setShadowEnabled(bool enabled)
     m_shadowEffect = nullptr;
 }
 
-void PinWidget::beginResize(int edges, const QPoint& cursor)
+void PinWidget::beginResize(int edges, const QPointF& cursor)
 {
     m_resizing = true;
     m_resizeEdges = edges;
@@ -429,13 +425,13 @@ void PinWidget::beginResize(int edges, const QPoint& cursor)
     m_resizeStartInset = m_inset;
 }
 
-void PinWidget::updateResize(const QPoint& cursor)
+void PinWidget::updateResize(const QPointF& cursor)
 {
     if (!m_resizing) {
         return;
     }
-    const QPoint delta = cursor - m_resizeStartCursor;
-    if (delta.manhattanLength() > 0) {
+    const QPointF delta = cursor - m_resizeStartCursor;
+    if (!delta.isNull()) {
         // Same reasoning as the drag: the offscreen effect render is far too
         // expensive to repeat at pointer rate.
         setShadowEnabled(false);
@@ -461,10 +457,13 @@ void PinWidget::updateResize(const QPoint& cursor)
         height = startHeight + delta.y();
     }
 
-    QScreen* screen = screenForWindow();
-    const QRect avail = screen != nullptr
-                          ? screen->availableGeometry()
-                          : QRect(QPoint(0, 0), QSize(3840, 2160));
+    // The limit spans every screen, not the one the window happens to belong to
+    // right now: a pin straddling the border must be able to grow past either
+    // monitor's width without being clamped the moment the attribution flips.
+    QRect avail = screenUnion();
+    if (avail.isNull()) {
+        avail = QRect(QPoint(0, 0), QSize(3840, 2160));
+    }
     const qreal maxWidth =
       qMax(MIN_SIZE, avail.width() - 2.0 * inset);
     const qreal maxHeight =
@@ -530,6 +529,8 @@ void PinWidget::finishResize()
     m_currentStepScaleFactor = 1.0;
     repositionToolButtons();
     applyResizeCursor(resizeEdgesAt(mapFromGlobal(QCursor::pos())));
+    // Same as a drag: the density is adopted once the gesture is over.
+    trackScreen();
 }
 
 void PinWidget::repositionToolButtons()
@@ -712,32 +713,38 @@ void PinWidget::resizeEvent(QResizeEvent* event)
     QWidget::resizeEvent(event);
     if (m_maximized) {
         applyMaximizedPixmap();
-    } else if (m_dpiGuard) {
-        // A monitor change is being absorbed. Qt can follow with the monitor's
-        // suggested rect in a later message; that resize is an artefact of the
-        // DPI transition, not a size the user asked for, so it is undone
-        // instead of adopted.
-        if (m_surfaceNudge) {
-            // The one-pixel detour that rebuilds the native surface (see
-            // reassertContentSize()); not a size to adopt, not a size to undo.
-            repositionToolButtons();
-            return;
-        }
+        repositionToolButtons();
+        return;
+    }
+    if (m_resizing) {
+        // The edge drag owns the size; updateResize() set it deliberately.
+        repositionToolButtons();
+        return;
+    }
+    if (m_fixingSize) {
+        return; // our own correction arriving back
+    }
+    // The platform may resize the window by itself, e.g. the suggested
+    // rectangle it hands over when the window lands on a monitor with another
+    // scale. That rectangle is expressed in physical pixels, so its logical
+    // interpretation is not a size the user asked for. The user's size wins and
+    // is asserted once: applying an identical geometry is a no-op, so this
+    // cannot start a resize/DPI feedback loop.
+    if (!m_intendedContent.isEmpty()) {
         const QSize target(m_intendedContent.width() + 2 * m_inset,
                            m_intendedContent.height() + 2 * m_inset);
-        if (!m_intendedContent.isEmpty() && size() != target &&
-            m_dpiReasserts < kMaxDpiReasserts) {
-            QTimer::singleShot(0, this, [this]() { reassertContentSize(); });
+        if (size() != target) {
+            applyIntendedSize();
+            return;
         }
-    } else if (!m_resizing) {
-        // The window is authoritative for the box: anything that resizes it
-        // from the outside (adjustSize after a zoom, a programmatic resize)
-        // must not leave the picture drawn for an older box.
-        const QSize box(width() - 2 * m_inset, height() - 2 * m_inset);
-        if (!box.isEmpty() && box != m_contentSize) {
-            m_contentSize = box;
-            renderContent();
-        }
+    }
+    // The window is authoritative for the box when it changed for a legitimate
+    // reason (first show, zoom, maximize restore): never leave the picture
+    // drawn for an older box.
+    const QSize box(width() - 2 * m_inset, height() - 2 * m_inset);
+    if (!box.isEmpty() && box != m_contentSize) {
+        m_contentSize = box;
+        renderContent();
     }
     repositionToolButtons();
 }
@@ -870,20 +877,20 @@ void PinWidget::mousePressEvent(QMouseEvent* e)
     if (edges != ResizeNone) {
         raise();
         activateWindow();
-        beginResize(edges, e->globalPosition().toPoint());
+        beginResize(edges, e->globalPosition());
         e->accept();
         return;
     }
     raise();
     activateWindow();
-    beginDrag(e->globalPosition().toPoint());
+    beginDrag(e->globalPosition());
     e->accept();
 }
 
 void PinWidget::mouseMoveEvent(QMouseEvent* e)
 {
     if (m_resizing) {
-        updateResize(e->globalPosition().toPoint());
+        updateResize(e->globalPosition());
         e->accept();
         return;
     }
@@ -892,7 +899,7 @@ void PinWidget::mouseMoveEvent(QMouseEvent* e)
         applyResizeCursor(resizeEdgesAt(e->position().toPoint()));
         return;
     }
-    updateDrag(e->globalPosition().toPoint());
+    updateDrag(e->globalPosition());
     e->accept();
 }
 
@@ -907,7 +914,7 @@ void PinWidget::mouseReleaseEvent(QMouseEvent* e)
         QWidget::mouseReleaseEvent(e);
         return;
     }
-    finishDrag(e->globalPosition().toPoint());
+    finishDrag(e->globalPosition());
     e->accept();
 }
 
@@ -916,7 +923,7 @@ bool PinWidget::ropeDropAvailable() const
     return !m_fromRope && RopeWindow::instance()->isEnabled();
 }
 
-void PinWidget::beginDrag(const QPoint& cursor)
+void PinWidget::beginDrag(const QPointF& cursor)
 {
     if (!m_fromRope && !RopeWindow::instance()->isEnabled() &&
         ConfigHandler().ropeEnabled()) {
@@ -928,16 +935,16 @@ void PinWidget::beginDrag(const QPoint& cursor)
     m_dragDistance = 0;
     m_ropeDropReady = false;
     m_dragStartCursor = cursor;
-    m_dragStartTopLeft = frameGeometry().topLeft();
+    m_dragStartTopLeft = QPointF(frameGeometry().topLeft());
     m_dragTargetTopLeft = m_dragStartTopLeft;
     m_dragGrab = cursor - m_dragStartTopLeft;
 }
 
-void PinWidget::updateDrag(const QPoint& cursor)
+void PinWidget::updateDrag(const QPointF& cursor)
 {
-    const QPoint delta = cursor - m_dragStartCursor;
-    m_dragDistance =
-      std::max(m_dragDistance, std::abs(delta.x()) + std::abs(delta.y()));
+    const QPointF delta = cursor - m_dragStartCursor;
+    m_dragDistance = std::max(
+      m_dragDistance, qRound(std::abs(delta.x()) + std::abs(delta.y())));
     if (m_dragDistance < 4) {
         return; // a click, not a drag
     }
@@ -946,35 +953,37 @@ void PinWidget::updateDrag(const QPoint& cursor)
     setShadowEnabled(false);
 
     if (!ropeDropAvailable()) {
-        move(m_dragStartTopLeft + delta);
+        move((m_dragStartTopLeft + delta).toPoint());
         return;
     }
 
     RopeDragGhost* ghost = RopeDragGhost::instance();
     if (!ghost->isActive()) {
-        ghost->begin(m_pixmap, frameGeometry(), m_dragGrab);
+        ghost->begin(m_pixmap, frameGeometry(), m_dragGrab.toPoint());
         // Fade out instead of hide(): a hidden window loses the implicit mouse
         // grab and the drag would stop right there.
         setWindowOpacity(0.0);
     }
-    QPoint target = m_dragStartTopLeft + (cursor - m_dragStartCursor);
-    if (QScreen* screen = QGuiApplication::screenAt(cursor);
-        screen != nullptr) {
-        const QRect area = screen->geometry();
-        const int keep = 120;
-        // A window that is wider (or taller) than the screen has no valid range
-        // to clamp into - std::clamp with lo > hi is undefined behaviour, so the
-        // clamp is skipped in that case and the window simply follows the
-        // cursor. This happens after zooming a big pin up.
+    QPointF target = m_dragStartTopLeft + delta;
+    // The clamp uses the union of every screen, not the monitor under the
+    // cursor. Clamping to the cursor's monitor re-targeted the window the
+    // instant the pointer crossed the border, which is the sideways jump the
+    // user could see while dragging from one monitor to the other.
+    const QRect area = screenUnion();
+    if (!area.isNull()) {
+        constexpr int keep = 120;
+        // A window wider (or taller) than the desktop has no valid range to
+        // clamp into - std::clamp with lo > hi is undefined behaviour - so the
+        // clamp is skipped there and the window simply follows the cursor.
         const int minX = area.left() - width() + keep;
         const int maxX = area.right() - keep;
         if (minX <= maxX) {
-            target.setX(std::clamp(target.x(), minX, maxX));
+            target.setX(qBound(qreal(minX), target.x(), qreal(maxX)));
         }
         const int minY = area.top() - height() + keep;
         const int maxY = area.bottom() - keep;
         if (minY <= maxY) {
-            target.setY(std::clamp(target.y(), minY, maxY));
+            target.setY(qBound(qreal(minY), target.y(), qreal(maxY)));
         }
     }
     // The window is fully transparent for the whole ghost drag (the small card
@@ -987,9 +996,10 @@ void PinWidget::updateDrag(const QPoint& cursor)
     // Over the band when the cursor is up there, or when the top edge of the
     // picture itself has been dragged onto the rope - grabbing a tall capture
     // by its middle never brings the cursor close to the top edge.
-    const QRect frame(target, size());
+    const QRect frame(target.toPoint(), size());
     const QPoint topEdge(frame.center().x(), frame.top());
-    const bool nearTop = RopeWindow::instance()->acceptsDrop(cursor) ||
+    const QPoint cursorPoint = cursor.toPoint();
+    const bool nearTop = RopeWindow::instance()->acceptsDrop(cursorPoint) ||
                          RopeWindow::instance()->acceptsDrop(topEdge);
     if (nearTop && !m_ropeDropReady) {
         // Only on entry: reveal() re-lays out the row and restarts the spring,
@@ -997,10 +1007,10 @@ void PinWidget::updateDrag(const QPoint& cursor)
         RopeWindow::instance()->reveal(true, false, 2000);
     }
     m_ropeDropReady = nearTop;
-    ghost->updateTo(cursor);
+    ghost->updateTo(cursorPoint);
 }
 
-void PinWidget::finishDrag(const QPoint& cursor)
+void PinWidget::finishDrag(const QPointF& cursor)
 {
     Q_UNUSED(cursor)
     m_dragging = false;
@@ -1033,9 +1043,12 @@ void PinWidget::finishDrag(const QPoint& cursor)
         // One move, at the end: the window was deliberately left where it was
         // during the drag (see updateDrag), it just has to land where the user
         // let it go.
-        move(m_dragTargetTopLeft);
+        move(m_dragTargetTopLeft.toPoint());
     }
     setWindowOpacity(m_opacity);
+    // The density was deliberately not applied while the gesture was running;
+    // this is where the pin adopts the monitor it was dropped on.
+    trackScreen();
 }
 
 void PinWidget::hangOnRopeAt(const QRect& from)
@@ -1159,19 +1172,30 @@ void PinWidget::decreaseOpacity()
 
 QScreen* PinWidget::screenForWindow() const
 {
-    // Ownership follows the window body: the centre decides which monitor the
-    // pin belongs to. Using the cursor, the first pixel or the window rectangle
-    // makes the scale flip back and forth while a monitor border cuts through
-    // the window during a drag.
-    if (QScreen* screen = QGuiApplication::screenAt(frameGeometry().center())) {
-        return screen;
-    }
+    // Ownership is the native window's own screen. Qt keeps it in sync with the
+    // platform rule Windows uses (the monitor the window belongs to), and it
+    // does not depend on the window's size - unlike a point such as the centre,
+    // which moves whenever the window is resized and therefore bounced this pin
+    // between two densities while it straddled a border.
     if (QWindow* handle = windowHandle()) {
         if (QScreen* screen = handle->screen()) {
             return screen;
         }
     }
+    if (QScreen* screen = QGuiApplication::screenAt(frameGeometry().center())) {
+        return screen;
+    }
     return QGuiApplication::primaryScreen();
+}
+
+QRect PinWidget::screenUnion() const
+{
+    QRect united;
+    for (const QScreen* screen : QGuiApplication::screens()) {
+        const QRect area = screen->availableGeometry();
+        united = united.isNull() ? area : united.united(area);
+    }
+    return united;
 }
 
 void PinWidget::trackScreen()
@@ -1200,6 +1224,15 @@ void PinWidget::trackScreen()
 
 void PinWidget::applyScreenMetrics()
 {
+    // A gesture owns the geometry for as long as it lasts. Re-scaling in the
+    // middle of a drag is exactly what made a pin crossing the border jump,
+    // lose the pointer and finally freeze: the density changed, the size was
+    // re-applied, the window moved under the cursor, the attribution changed
+    // back, and the pair repeated forever. The density is applied once, when
+    // the gesture ends (finishDrag()/finishResize() call trackScreen() again).
+    if (m_dragging || m_resizing) {
+        return;
+    }
     QScreen* screen = screenForWindow();
     if (screen == nullptr) {
         return;
@@ -1208,25 +1241,9 @@ void PinWidget::applyScreenMetrics()
     if (qFuzzyCompare(dpr, m_dpr)) {
         return;
     }
-    // Budget for the settling passes below. A monitor change can legitimately
-    // need one or two extra rounds (the platform's suggested rect can arrive a
-    // message later), but an unbounded chain of them is a feedback loop that
-    // freezes the UI - which is exactly what an earlier attempt at forcing the
-    // native size produced. Three is enough for the legitimate cases.
-    m_dpiReasserts = 0;
-    // The logical size of the window is intentionally kept: the picture should
-    // occupy the same share of the desktop regardless of the monitor's scale.
-    // What changes is how many real pixels it is drawn with.
-    //
-    // Keeping it needs re-applying, not just re-rendering. When the window
-    // lands on a monitor with another scale, Windows hands over a suggested
-    // rectangle expressed in *physical* pixels (a ratio conversion plus the
-    // border arithmetic), and Qt applies it. Whatever that rectangle turns out
-    // to be, the logical size is then whatever the conversion produced, and
-    // resizeEvent() would happily adopt it as the box: the picture comes back
-    // smaller, or letterboxed when the two axes rounded differently, until the
-    // next manual resize rebuilds the box from scratch. The size the user chose
-    // is kept separately in m_intendedContent for exactly this moment.
+    // Only the density changes. The logical size the user chose is kept: that
+    // is the whole contract for crossing monitors, and it is why nothing here
+    // multiplies or divides the geometry by the ratio.
     m_dpr = dpr;
     if (m_maximized) {
         // A maximized pin has no size of its own: it fills the new monitor.
@@ -1239,55 +1256,30 @@ void PinWidget::applyScreenMetrics()
         repositionToolButtons();
         return;
     }
-    if (m_resizing) {
-        // An edge drag owns the size right now, and its deltas are measured in
-        // logical pixels from where the drag started. Re-rendering at the new
-        // density is all that is safe mid-gesture; finishResize() re-reads the
-        // finished box from the window and records it as the intended size.
-        renderContent(true);
-        return;
-    }
-    reassertContentSize();
+    // Re-rasterise the original pixels for the new density, in the same logical
+    // box, then make the window match that box again.
+    m_contentSize = m_intendedContent;
+    renderContent();
+    applyIntendedSize();
+    repositionToolButtons();
 }
 
-void PinWidget::reassertContentSize()
+void PinWidget::applyIntendedSize()
 {
-    if (m_intendedContent.isEmpty()) {
+    if (m_intendedContent.isEmpty() || m_maximized || m_dragging ||
+        m_resizing) {
         return;
     }
-    ++m_dpiReasserts;
-    // Held until this transition has settled: Qt can deliver the monitor's
-    // suggested rect in a later message, and that resize must not be adopted as
-    // if the user had dragged an edge.
-    m_dpiGuard = true;
-    m_contentSize = m_intendedContent;
-    updateLayoutMetrics();
-    m_layout->invalidate();
-    m_layout->activate();
-    // Render first: the label's pixmap is what the layout measures, so the
-    // window has to be sized after the picture is the right size again.
-    renderContent();
-    const QSize target(m_contentSize.width() + 2 * m_inset,
-                       m_contentSize.height() + 2 * m_inset);
-    // Rebuild the native surface. Qt keeps a backing store, and on Windows a
-    // translucent window keeps a layered DIB, allocated for the density it was
-    // created with; a monitor change does not necessarily throw it away. The
-    // window is then painted from it at the old scale - a 1.5x render shown on
-    // a 100% screen overflows and is clipped to its top-left, a 1.0x render on
-    // a 150% screen comes back at two thirds - until something else forces a
-    // real resize, which is why starting another drag appeared to fix it.
-    // One pixel of size is enough to make Qt allocate a new store, and it is
-    // taken back in the same breath, so nothing is ever painted at that size.
-    m_surfaceNudge = true;
+    const QSize target(m_intendedContent.width() + 2 * m_inset,
+                       m_intendedContent.height() + 2 * m_inset);
     if (size() == target) {
-        resize(target + QSize(1, 1));
+        return;
     }
-    // Only the size is re-applied; where the window landed (the position
-    // Qt/Windows chose for the new monitor) is left alone.
+    // Only the size is asserted; the position stays where the platform put the
+    // window when it landed on the new monitor.
+    m_fixingSize = true;
     setGeometry(QRect(pos(), target));
-    m_surfaceNudge = false;
-    repositionToolButtons();
-    QTimer::singleShot(150, this, [this]() { m_dpiGuard = false; });
+    m_fixingSize = false;
 }
 
 void PinWidget::showEvent(QShowEvent* event)

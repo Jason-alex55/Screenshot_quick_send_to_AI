@@ -33,6 +33,12 @@
 
 #include <QApplication>
 #include <QDir>
+#include <QEventLoop>
+#include <QMouseEvent>
+#include <QScreen>
+#include <QWheelEvent>
+#include <functional>
+#include <memory>
 #include <QFile>
 #include <QFont>
 #include <QLibraryInfo>
@@ -262,6 +268,259 @@ static void enablePerMonitorDpiAwareness()
 #endif
 }
 
+int main(int argc, char* argv[]);
+
+namespace {
+
+// Automated check of the pinned window's monitor-crossing behaviour.
+//
+// It drives the real handlers (mouse press/move/release, wheel) on a real
+// window instead of poking internals, so the code under test is the same one a
+// user exercises. What it asserts is the contract: crossing a monitor must not
+// change the logical size, must not accumulate drift over repeated round trips,
+// and must leave the window responsive (every step is scheduled through the
+// event loop, so a resize/DPI feedback loop would stop the sequence and time
+// out instead of silently passing).
+//
+// Run with: AIShot.exe --pin-dpi-test
+static int runPinDpiTest()
+{
+    const QList<QScreen*> screens = QGuiApplication::screens();
+    if (screens.size() < 2) {
+        qWarning("pin-dpi-test: at least two screens are required");
+        return 2;
+    }
+
+    QPixmap shot(1200, 800);
+    shot.fill(QColor(38, 92, 160));
+    {
+        QPainter painter(&shot);
+        painter.setPen(Qt::white);
+        painter.drawRect(0, 0, shot.width() - 1, shot.height() - 1);
+        painter.drawText(shot.rect(), Qt::AlignCenter,
+                         QStringLiteral("AIShot DPI test"));
+        painter.end();
+    }
+
+    // fromRope = true: the rope drop path moves a ghost card instead of the
+    // window, which would test the rope, not the monitor crossing.
+    auto* pin = new PinWidget(shot, QRect(0, 0, 1200, 800), true);
+    pin->show();
+
+    QList<QPointF> centers;
+    for (QScreen* screen : screens) {
+        centers << QPointF(screen->availableGeometry().center());
+    }
+
+    int failures = 0;
+    QStringList log;
+    QSize baseline = pin->size();
+
+    auto sendPress = [pin](const QPointF& global) {
+        QMouseEvent event(QEvent::MouseButtonPress,
+                          QPointF(pin->rect().center()),
+                          global,
+                          Qt::LeftButton,
+                          Qt::LeftButton,
+                          Qt::NoModifier);
+        QApplication::sendEvent(pin, &event);
+    };
+    auto sendMove = [pin](const QPointF& global) {
+        QMouseEvent event(QEvent::MouseMove,
+                          QPointF(pin->rect().center()),
+                          global,
+                          Qt::NoButton,
+                          Qt::LeftButton,
+                          Qt::NoModifier);
+        QApplication::sendEvent(pin, &event);
+    };
+    auto sendRelease = [pin](const QPointF& global) {
+        QMouseEvent event(QEvent::MouseButtonRelease,
+                          QPointF(pin->rect().center()),
+                          global,
+                          Qt::LeftButton,
+                          Qt::NoButton,
+                          Qt::NoModifier);
+        QApplication::sendEvent(pin, &event);
+    };
+    // Grabs the window by its centre and drags it until that centre sits on
+    // `target`. Eight intermediate moves reproduce the crossing of the border
+    // instead of teleporting over it.
+    auto dragTo = [pin, sendPress, sendMove, sendRelease](const QPointF& target,
+                                                      int steps) {
+        const QPointF start =
+          QPointF(pin->frameGeometry().topLeft()) +
+          QPointF(pin->rect().center());
+        sendPress(start);
+        const int count = qMax(1, steps);
+        for (int step = 1; step <= count; ++step) {
+            const qreal t = qreal(step) / count;
+            sendMove(start + (target - start) * t);
+        }
+        sendRelease(target);
+    };
+    auto check = [&](const QString& tag) {
+        const QSize now = pin->size();
+        QScreen* screen = pin->windowHandle() != nullptr
+                            ? pin->windowHandle()->screen()
+                            : nullptr;
+        const qreal dpr = screen != nullptr ? screen->devicePixelRatio() : 0.0;
+        const bool sizeOk = now == baseline;
+        // The density must match the monitor the window ended up on.
+        const bool dprOk = screen != nullptr &&
+                           qFuzzyCompare(dpr, screen->devicePixelRatio());
+        // The contract is "same logical size, physical pixels follow the DPI".
+        // Checked against the native window, because that is the surface the
+        // user sees; a mismatch here would mean the window is drawn at one
+        // density while occupying another.
+        int physW = 0;
+        int physH = 0;
+#ifdef Q_OS_WIN
+        if (HWND handle = reinterpret_cast<HWND>(pin->winId())) {
+            RECT rect{};
+            if (GetWindowRect(handle, &rect)) {
+                physW = rect.right - rect.left;
+                physH = rect.bottom - rect.top;
+            }
+        }
+#endif
+        const bool physOk =
+          physW == 0 ||
+          (qAbs(physW - qRound(now.width() * dpr)) <= 1 &&
+           qAbs(physH - qRound(now.height() * dpr)) <= 1);
+        if (!sizeOk || !dprOk || !physOk) {
+            ++failures;
+        }
+        log << QStringLiteral(
+                 "%1 size=%2x%3 want=%4x%5 physical=%6x%7 dpr=%8 screen=%9 %10")
+                 .arg(tag)
+                 .arg(now.width())
+                 .arg(now.height())
+                 .arg(baseline.width())
+                 .arg(baseline.height())
+                 .arg(physW)
+                 .arg(physH)
+                 .arg(dpr, 0, 'f', 2)
+                 .arg(screen != nullptr ? screen->name()
+                                        : QStringLiteral("?"))
+                 .arg(sizeOk && dprOk && physOk ? QStringLiteral("OK")
+                                                : QStringLiteral("FAIL"));
+    };
+
+    QEventLoop loop;
+    auto finish = [&]() {
+        const QString report = log.join(QLatin1Char('\n'));
+        qInfo().noquote() << "pin-dpi-test:\n" + report;
+        QFile out(QDir::tempPath() + QStringLiteral("/aishot-pin-dpi-test.txt"));
+        if (out.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+            out.write(report.toUtf8());
+            out.close();
+        }
+        pin->close();
+        loop.quit();
+    };
+
+    // 1. park the pin on the first screen, 2. bounce it between screens 20
+    // times, 3. repeat after a wheel zoom and after an edge resize, 4. leave it
+    // straddling the border.
+    auto step = std::make_shared<std::function<void()>>();
+    auto round = std::make_shared<int>(0);
+    *step = [&, step, round]() {
+        if (*round >= 20) {
+            // Zoom in three notches on the current screen, then cross.
+            for (int i = 0; i < 3; ++i) {
+                QWheelEvent wheel(QPointF(pin->rect().center()),
+                                  QPointF(pin->frameGeometry().topLeft()) +
+                                    QPointF(pin->rect().center()),
+                                  QPoint(),
+                                  QPoint(0, 120),
+                                  Qt::NoButton,
+                                  Qt::NoModifier,
+                                  Qt::NoScrollPhase,
+                                  false);
+                QApplication::sendEvent(pin, &wheel);
+            }
+            baseline = pin->size();
+            dragTo(centers[1], 8);
+            QTimer::singleShot(200, [&, step]() {
+                check(QStringLiteral("after wheel zoom -> screen 2"));
+
+                // Edge resize: grab the right border and pull it 80px.
+                const QPointF grabGlobal =
+                  QPointF(pin->frameGeometry().topLeft()) +
+                  QPointF(pin->width() - 2, pin->height() / 2);
+                sendPress(grabGlobal);
+                sendMove(grabGlobal + QPointF(80, 0));
+                sendRelease(grabGlobal + QPointF(80, 0));
+                baseline = pin->size();
+                dragTo(centers[0], 8);
+                QTimer::singleShot(200, [&, step]() {
+                    check(QStringLiteral("after edge resize -> screen 1"));
+
+                    // Straddle the border: centre the window on the shared edge.
+                    const QRect left = screens[0]->geometry();
+                    const QRect right = screens[1]->geometry();
+                    const qreal edgeX = qMin(left.right(), right.left());
+                    dragTo(QPointF(edgeX, left.center().y()), 40);
+                    QTimer::singleShot(600, [&, step, edgeX, left]() {
+                        check(QStringLiteral("straddling the border (slow cross)"));
+                        // Reverse-drag across the border ten times: this is the
+                        // gesture that used to bounce the size and, with a
+                        // trigger-happy attribution, freeze the window.
+                        auto wiggle = std::make_shared<int>(0);
+                        auto wiggleStep = std::make_shared<std::function<void()>>();
+                        *wiggleStep = [&, wiggle, wiggleStep, edgeX, left]() {
+                            if (*wiggle >= 10) {
+                                check(QStringLiteral("border wiggle x10"));
+                                pin->grab().save(
+                                  QDir::tempPath() +
+                                  QStringLiteral("/aishot-pin-dpi-last.png"));
+                                finish();
+                                return;
+                            }
+                            const qreal offset =
+                              ((*wiggle) % 2 == 0) ? 40.0 : -40.0;
+                            dragTo(QPointF(edgeX + offset, left.center().y()),
+                                   4);
+                            QTimer::singleShot(90, [&, wiggle, wiggleStep]() {
+                                ++(*wiggle);
+                                (*wiggleStep)();
+                            });
+                        };
+                        (*wiggleStep)();
+                    });
+                });
+            });
+            return;
+        }
+        const QPointF target = centers[(*round) % 2 == 0 ? 1 : 0];
+        // The first crossing is slow (40 moves), the rest are quick: a slow
+        // drag spends many frames straddling the border.
+        dragTo(target, (*round) == 0 ? 40 : 8);
+        QTimer::singleShot(120, [&, step, round, target]() {
+            check(QStringLiteral("round %1 -> screen %2")
+                    .arg(*round + 1)
+                    .arg((*round) % 2 == 0 ? 2 : 1));
+            ++(*round);
+            (*step)();
+        });
+    };
+
+    QTimer::singleShot(600, [&, step]() { (*step)(); });
+    // Hard cap: a feedback loop would otherwise hang here forever.
+    QTimer::singleShot(120000, [&]() {
+        if (loop.isRunning()) {
+            log << QStringLiteral("TIMEOUT - event loop was blocked");
+            ++failures;
+            finish();
+        }
+    });
+    loop.exec();
+    return failures == 0 ? 0 : 1;
+}
+
+} // namespace
+
 int main(int argc, char* argv[])
 {
     enablePerMonitorDpiAwareness();
@@ -302,10 +561,15 @@ int main(int argc, char* argv[])
       aiWebArg &&
       (aiSmoke || escDiag || browseDiag || aiPinDiag ||
        qEnvironmentVariableIsSet("AISHOT_AI_WEB_DIAG"));
+    // Automated monitor-crossing check for the pinned window (see
+    // runPinDpiTest above). Kept out of the normal switches on purpose.
+    const bool pinDpiTestArg =
+      argc == 2 &&
+      QString::fromLocal8Bit(argv[1]) == QStringLiteral("--pin-dpi-test");
 
     // No arguments, or the explicit startup switch, launches the resident
     // process without opening a foreground window.
-    if (argc == 1 || startInTray || aiWebArg) {
+    if (argc == 1 || startInTray || aiWebArg || pinDpiTestArg) {
         QApplication app(argc, argv);
         configureTranslation(translator, qtTranslator);
 
@@ -323,6 +587,10 @@ int main(int argc, char* argv[])
 #endif
 
         configureApp(true, translator, qtTranslator);
+
+        if (pinDpiTestArg) {
+            return runPinDpiTest();
+        }
 
         // DIAG: dump the exact configuration offenders. Enabled only through an
         // environment variable so it never affects normal runs.

@@ -58,16 +58,22 @@ private:
 
     // Per-monitor DPI: the window re-renders whenever the monitor that owns it
     // changes density (dragged across monitors, scaling changed in Settings).
-    // Ownership is decided by the window body, never by the cursor or by the
-    // first pixel: a window straddling the border would flip back and forth.
+    // Ownership comes from the native window (Qt/Windows already agree on it),
+    // never from the cursor and never from a point that moves while the window
+    // is being resized - that is what made a pin straddling the border flip
+    // between two densities and lock up.
     QScreen* screenForWindow() const;
+    // Bounding rect of every accessible screen, in logical pixels. Used as the
+    // limit for zoom/resize so that crossing a border does not suddenly clamp
+    // the window to the new monitor's size.
+    QRect screenUnion() const;
     void trackScreen();
     void applyScreenMetrics();
-    // Re-applies the size the user gave the pin (m_intendedContent) after the
-    // window crossed to a monitor with another scale factor. Windows' suggested
-    // rect preserves physical pixels, so the logical size changes by the ratio
-    // and the picture came back smaller or letterboxed.
-    void reassertContentSize();
+    // Applies the logical size the user chose (m_intendedContent) to the window.
+    // Idempotent: returning the same geometry is a no-op, so the platform's
+    // suggested rectangle for a new monitor is corrected exactly once and can
+    // never start a resize/DPI feedback loop.
+    void applyIntendedSize();
 
     // Draws the picture for the current monitor density. The source image is
     // kept at full resolution, so every screen gets a native-pixel copy instead
@@ -104,8 +110,8 @@ private:
     // an offscreen render of the whole window. It is switched off for the length
     // of a drag or a resize and restored afterwards.
     void setShadowEnabled(bool enabled);
-    void beginResize(int edges, const QPoint& cursor);
-    void updateResize(const QPoint& cursor);
+    void beginResize(int edges, const QPointF& cursor);
+    void updateResize(const QPointF& cursor);
     void finishResize();
 
     // Window controls drawn on top of the pinned image. The pin toggle sits in
@@ -125,9 +131,9 @@ private:
     // RopeDragGhost draws the shrinking card, because a window cannot resize
     // itself inside a native move loop. Letting go over the band hangs the
     // picture on the rope.
-    void beginDrag(const QPoint& cursor);
-    void updateDrag(const QPoint& cursor);
-    void finishDrag(const QPoint& cursor);
+    void beginDrag(const QPointF& cursor);
+    void updateDrag(const QPointF& cursor);
+    void finishDrag(const QPointF& cursor);
     void hangOnRopeAt(const QRect& from);
     bool ropeDropAvailable() const;
 
@@ -160,20 +166,24 @@ private:
 
     const bool m_fromRope{ false };
     bool m_dragging{ false };
-    QPoint m_dragStartCursor;
-    QPoint m_dragStartTopLeft;
-    QPoint m_dragGrab;
+    // All gesture positions are logical floating-point coordinates: dragging a
+    // window across a border changes the density under it, and rounding every
+    // mouse move to integers there accumulates a visible offset. Negative
+    // coordinates are normal for monitors left of / above the primary one.
+    QPointF m_dragStartCursor;
+    QPointF m_dragStartTopLeft;
+    QPointF m_dragGrab;
     int m_dragDistance{ 0 };
     // Where the window would go if the drop is aborted. Applied once at the
     // end: while the ghost card is following the cursor the real window stays
     // put (moving a translucent top-level window at pointer rate made the rest
     // of the screen flicker).
-    QPoint m_dragTargetTopLeft;
+    QPointF m_dragTargetTopLeft;
     bool m_ropeDropReady{ false };
 
     int m_resizeEdges{ ResizeNone };
     bool m_resizing{ false };
-    QPoint m_resizeStartCursor;
+    QPointF m_resizeStartCursor;
     QRect m_resizeStartGeometry;
     int m_resizeStartInset{ 7 };       // padding frozen until the drag ends
 
@@ -198,11 +208,10 @@ private:
     int m_iconSize{ 0 };      // glyph size inside a button, 0 = not rendered yet
     QPointer<QScreen> m_trackedScreen;
     bool m_screenSignalConnected{ false };
-    bool m_dpiGuard{ false }; // a monitor change is being absorbed
-    bool m_surfaceNudge{ false }; // the one-pixel resize that rebuilds the surface
-    // How many times the size has been re-applied for the current monitor
-    // change. Bounded so that a feedback loop can never freeze the UI.
-    int m_dpiReasserts{ 0 };
+    // Re-entrancy latch for applyIntendedSize(): the resize it performs comes
+    // back as a resizeEvent, and without the latch a window manager that
+    // refuses the requested size would turn the correction into a loop.
+    bool m_fixingSize{ false };
 
 private slots:
     void showContextMenu(const QPoint& pos);
