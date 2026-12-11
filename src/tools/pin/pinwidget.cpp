@@ -323,6 +323,71 @@ PinWidget::PinWidget(const QPixmap& pixmap,
     PINTRACE(QStringLiteral("ctor done startScreenDpr=%1").arg(m_dpr, 0, 'f', 2));
 }
 
+#ifdef Q_OS_WIN
+bool PinWidget::nativeEvent(const QByteArray& eventType,
+                            void* message,
+                            qintptr* result)
+{
+    Q_UNUSED(eventType)
+    auto* msg = static_cast<MSG*>(message);
+    const QSize intended = intendedWindowSize();
+    if (!intended.isEmpty() && !m_maximized) {
+        switch (msg->message) {
+            case WM_GETDPISCALEDSIZE: {
+                // wParam = the target monitor's DPI, lParam = SIZE* to fill in
+                // physical pixels. Answering with the user's own box (converted
+                // for the new density) makes Windows *suggest* exactly the
+                // rectangle this window wants, so Qt applies a geometry it
+                // computed itself - backing store, ratio and geometry stay in
+                // step, and no correction is needed afterwards.
+                const UINT dpi = static_cast<UINT>(msg->wParam);
+                auto* size = reinterpret_cast<SIZE*>(msg->lParam);
+                if (dpi > 0 && size != nullptr) {
+                    size->cx = qRound(intended.width() * dpi / 96.0);
+                    size->cy = qRound(intended.height() * dpi / 96.0);
+                    PINTRACE(QStringLiteral(
+                               "nativeEvent GETDPISCALEDSIZE dpi=%1 -> %2x%3")
+                               .arg(dpi)
+                               .arg(size->cx)
+                               .arg(size->cy));
+                    *result = TRUE;
+                    return true;
+                }
+                break;
+            }
+            case WM_DPICHANGED: {
+                // Belt and braces: some transitions arrive with a suggested
+                // rectangle that still carries the old physical size. Keep the
+                // position Windows chose, replace the size with the user's.
+                const UINT dpi = LOWORD(msg->wParam);
+                auto* rect = reinterpret_cast<RECT*>(msg->lParam);
+                if (dpi > 0 && rect != nullptr) {
+                    const int cx = qRound(intended.width() * dpi / 96.0);
+                    const int cy = qRound(intended.height() * dpi / 96.0);
+                    if (rect->right - rect->left != cx ||
+                        rect->bottom - rect->top != cy) {
+                        PINTRACE(QStringLiteral(
+                                   "nativeEvent DPICHANGED dpi=%1 suggested="
+                                   "%2x%3 -> %4x%5")
+                                   .arg(dpi)
+                                   .arg(rect->right - rect->left)
+                                   .arg(rect->bottom - rect->top)
+                                   .arg(cx)
+                                   .arg(cy));
+                        rect->right = rect->left + cx;
+                        rect->bottom = rect->top + cy;
+                    }
+                }
+                break;
+            }
+            default:
+                break;
+        }
+    }
+    return QWidget::nativeEvent(eventType, message, result);
+}
+#endif
+
 void PinWidget::createToolButtons()
 {
     auto makeButton = [this](const QPixmap& pixmap, const QString& tip) {
@@ -748,17 +813,16 @@ void PinWidget::toggleMaximize()
             m_intendedContent = m_restoreContent;
             renderContent();
         }
-        // The layout still carries the maximized minimum size at this point
-        // (a QLabel's minimum is its pixmap). Recompute it, otherwise
-        // setGeometry() is clamped and the pin stays screen-sized.
+        // Chrome metrics have to follow the restored box BEFORE the layout is
+        // laid out and before the window is sized: the padding is derived from
+        // the content (a maximized pin carries a wider one), and the layout's
+        // minimum size - a QLabel's minimum is its pixmap - plus that padding is
+        // what setGeometry() gets clamped to. Doing this in the other order left
+        // the minimum computed with the maximized padding, so restoring grew the
+        // window by 8 logical pixels (660x440 instead of 652x432).
+        updateLayoutMetrics();
         m_layout->invalidate();
         m_layout->activate();
-        // Chrome metrics have to follow the restored box BEFORE the window is
-        // sized: the padding is derived from the content (a maximized pin has a
-        // wider one), and resizeEvent derives the window size from it. Restoring
-        // with the maximized padding grew the window by 8 logical pixels every
-        // round trip - the size drift the user sees after maximize/restore.
-        updateLayoutMetrics();
         setGeometry(m_restoreGeometry);
         m_maxButton->setIcon(
           QIcon(glyphPixmap(1, m_maxButton->iconSize().width())));
@@ -866,7 +930,24 @@ void PinWidget::resizeEvent(QResizeEvent* event)
         if (event->size() != target || geometry().size() != target) {
             PINTRACE(incoming + QStringLiteral(" [platform size != intended %1]")
                                .arg(geoText(target)));
-            applyIntendedSize(event->size());
+            // NOT setGeometry() from here. This handler runs inside the
+            // platform's DPI change, and a re-entrant resize makes Qt apply the
+            // new geometry with the old density: the backing store stayed at
+            // 918x618 pixels while claiming a ratio of 2, so the picture was
+            // composited into the top-left quadrant of the window (measured on
+            // the 100% -> 200% crossing). The correction runs once, after the
+            // platform has finished, and by then the answer to
+            // WM_GETDPISCALEDSIZE usually made the size right in the first place.
+            if (!m_sizeFixQueued) {
+                m_sizeFixQueued = true;
+                QMetaObject::invokeMethod(
+                  this,
+                  [this]() {
+                      m_sizeFixQueued = false;
+                      applyIntendedSize();
+                  },
+                  Qt::QueuedConnection);
+            }
             return;
         }
         m_sizeCorrections = 0;
@@ -1189,10 +1270,12 @@ void PinWidget::finishDrag(const QPointF& cursor)
         // let it go.
         move(m_dragTargetTopLeft.toPoint());
     }
-    setWindowOpacity(m_opacity);
-    // The density was deliberately not applied while the gesture was running;
-    // this is where the pin adopts the monitor it was dropped on.
+    // Adopt the density *before* the window becomes visible again: the platform
+    // hands over the new monitor with a paint buffer that still has the old pixel
+    // count, and doing this after setWindowOpacity() put that half-scale frame on
+    // screen for a frame at every release.
     trackScreen();
+    setWindowOpacity(m_opacity);
     PINTRACE(QStringLiteral("finishDrag done"));
 }
 
@@ -1481,6 +1564,26 @@ void PinWidget::applyScreenMetrics()
     m_contentSize = m_intendedContent;
     renderContent();
     applyIntendedSize();
+    // Qt rebuilds the paint buffer when the *logical* size changes. A pure
+    // density change keeps the logical size, so the buffer keeps the previous
+    // pixel count while claiming the new ratio - the picture is then composited
+    // into the top-left quarter of the window. Measured after a 100% -> 200%
+    // crossing in the ghost (rope-card) drag path: surface 918x618 pixels at
+    // ratio 2.0 for a window that is 1836x1236 pixels, which is exactly the
+    // "picture shrank / only a corner is visible" the user reports, and why
+    // starting another drag seemed to repair it (that path repaints).
+    //
+    // One point and back, in the same event-loop turn: the size change is what
+    // makes Qt resize the buffer, and because it happens before any paint there
+    // is nothing to see. Guarded by m_fixingSize so the two resize events do not
+    // trip the intended-size assertion.
+    const QSize nudgeTarget = intendedWindowSize();
+    if (!nudgeTarget.isEmpty()) {
+        m_fixingSize = true;
+        setGeometry(QRect(pos(), nudgeTarget + QSize(1, 1)));
+        setGeometry(QRect(pos(), nudgeTarget));
+        m_fixingSize = false;
+    }
     repositionToolButtons();
     PINTRACE(QStringLiteral("applyScreenMetrics adopted dpr=%1").arg(m_dpr, 0, 'f', 2));
 }
@@ -1641,11 +1744,23 @@ void PinWidget::paintEvent(QPaintEvent* event)
         // backing store handed over: if the picture is clipped while the window
         // is the right size, the difference shows up here.
         const QRect clip = painter.clipRegion().boundingRect();
-        PINTRACE(QStringLiteral("paint box=%1 pictureRect=%2 label=%3 clip=%4")
+        // The paint device is the backing store: its size in *pixels* and its
+        // own ratio are what the picture is really composited into, and they can
+        // disagree with the widget for a frame or for good after a DPI change.
+        const QPaintDevice* device = painter.device();
+        const QString deviceText =
+          QStringLiteral("%1x%2@%3")
+            .arg(device != nullptr ? device->width() : 0)
+            .arg(device != nullptr ? device->height() : 0)
+            .arg(device != nullptr ? device->devicePixelRatioF() : 0.0, 0, 'f',
+                 2);
+        PINTRACE(QStringLiteral(
+                   "paint box=%1 pictureRect=%2 label=%3 clip=%4 surface=%5")
                 .arg(geoText(box),
                      geoText(pictureRect),
                      geoText(m_label->geometry()),
-                     geoText(clip)));
+                     geoText(clip),
+                     deviceText));
     }
 }
 

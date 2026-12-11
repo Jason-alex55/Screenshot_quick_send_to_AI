@@ -445,13 +445,37 @@ static int runPinDpiTest()
         return 2;
     }
 
-    // 900x600 rather than a full-screen capture: the window has to fit, in
-    // physical pixels, on the densest monitor (200% here), otherwise the grab
-    // would run off the bottom of the screen and the corner markers could not
-    // be checked.
-    QPixmap shot(900, 600);
+    // Two construction paths, because they hand the window different things and
+    // only one of them was healthy:
+    //
+    //   rope    - a picture loaded from the shot store: DPR 1, logical geometry.
+    //   capture - what the capture overlay pins: a pixmap carrying the *device*
+    //             pixel ratio of the monitor it was grabbed on, and the selection
+    //             rect in device pixels.
+    //
+    // Same logical picture (900x600) either way, so any difference in behaviour
+    // is the construction, not the content.
+    //   ghost   - a fresh capture (device-pixel ratio + device-pixel rect) with
+    //             the rope enabled, i.e. fromRope = false: dragging then moves a
+    //             ghost card and the window itself only jumps at the release.
+    //             That is the path the toolbar's pin button produces, and the one
+    //             a rope-opened window (fromRope = true) never takes.
+    const QString scenario =
+      QString::fromLatin1(qgetenv("AISHOT_PIN_TEST_SCENARIO")).toLower();
+    const bool ghostScenario = scenario == QLatin1String("ghost");
+    const bool captureScenario = scenario == QLatin1String("capture") ||
+                                 ghostScenario;
+    const QSize picturePixels = captureScenario ? QSize(1800, 1200)
+                                                : QSize(900, 600);
+
+    QPixmap shot(picturePixels);
     shot.fill(QColor(38, 92, 160));
     {
+        // Markers in fractions of the picture, so the same picture can serve
+        // both pixel densities and the promise can be recomputed from whatever
+        // rectangle is actually painted.
+        const int marker = qRound(shot.width() * 0.055);
+        const int pad = qRound(shot.width() * 0.012);
         QPainter painter(&shot);
         painter.setPen(Qt::white);
         const QRect frame = shot.rect().adjusted(0, 0, -1, -1);
@@ -459,8 +483,6 @@ static int runPinDpiTest()
         painter.drawRect(frame.adjusted(3, 3, -3, -3));
         painter.setPen(Qt::NoPen);
         painter.setBrush(QColor(200, 30, 30));
-        const int marker = 46;
-        const int pad = 10;
         painter.drawRect(QRect(pad, pad, marker, marker));
         painter.drawRect(
           QRect(shot.width() - pad - marker, pad, marker, marker));
@@ -475,10 +497,17 @@ static int runPinDpiTest()
                          QStringLiteral("AIShot DPI test"));
         painter.end();
     }
+    if (captureScenario) {
+        shot.setDevicePixelRatio(2.0);
+    }
+    const QRect pinGeometry =
+      captureScenario
+        ? QRect(400, 240, picturePixels.width(), picturePixels.height())
+        : QRect(0, 0, picturePixels.width(), picturePixels.height());
 
     // fromRope = true: the rope drop path moves a ghost card instead of the
     // window, which would test the rope, not the monitor crossing.
-    auto* pin = new PinWidget(shot, QRect(0, 0, 900, 600), true);
+    auto* pin = new PinWidget(shot, pinGeometry, !ghostScenario);
     pin->show();
     // Fully inside the monitor: the constructor leaves the window where the
     // selection was, which can hang over the screen edge, and a partly off-screen
@@ -654,12 +683,11 @@ static int runPinDpiTest()
             // whole and at the promised size: the source ones sit 10px inside
             // its edge, so their box spans the picture minus 20px a side, scaled
             // by however large the picture ends up being drawn.
-            const qreal mx = wantedPhysical.width() / 900.0;
-            const qreal my = wantedPhysical.height() / 600.0;
-            const QRect promisedMarkers(wantedPhysical.left() + qRound(10 * mx),
-                                        wantedPhysical.top() + qRound(10 * my),
-                                        wantedPhysical.width() - qRound(20 * mx),
-                                        wantedPhysical.height() - qRound(20 * my));
+            // The marker pad is a fraction of the picture's *width* in source
+            // pixels, so in drawn pixels it is the same number on both axes
+            // (the picture is scaled uniformly).
+            const int pad = qRound(wantedPhysical.width() * 0.012);
+            const QRect promisedMarkers = wantedPhysical.adjusted(pad, pad, -pad, -pad);
             const int tolX = qMax(8, qRound(promisedMarkers.width() * 0.02));
             const int tolY = qMax(8, qRound(promisedMarkers.height() * 0.02));
             const QRect seen = content.markerBox;
@@ -726,7 +754,15 @@ static int runPinDpiTest()
 
     QEventLoop loop;
     auto finish = [&]() {
-        const QString report = log.join(QLatin1Char('\n'));
+        const QString report =
+          QStringLiteral("scenario=%1 picture=%2x%3 pixmapDpr=%4\n")
+            .arg(ghostScenario ? QStringLiteral("ghost")
+                               : captureScenario ? QStringLiteral("capture")
+                                                 : QStringLiteral("rope"))
+            .arg(picturePixels.width())
+            .arg(picturePixels.height())
+            .arg(shot.devicePixelRatio(), 0, 'f', 2) +
+          log.join(QLatin1Char('\n'));
         qInfo().noquote() << "pin-dpi-test:\n" + report;
         QFile out(QDir::tempPath() + QStringLiteral("/aishot-pin-dpi-test.txt"));
         if (out.open(QIODevice::WriteOnly | QIODevice::Truncate)) {

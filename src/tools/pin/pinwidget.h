@@ -50,6 +50,17 @@ protected:
 
     bool event(QEvent* event) override;
     void paintEvent(QPaintEvent* event) override;
+#ifdef Q_OS_WIN
+    // Per-monitor DPI v2 asks the window what size it wants to become on the
+    // monitor it is moving to (WM_GETDPISCALEDSIZE) and then offers a suggested
+    // rectangle (WM_DPICHANGED). Answering the first one with the user's own
+    // logical size is the only way to have Qt apply a geometry it chose itself:
+    // resizing from inside the resize handler instead leaves the backing store
+    // at the previous pixel size.
+    bool nativeEvent(const QByteArray& eventType,
+                     void* message,
+                     qintptr* result) override;
+#endif
 
 private:
     bool gestureEvent(QGestureEvent* event);
@@ -230,6 +241,9 @@ private:
     // monitor crossing legitimately needs a few corrections.
     int m_sizeCorrections{ 0 };
     QElapsedTimer m_lastSizeCorrection;
+    // A correction already queued for the next event-loop turn: the resize
+    // handler must not resize the window itself (see resizeEvent).
+    bool m_sizeFixQueued{ false };
     // Last code path that asked for a window size, for the trace: the trace is
     // only useful if it names the first writer of a wrong size, not just the
     // value.
