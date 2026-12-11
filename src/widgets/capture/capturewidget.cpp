@@ -17,6 +17,8 @@
 #include "core/qguiappcurrentscreen.h"
 #include "rope/ropestore.h"
 #include "rope/ropewindow.h"
+#include "scroll/scrollsession.h"
+#include "tools/scroll/scrolltool.h"
 #include "tools/copy/copytool.h"
 #include "utils/abstractlogger.h"
 #include "utils/screengrabber.h"
@@ -442,6 +444,9 @@ void CaptureWidget::initButtons()
 {
     auto allButtonTypes = CaptureToolButton::getIterableButtonTypes();
     auto visibleButtonTypes = m_config.buttons();
+    // Scroll capture is new: an existing profile stores its own button list, so
+    // without this the tool would exist but never appear on the toolbar.
+    scroll::ensureToolbarEntry(&visibleButtonTypes);
     const auto requestTasks = m_context.request.tasks();
     if (requestTasks == CaptureRequest::PRINT_GEOMETRY) {
         // Only the geometry is printed, there is nothing to accept.
@@ -704,6 +709,45 @@ void CaptureWidget::hangSelectionOnRope()
     // After close(): the overlay would otherwise sit on top of the flight for
     // the first frame or two.
     RopeWindow::instance()->landNewShot(id, globalSelection);
+}
+
+void CaptureWidget::startScrollCapture()
+{
+    if (m_selection == nullptr || m_selection->geometry().isEmpty()) {
+        OverlayMessage::push(tr("请先框选一个区域"));
+        return;
+    }
+    const QRect local = m_selection->geometry();
+    const QRect global(mapToGlobal(local.topLeft()), local.size());
+    // Check the region while the overlay is still up. A selection that straddles
+    // two screens cannot become one long picture (one session, one pixel scale),
+    // and closing the overlay first would throw the user's selection away just to
+    // tell them it was unusable.
+    scroll::CaptureRegion region;
+    QString error;
+    if (!scroll::resolveRegion(global, &region, &error)) {
+        OverlayMessage::push(error);
+        return;
+    }
+    // The stitched picture is built from live grabs of that region, so nothing
+    // drawn on this overlay can end up in it. The clean crop is only a fallback for
+    // the very first frame, should the live grab fail.
+    const QImage clean =
+      m_context.origScreenshot.copy(m_context.selection).toImage();
+
+    scroll::ScrollSession::Startup startup;
+    startup.logicalRect = global;
+    startup.firstFrame = clean;
+    startup.origin = QStringLiteral("capture toolbar");
+
+    // Leave the way every other one-shot capture does (captureCancelled() before
+    // close() is the hard rule, §2.3), then let this overlay really disappear
+    // before the first grab - otherwise the session would photograph it.
+    emit captureCancelled();
+    close();
+    QTimer::singleShot(120, qApp, [startup]() {
+        scroll::ScrollSession::start(startup);
+    });
 }
 
 QImage CaptureWidget::editedSelectionImage() const
@@ -1891,6 +1935,9 @@ void CaptureWidget::handleToolSignal(CaptureTool::Request r)
             hangSelectionOnRope();
             break;
         }
+        case CaptureTool::REQ_SCROLL_CAPTURE:
+            startScrollCapture();
+            break;
         case CaptureTool::REQ_AI_SEARCH:
             // Stay on screen: the overlay has to remain behind the
             // (always-on-top) AI window so the user can keep looking at what

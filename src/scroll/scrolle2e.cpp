@@ -1,0 +1,1081 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 AIShot Contributors
+
+#include "scrolle2e.h"
+
+#include "ai/ailogging.h"
+#include "scroll/scrollcapturer.h"
+#include "scroll/scrollsession.h"
+
+#include <QApplication>
+#include <QDir>
+#include <QElapsedTimer>
+#include <QEventLoop>
+#include <QFile>
+#include <QFileInfo>
+#include <QFont>
+#include <QGuiApplication>
+#include <QImage>
+#include <QPainter>
+#include <QPair>
+#include <QPaintEvent>
+#include <QScreen>
+#include <QScrollArea>
+#include <QScrollBar>
+#include <QStringList>
+#include <QTimer>
+#include <QVBoxLayout>
+#include <QVector>
+#include <QWidget>
+
+#include <algorithm>
+
+namespace scroll {
+
+namespace {
+
+// ---------------------------------------------------------------------------
+// The fake page.
+//
+// Every band of kBandLogical logical pixels is filled with a colour that encodes
+// its own index: index = (r << 16) | (g << 8) | b. Decoding a stitched picture
+// therefore answers "which page rows, in which order" for every single row, which
+// is the only way to prove that nothing was duplicated or dropped at a seam.
+// ---------------------------------------------------------------------------
+constexpr int kBandLogical = 6;
+constexpr int kBarLogical = 48;
+constexpr int kTextEveryBands = 5;
+
+// The index lives in green/blue; red carries a per-band watermark luminance.
+//
+// The watermark exists because the matcher works on a *grey* signature: bands that
+// differ only in hue are, to it, one featureless surface. Two earlier versions of
+// this palette taught that the hard way - one alternating red on band parity, which
+// made a two-band shift indistinguishable, and one cycling through 64 levels, which
+// still let a fixed bar outvote the real offset. The watermark is a hash of the
+// index, so any wrong offset disagrees on most rows and the real offset wins on
+// evidence. This is a test fixture, not a model of a real page: realistic content
+// (text, images, ragged paragraphs) is what the matcher's own sample page covers.
+QColor bandColor(int index)
+{
+    const quint32 mixed = (quint32(index) * 2654435761u) ^ 0x9E3779B9u;
+    return QColor(8 + int((mixed >> 24) % 90) * 2,
+                  (index >> 8) & 0xFF,
+                  index & 0xFF);
+}
+
+int bandIndex(QRgb pixel)
+{
+    return (qGreen(pixel) << 8) | qBlue(pixel);
+}
+
+// Deliberately encodes an index far past any page: a fixed bar must never decode
+// as page content.
+const QColor kBarColor(0x00, 0x7F, 0xE0);
+
+class FakePage : public QWidget
+{
+public:
+    explicit FakePage(QWidget* parent = nullptr)
+      : QWidget(parent)
+    {
+        setAttribute(Qt::WA_OpaquePaintEvent);
+    }
+
+    void paintEvent(QPaintEvent* event) override
+    {
+        QPainter painter(this);
+        const QRect dirty = event->rect();
+        const int firstBand = qMax(0, dirty.top() / kBandLogical);
+        const int lastBand = dirty.bottom() / kBandLogical;
+        for (int band = firstBand; band <= lastBand; ++band) {
+            painter.fillRect(
+              QRect(0, band * kBandLogical, width(), kBandLogical), bandColor(band));
+        }
+        // Paragraphs: the text is what makes the pages realistic to match against,
+        // and it is kept in the left 45% so the decoding column stays clean.
+        QFont font(QStringLiteral("Segoe UI"));
+        font.setPixelSize(9);
+        painter.setFont(font);
+        painter.setPen(Qt::white);
+        const int lineStep = kBandLogical * kTextEveryBands;
+        const int firstLine = qMax(0, dirty.top() / lineStep);
+        const int lastLine = dirty.bottom() / lineStep;
+        for (int line = firstLine; line <= lastLine; ++line) {
+            const int y = line * lineStep;
+            // Deterministic, varied paragraph shapes.
+            const int words = 3 + (line * 7) % 6;
+            QString text;
+            for (int word = 0; word < words; ++word) {
+                text += QStringLiteral("w%1 ").arg((line * 31 + word * 17) % 97);
+            }
+            painter.drawText(QRect(14, y + 3, int(width() * 0.45), lineStep - 4),
+                             Qt::AlignLeft | Qt::AlignTop,
+                             text.trimmed());
+        }
+        painter.end();
+    }
+};
+
+// ---------------------------------------------------------------------------
+// One instrumented run.
+// ---------------------------------------------------------------------------
+struct Harness
+{
+    QStringList log;
+    int failures{ 0 };
+
+    void check(const QString& name, bool ok, const QString& detail)
+    {
+        if (!ok) {
+            ++failures;
+        }
+        log << QStringLiteral("%1 %2 : %3")
+                 .arg(ok ? QStringLiteral("OK  ") : QStringLiteral("FAIL"), name, detail);
+    }
+    void note(const QString& text) { log << QStringLiteral("     ") + text; }
+};
+
+struct ScrollTrace
+{
+    // Sequence of vertical scrollbar values of the fake page. This is the ground
+    // truth for "did the wheel reach the window", independent of what the picture
+    // shows.
+    QVector<int> values;
+    int maximum{ 0 };
+
+    QString describe() const
+    {
+        QStringList steps;
+        for (int i = 1; i < values.size(); ++i) {
+            const int delta = values.at(i) - values.at(i - 1);
+            if (delta != 0) {
+                steps << QString::number(delta);
+            }
+        }
+        return QStringLiteral("max=%1 last=%2 steps=%3")
+          .arg(maximum)
+          .arg(values.isEmpty() ? -1 : values.last())
+          .arg(steps.isEmpty() ? QStringLiteral("(none)")
+                               : steps.join(QLatin1Char(',')));
+    }
+};
+
+// Samples the scrollbar while a session runs.
+class ScrollWatcher
+{
+public:
+    ScrollWatcher(QScrollArea* area, ScrollTrace* trace)
+      : m_area(area)
+      , m_trace(trace)
+    {
+        m_timer.setInterval(150);
+        QObject::connect(&m_timer, &QTimer::timeout, [this]() { sample(); });
+        m_timer.start();
+        sample();
+    }
+    void stop() { m_timer.stop(); }
+
+private:
+    void sample()
+    {
+        QScrollBar* bar = m_area->verticalScrollBar();
+        if (bar == nullptr) {
+            return;
+        }
+        m_trace->maximum = bar->maximum();
+        m_trace->values << bar->value();
+    }
+    QScrollArea* m_area{ nullptr };
+    ScrollTrace* m_trace{ nullptr };
+    QTimer m_timer;
+};
+
+struct Outcome
+{
+    QImage image;
+    QStringList notices;
+    QString lastNotice;
+    QString pausedNotice;
+    int rows{ 0 };
+    bool finished{ false };
+    bool cancelled{ false };
+    bool paused{ false };
+    bool timedOut{ false };
+    ScrollSession::Mode mode{ ScrollSession::Mode::Manual };
+};
+
+// Lets the desktop catch up: a widget added after the window is already visible
+// only reaches the screen on the next paint, and the session's first frame is a
+// live grab of whatever is there at that moment.
+void settle(int ms)
+{
+    QEventLoop loop;
+    QTimer::singleShot(ms, &loop, &QEventLoop::quit);
+    loop.exec();
+}
+
+void closeResultWindows()
+{
+    const QList<QWidget*> widgets = QApplication::topLevelWidgets();
+    for (QWidget* widget : widgets) {
+        if (widget != nullptr &&
+            widget->windowTitle() == QStringLiteral("长截图结果")) {
+            widget->close();
+        }
+    }
+}
+
+// Drives one session to the end and hands back everything it said.
+//
+// Manual mode posts wheel notches the way a user would and stops when the picture
+// has stopped growing; auto mode lets the session post them and treats "paused
+// because nothing is new any more" as the natural end.
+Outcome driveSession(ScrollSession* session,
+                     bool autoMode,
+                     quintptr target,
+                     int budgetMs)
+{
+    Outcome out;
+    if (autoMode) {
+        session->setMode(ScrollSession::Mode::Auto);
+    }
+    QEventLoop loop;
+    QTimer guard;
+    guard.setSingleShot(true);
+    QObject::connect(&guard, &QTimer::timeout, &loop, [&]() {
+        out.timedOut = true;
+        loop.quit();
+    });
+    guard.start(budgetMs);
+
+    QObject::connect(session,
+                     &ScrollSession::finished,
+                     &loop,
+                     [&](const QImage& image) {
+                         out.image = image;
+                         out.finished = true;
+                         loop.quit();
+                     });
+    QObject::connect(session, &ScrollSession::cancelled, &loop, [&]() {
+        out.cancelled = true;
+        loop.quit();
+    });
+    QObject::connect(session,
+                     &ScrollSession::noticeChanged,
+                     &loop,
+                     [&](const QString& text) {
+                         out.notices << text;
+                         out.lastNotice = text;
+                     });
+    QObject::connect(session,
+                     &ScrollSession::modeChanged,
+                     &loop,
+                     [&](ScrollSession::Mode mode) { out.mode = mode; });
+    QObject::connect(session,
+                     &ScrollSession::stateChanged,
+                     &loop,
+                     [&](ScrollSession::State state) {
+                         if (state != ScrollSession::State::Paused) {
+                             return;
+                         }
+                         out.paused = true;
+                         out.pausedNotice = out.lastNotice;
+                         // "Nothing new" is an answer: keep what is there.
+                         QTimer::singleShot(60, session, [session]() {
+                             session->requestFinish();
+                         });
+                     });
+
+    QTimer pump;
+    QTimer watch;
+    QElapsedTimer sinceGrowth;
+    sinceGrowth.start();
+    int lastRows = session->rows();
+    if (!autoMode) {
+        pump.setInterval(700);
+        QObject::connect(&pump, &QTimer::timeout, &loop, [&]() {
+            postWheel(target, session->region(), 3);
+        });
+        pump.start();
+        watch.setInterval(250);
+        QObject::connect(&watch, &QTimer::timeout, &loop, [&]() {
+            const int rows = session->rows();
+            if (rows != lastRows) {
+                lastRows = rows;
+                sinceGrowth.restart();
+            } else if (sinceGrowth.elapsed() > 2600) {
+                session->requestFinish();
+            }
+        });
+        watch.start();
+    }
+
+    loop.exec();
+    pump.stop();
+    watch.stop();
+    out.rows = lastRows;
+    if (!out.finished && !out.cancelled) {
+        // Timed out: stop everything, then report what was captured.
+        out.rows = session->rows();
+        session->requestCancel();
+    }
+    return out;
+}
+
+struct Rig
+{
+    QWidget* window{ nullptr };
+    QScrollArea* area{ nullptr };
+    FakePage* page{ nullptr };
+    QWidget* bar{ nullptr };
+    int contentHeight{ 0 };
+
+    void destroy()
+    {
+        if (window != nullptr) {
+            window->close();
+            window->deleteLater();
+            window = nullptr;
+        }
+    }
+};
+
+Rig buildRig(const QRect& screenLogical,
+             int contentHeight,
+             bool stickyBar,
+             bool useScrollBar)
+{
+    Rig rig;
+    rig.contentHeight = contentHeight;
+    auto* window = new QWidget(nullptr);
+    window->setWindowTitle(QStringLiteral("AIShot scroll target"));
+    window->setAttribute(Qt::WA_DeleteOnClose, false);
+    const QSize windowSize(600, 480);
+    window->setGeometry(QRect(screenLogical.topLeft() + QPoint(70, 70), windowSize));
+
+    auto* page = new FakePage();
+    auto* area = new QScrollArea(window);
+    area->setFrameShape(QFrame::NoFrame);
+    area->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    area->setVerticalScrollBarPolicy(useScrollBar
+                                       ? Qt::ScrollBarAlwaysOn
+                                       : Qt::ScrollBarAlwaysOff);
+    area->setWidget(page);
+    area->setWidgetResizable(false);
+    auto* layout = new QVBoxLayout(window);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->addWidget(area);
+    rig.window = window;
+    rig.area = area;
+    rig.page = page;
+
+    window->show();
+    window->raise();
+    window->activateWindow();
+    // Layout settled: the page has to be exactly as wide as the viewport or a
+    // horizontal scrollbar would appear and change the geometry mid-run.
+    QApplication::processEvents();
+    page->setFixedSize(area->viewport()->width(), contentHeight);
+    QApplication::processEvents();
+
+    if (stickyBar) {
+        auto* bar = new QWidget(area->viewport());
+        bar->setObjectName(QStringLiteral("fakeFixedBar"));
+        bar->setAutoFillBackground(true);
+        QPalette palette = bar->palette();
+        palette.setColor(QPalette::Window, kBarColor);
+        bar->setPalette(palette);
+        bar->setGeometry(0,
+                         area->viewport()->height() - kBarLogical,
+                         area->viewport()->width(),
+                         kBarLogical);
+        bar->raise();
+        bar->show();
+        rig.bar = bar;
+    }
+    return rig;
+}
+
+// How many page bands the page contains, plus slack for the colour of the last
+// partial band and for the bar.
+int maxBandOf(const Rig& rig)
+{
+    return rig.contentHeight / kBandLogical + 4;
+}
+
+// ---------------------------------------------------------------------------
+// Decoding a stitched picture.
+//
+// For one column of the result: the band index of every row (-1 where the pixel
+// is not an exact band colour - a seam, a text glyph, the fixed bar). The run
+// structure of that column is the verdict:
+//   * consecutive runs must be consecutive indices   (order, no duplicates)
+//   * every interior run must be one band tall       (no lost or doubled rows)
+// ---------------------------------------------------------------------------
+struct StitchReport
+{
+    bool orderOk{ true };
+    bool lengthOk{ true };
+    int bands{ 0 };
+    int repeats{ 0 };
+    int firstBand{ -1 };
+    int lastBand{ -1 };
+    int unknownRows{ 0 };
+    int worstDeviation{ 0 };
+    QString detail;
+};
+
+StitchReport analyse(const QImage& image, int bandPixels, int maxBand)
+{
+    StitchReport report;
+    if (image.isNull()) {
+        report.orderOk = false;
+        report.lengthOk = false;
+        report.detail = QStringLiteral("empty image");
+        return report;
+    }
+    const QImage rgb = image.format() == QImage::Format_RGB32
+                         ? image
+                         : image.convertToFormat(QImage::Format_RGB32);
+    // Three columns, away from the text (left 45%) and away from the scrollbar.
+    const int xs[] = { int(rgb.width() * 0.55), int(rgb.width() * 0.70),
+                       int(rgb.width() * 0.85) };
+    for (const int x : xs) {
+        int previous = -1;   // index of the run being measured
+        int runLength = 0;
+        int runs = 0;
+        int lastSeen = -1;   // survives the unknown rows, for the order test
+        int firstBand = -1;
+        int lastBand = -1;
+        int bands = 0;
+        int repeats = 0;
+        int worstDeviation = 0;
+        bool orderOk = true;
+        bool lengthOk = true;
+        for (int y = 0; y < rgb.height(); ++y) {
+            const QRgb pixel =
+              reinterpret_cast<const QRgb*>(rgb.constScanLine(y))[x];
+            const int band = bandIndex(pixel);
+            const int value = band <= maxBand ? band : -1;
+            if (value < 0) {
+                ++report.unknownRows;
+                previous = -1;
+                runLength = 0;
+                continue;
+            }
+            if (value == previous) {
+                ++runLength;
+                continue;
+            }
+            if (runLength > 0) {
+                ++runs;
+                // The first run is the partial band at the top of the window; the
+                // last one is partial at the bottom. Everything between has to be
+                // exactly one band tall, which is what proves no row was lost or
+                // doubled at a seam.
+                if (runs > 1) {
+                    const int deviation = qAbs(runLength - bandPixels);
+                    worstDeviation = qMax(worstDeviation, deviation);
+                    if (deviation > 3) {
+                        lengthOk = false;
+                    }
+                }
+            }
+            if (lastSeen >= 0) {
+                if (value == lastSeen) {
+                    // The strip that follows a spliced-in fixed bar starts on the
+                    // page row the bar was covering, which can be the middle of a
+                    // band: the band then appears once before and once after the
+                    // bar. One such repeat per bar is legitimate.
+                    ++repeats;
+                } else if (value != lastSeen + 1) {
+                    orderOk = false;
+                }
+            }
+            lastSeen = value;
+            if (firstBand < 0) {
+                firstBand = value;
+            }
+            lastBand = value;
+            ++bands;
+            previous = value;
+            runLength = 1;
+        }
+        report.orderOk = report.orderOk && orderOk;
+        report.repeats = qMax(report.repeats, repeats);
+        report.lengthOk = report.lengthOk && lengthOk;
+        report.worstDeviation = qMax(report.worstDeviation, worstDeviation);
+        report.bands = qMax(report.bands, bands);
+        if (report.firstBand < 0) {
+            report.firstBand = firstBand;
+        }
+        report.lastBand = qMax(report.lastBand, lastBand);
+    }
+    report.detail = QStringLiteral("%1x%2").arg(image.width()).arg(image.height());
+    return report;
+}
+
+// Rows whose pixels are the fixed bar, as (first, last) inclusive ranges.
+QVector<QPair<int, int>> barRanges(const QImage& image, int bandPixels)
+{
+    QVector<QPair<int, int>> ranges;
+    if (image.isNull()) {
+        return ranges;
+    }
+    const QImage rgb = image.format() == QImage::Format_RGB32
+                         ? image
+                         : image.convertToFormat(QImage::Format_RGB32);
+    // Sample the middle of the picture: the bar spans the viewport width.
+    const int x = rgb.width() / 2;
+    int start = -1;
+    for (int y = 0; y < rgb.height(); ++y) {
+        const QRgb pixel = reinterpret_cast<const QRgb*>(rgb.constScanLine(y))[x];
+        const bool isBar =
+          qAbs(qRed(pixel) - kBarColor.red()) <= 6 &&
+          qAbs(qGreen(pixel) - kBarColor.green()) <= 6 &&
+          qAbs(qBlue(pixel) - kBarColor.blue()) <= 6;
+        if (isBar && start < 0) {
+            start = y;
+        } else if (!isBar && start >= 0) {
+            ranges << qMakePair(start, y - 1);
+            start = -1;
+        }
+    }
+    if (start >= 0) {
+        ranges << qMakePair(start, rgb.height() - 1);
+    }
+    Q_UNUSED(bandPixels)
+    return ranges;
+}
+
+int countExactColor(const QImage& image, const QColor& color)
+{
+    if (image.isNull()) {
+        return 0;
+    }
+    int count = 0;
+    const QImage rgb = image.format() == QImage::Format_RGB32
+                         ? image
+                         : image.convertToFormat(QImage::Format_RGB32);
+    for (int y = 0; y < rgb.height(); ++y) {
+        const QRgb* row = reinterpret_cast<const QRgb*>(rgb.constScanLine(y));
+        for (int x = 0; x < rgb.width(); ++x) {
+            if (row[x] == color.rgb()) {
+                ++count;
+            }
+        }
+    }
+    return count;
+}
+
+// ---------------------------------------------------------------------------
+// Scenarios.
+// ---------------------------------------------------------------------------
+
+void reportRegion(Harness& harness, const CaptureRegion& region)
+{
+    harness.note(QStringLiteral("region logical=%1,%2 %3x%4 physical=%5,%6 %7x%8 "
+                                "dpr=%9 screen=%10")
+                   .arg(region.logical.x())
+                   .arg(region.logical.y())
+                   .arg(region.logical.width())
+                   .arg(region.logical.height())
+                   .arg(region.physical.x())
+                   .arg(region.physical.y())
+                   .arg(region.physical.width())
+                   .arg(region.physical.height())
+                   .arg(region.dpr, 0, 'f', 2)
+                   .arg(region.screenName));
+}
+
+void reportOutcome(Harness& harness, const Outcome& outcome)
+{
+    harness.note(QStringLiteral("notices: %1")
+                   .arg(outcome.notices.isEmpty()
+                          ? QStringLiteral("(none)")
+                          : outcome.notices.join(QStringLiteral(" | "))));
+}
+
+// Manual scroll with plain content: the basic "does it stitch at all" case.
+void runClean(Harness& harness, const QRect& screen, qreal dpr, bool autoMode)
+{
+    const QString tag = autoMode ? QStringLiteral("auto / plain page")
+                                 : QStringLiteral("manual / plain page");
+    Rig rig = buildRig(screen, 2000, false, true);
+    CaptureRegion region;
+    QString error;
+    const QRect client =
+      QRect(rig.window->mapToGlobal(QPoint(0, 0)), rig.window->size())
+        .adjusted(2, 2, -2, -2);
+    if (!resolveRegion(client, &region, &error)) {
+        harness.check(tag + QStringLiteral(" region"), false, error);
+        rig.destroy();
+        return;
+    }
+    reportRegion(harness, region);
+    settle(350);
+    // The region has to be ours on screen, not another application's window that
+    // happens to sit on top: the wheel would go there and the grabs would show it,
+    // and every later check would blame the matcher for it.
+    const quintptr onTop = scrollTargetAt(region, false);
+    const quintptr ours = static_cast<quintptr>(rig.window->winId());
+    if (onTop != ours) {
+        harness.check(tag + QStringLiteral(" target is on screen"), false,
+                      QStringLiteral("the region is covered by another window "
+                                     "(hwnd %1, ours %2)")
+                        .arg(onTop)
+                        .arg(ours));
+        rig.destroy();
+        return;
+    }
+
+    ScrollSession::Startup startup;
+    startup.logicalRect = region.logical;
+    startup.firstFrame = grabRegion(region);
+    startup.origin = QStringLiteral("e2e");
+    ScrollSession* session = ScrollSession::start(startup);
+    if (session == nullptr) {
+        harness.check(tag + QStringLiteral(" start"), false,
+                      QStringLiteral("session refused the region"));
+        rig.destroy();
+        return;
+    }
+    const quintptr target = scrollTargetAt(region, false);
+    ScrollTrace trace;
+    ScrollWatcher watcher(rig.area, &trace);
+    const Outcome outcome =
+      driveSession(session, autoMode, target, autoMode ? 150000 : 90000);
+    watcher.stop();
+    harness.note(QStringLiteral("target scrolled: %1").arg(trace.describe()));
+    const int bandPixels = qRound(kBandLogical * dpr);
+    const StitchReport report =
+      analyse(outcome.image, bandPixels, maxBandOf(rig));
+
+    harness.check(tag + QStringLiteral(" finished"),
+                  outcome.finished,
+                  outcome.timedOut ? QStringLiteral("timed out, rows=%1").arg(outcome.rows)
+                                   : QStringLiteral("state rows=%1").arg(outcome.rows));
+    harness.check(tag + QStringLiteral(" width is region width"),
+                  !outcome.image.isNull() &&
+                    outcome.image.width() == region.physical.width(),
+                  QStringLiteral("%1 vs %2")
+                    .arg(outcome.image.width())
+                    .arg(region.physical.width()));
+    harness.check(tag + QStringLiteral(" grew past one screen"),
+                  !outcome.image.isNull() &&
+                    outcome.image.height() > region.physical.height() + 200,
+                  QStringLiteral("%1 rows, viewport %2")
+                    .arg(outcome.image.height())
+                    .arg(region.physical.height()));
+    // A repeat is only allowed where a fixed bar was spliced in (at most one per
+    // bar); anything else repeating or jumping is a stitch defect.
+    harness.check(tag + QStringLiteral(" band order strictly increasing"),
+                  report.orderOk && report.repeats <= 2,
+                  QStringLiteral("bands=%1 repeats=%2 %3")
+                    .arg(report.bands)
+                    .arg(report.repeats)
+                    .arg(report.detail));
+    harness.check(tag + QStringLiteral(" every band one band tall"),
+                  report.lengthOk,
+                  QStringLiteral("band=%1px worstDeviation=%2")
+                    .arg(bandPixels)
+                    .arg(report.worstDeviation));
+    const int covered = report.lastBand - report.firstBand + 1;
+    harness.check(tag + QStringLiteral(" covered most of the page"),
+                  report.bands > 0 && covered >= 200,
+                  QStringLiteral("bands %1..%2 (%3 of %4)")
+                    .arg(report.firstBand)
+                    .arg(report.lastBand)
+                    .arg(covered)
+                    .arg(rig.contentHeight / kBandLogical));
+    harness.check(tag + QStringLiteral(" no window leaked into the picture"),
+                  countExactColor(outcome.image, QColor(64, 150, 255)) == 0,
+                  QStringLiteral("ring-blue pixels=%1")
+                    .arg(countExactColor(outcome.image, QColor(64, 150, 255))));
+    if (autoMode) {
+        // Reaching the bottom has to be reported as the bottom, not as a silent
+        // stop and not as "the target ignored us".
+        harness.check(tag + QStringLiteral(" bottom reported"),
+                      outcome.paused &&
+                        outcome.lastNotice.contains(QStringLiteral("底部")),
+                      outcome.paused
+                        ? outcome.lastNotice
+                        : QStringLiteral("never paused, last notice: %1")
+                            .arg(outcome.lastNotice));
+    }
+    reportOutcome(harness, outcome);
+    if (outcome.finished && !outcome.image.isNull()) {
+        const QString file = QDir::tempPath() +
+                             QStringLiteral("/aishot-scroll-e2e-%1.png")
+                               .arg(autoMode ? QStringLiteral("auto")
+                                             : QStringLiteral("manual"));
+        outcome.image.save(file);
+        harness.note(QStringLiteral("saved %1").arg(file));
+    }
+    closeResultWindows();
+    rig.destroy();
+}
+
+// Fixed bottom bar inside the captured region: it must appear once, not once per
+// seam.
+void runStickyBar(Harness& harness, const QRect& screen, qreal dpr)
+{
+    const QString tag = QStringLiteral("manual / fixed bottom bar");
+    Rig rig = buildRig(screen, 2000, true, true);
+    CaptureRegion region;
+    QString error;
+    const QRect client =
+      QRect(rig.window->mapToGlobal(QPoint(0, 0)), rig.window->size())
+        .adjusted(2, 2, -2, -2);
+    if (!resolveRegion(client, &region, &error)) {
+        harness.check(tag + QStringLiteral(" region"), false, error);
+        rig.destroy();
+        return;
+    }
+    reportRegion(harness, region);
+    settle(350);
+    // The region has to be ours on screen, not another application's window that
+    // happens to sit on top: the wheel would go there and the grabs would show it,
+    // and every later check would blame the matcher for it.
+    const quintptr onTop = scrollTargetAt(region, false);
+    const quintptr ours = static_cast<quintptr>(rig.window->winId());
+    if (onTop != ours) {
+        harness.check(tag + QStringLiteral(" target is on screen"), false,
+                      QStringLiteral("the region is covered by another window "
+                                     "(hwnd %1, ours %2)")
+                        .arg(onTop)
+                        .arg(ours));
+        rig.destroy();
+        return;
+    }
+
+    ScrollSession::Startup startup;
+    startup.logicalRect = region.logical;
+    startup.firstFrame = grabRegion(region);
+    startup.origin = QStringLiteral("e2e");
+    ScrollSession* session = ScrollSession::start(startup);
+    if (session == nullptr) {
+        harness.check(tag + QStringLiteral(" start"), false,
+                      QStringLiteral("session refused the region"));
+        rig.destroy();
+        return;
+    }
+    const quintptr target = scrollTargetAt(region, false);
+    ScrollTrace trace;
+    ScrollWatcher watcher(rig.area, &trace);
+    const Outcome outcome = driveSession(session, false, target, 90000);
+    watcher.stop();
+    harness.note(QStringLiteral("target scrolled: %1").arg(trace.describe()));
+    const int bandPixels = qRound(kBandLogical * dpr);
+    const StitchReport report = analyse(outcome.image, bandPixels, maxBandOf(rig));
+
+    harness.check(tag + QStringLiteral(" finished"), outcome.finished,
+                  QStringLiteral("rows=%1").arg(outcome.rows));
+    harness.check(tag + QStringLiteral(" band order strictly increasing"),
+                  report.orderOk,
+                  QStringLiteral("bands=%1 %2").arg(report.bands).arg(report.detail));
+    // The bar lives at the bottom of the *viewport*, so it shows up in the first
+    // frame and must never be appended again at a seam.
+    const QVector<QPair<int, int>> ranges = barRanges(outcome.image, bandPixels);
+    const int barPixels = qRound(kBarLogical * dpr);
+    int plausible = 0;
+    QString sizes;
+    for (const auto& range : ranges) {
+        const int height = range.second - range.first + 1;
+        if (height >= barPixels / 2) {
+            ++plausible;
+        }
+        sizes += QStringLiteral("%1..%2(%3) ").arg(range.first).arg(range.second).arg(height);
+    }
+    harness.check(tag + QStringLiteral(" bar appears exactly once"),
+                  plausible == 1,
+                  QStringLiteral("runs=%1 sizes=%2").arg(plausible).arg(sizes.isEmpty()
+                                                                        ? QStringLiteral("none")
+                                                                        : sizes));
+    harness.check(tag + QStringLiteral(" content still advances below the bar"),
+                  report.bands > 0 && report.lastBand > 150,
+                  QStringLiteral("last band %1").arg(report.lastBand));
+    reportOutcome(harness, outcome);
+    if (outcome.finished && !outcome.image.isNull()) {
+        const QString file =
+          QDir::tempPath() + QStringLiteral("/aishot-scroll-e2e-sticky.png");
+        outcome.image.save(file);
+        harness.note(QStringLiteral("saved %1").arg(file));
+    }
+    closeResultWindows();
+    rig.destroy();
+}
+
+// A target that cannot scroll at all: auto mode must say "the target is not
+// taking the input" instead of pretending it reached the bottom.
+void runNoScroll(Harness& harness, const QRect& screen)
+{
+    const QString tag = QStringLiteral("auto / unscrollable target");
+    // Shorter than the viewport: nothing to scroll.
+    Rig rig = buildRig(screen, 200, false, true);
+    CaptureRegion region;
+    QString error;
+    const QRect client =
+      QRect(rig.window->mapToGlobal(QPoint(0, 0)), rig.window->size())
+        .adjusted(2, 2, -2, -2);
+    if (!resolveRegion(client, &region, &error)) {
+        harness.check(tag + QStringLiteral(" region"), false, error);
+        rig.destroy();
+        return;
+    }
+    ScrollSession::Startup startup;
+    startup.logicalRect = region.logical;
+    startup.firstFrame = grabRegion(region);
+    startup.origin = QStringLiteral("e2e");
+    ScrollSession* session = ScrollSession::start(startup);
+    if (session == nullptr) {
+        harness.check(tag + QStringLiteral(" start"), false,
+                      QStringLiteral("session refused the region"));
+        rig.destroy();
+        return;
+    }
+    // Auto mode, but stop as soon as it gives up on the target: that is the
+    // behaviour under test, and finishing by hand would hide it.
+    QEventLoop loop;
+    QTimer guard;
+    guard.setSingleShot(true);
+    QObject::connect(&guard, &QTimer::timeout, &loop, &QEventLoop::quit);
+    guard.start(20000);
+    QString lastNotice;
+    bool fellBack = false;
+    QObject::connect(session, &ScrollSession::noticeChanged, &loop,
+                     [&](const QString& text) { lastNotice = text; });
+    QObject::connect(session, &ScrollSession::modeChanged, &loop,
+                     [&](ScrollSession::Mode mode) {
+                         if (mode == ScrollSession::Mode::Manual) {
+                             fellBack = true;
+                             loop.quit();
+                         }
+                     });
+    session->setMode(ScrollSession::Mode::Auto);
+    loop.exec();
+    guard.stop();
+    harness.check(tag + QStringLiteral(" falls back to manual and explains"),
+                  fellBack &&
+                    lastNotice.contains(QStringLiteral("没有响应")),
+                  lastNotice.isEmpty() ? QStringLiteral("no notice") : lastNotice);
+    const int rows = session->rows();
+    harness.check(tag + QStringLiteral(" nothing appended"),
+                  rows > 0 && rows <= region.physical.height() + 4,
+                  QStringLiteral("rows=%1 viewport=%2").arg(rows).arg(region.physical.height()));
+    session->requestCancel();
+    closeResultWindows();
+    rig.destroy();
+}
+
+// Scrolling back up: the block is already in the picture, so it must be refused
+// and the result must not change.
+void runBackward(Harness& harness, const QRect& screen)
+{
+    const QString tag = QStringLiteral("manual / backward scroll");
+    Rig rig = buildRig(screen, 2000, false, true);
+    CaptureRegion region;
+    QString error;
+    const QRect client =
+      QRect(rig.window->mapToGlobal(QPoint(0, 0)), rig.window->size())
+        .adjusted(2, 2, -2, -2);
+    if (!resolveRegion(client, &region, &error)) {
+        harness.check(tag + QStringLiteral(" region"), false, error);
+        rig.destroy();
+        return;
+    }
+    ScrollSession::Startup startup;
+    startup.logicalRect = region.logical;
+    startup.firstFrame = grabRegion(region);
+    startup.origin = QStringLiteral("e2e");
+    ScrollSession* session = ScrollSession::start(startup);
+    if (session == nullptr) {
+        harness.check(tag + QStringLiteral(" start"), false,
+                      QStringLiteral("session refused the region"));
+        rig.destroy();
+        return;
+    }
+    const quintptr target = scrollTargetAt(region, false);
+
+    QEventLoop loop;
+    QStringList notices;
+    QObject::connect(session, &ScrollSession::noticeChanged, &loop,
+                     [&](const QString& text) { notices << text; });
+    // Two scroll steps down, then hold still until they are stitched.
+    QTimer pump;
+    pump.setInterval(650);
+    int steps = 0;
+    QObject::connect(&pump, &QTimer::timeout, &loop, [&]() {
+        if (steps < 6) {
+            postWheel(target, region, 3);
+            ++steps;
+            return;
+        }
+        pump.stop();
+        QTimer::singleShot(1800, &loop, [&]() {
+            const int before = session->rows();
+            // Up: the same notches with the opposite sign.
+            postWheel(target, region, -6);
+            QTimer::singleShot(1800, &loop, [&, before]() {
+                const int after = session->rows();
+                harness.check(tag + QStringLiteral(" result unchanged"),
+                              after == before,
+                              QStringLiteral("%1 -> %2 rows").arg(before).arg(after));
+                bool refused = false;
+                bool told = false;
+                for (const QString& notice : notices) {
+                    if (notice.contains(QStringLiteral("向上滚动"))) {
+                        refused = true;
+                    }
+                    if (notice.contains(QStringLiteral("已忽略"))) {
+                        told = true;
+                    }
+                }
+                harness.check(tag + QStringLiteral(" refused and explained"),
+                              refused && told,
+                              notices.isEmpty() ? QStringLiteral("no notices")
+                                                : notices.join(QStringLiteral(" | ")));
+                session->requestCancel();
+                loop.quit();
+            });
+        });
+    });
+    pump.start();
+    // Safety net so a bug cannot hang the harness.
+    QTimer::singleShot(45000, &loop, &QEventLoop::quit);
+    loop.exec();
+    pump.stop();
+    closeResultWindows();
+    rig.destroy();
+}
+
+// Cancel in the middle: everything has to stop, no window may be left behind.
+void runCancel(Harness& harness, const QRect& screen)
+{
+    const QString tag = QStringLiteral("cancel mid-session");
+    Rig rig = buildRig(screen, 2000, false, true);
+    CaptureRegion region;
+    QString error;
+    const QRect client =
+      QRect(rig.window->mapToGlobal(QPoint(0, 0)), rig.window->size())
+        .adjusted(2, 2, -2, -2);
+    if (!resolveRegion(client, &region, &error)) {
+        harness.check(tag + QStringLiteral(" region"), false, error);
+        rig.destroy();
+        return;
+    }
+    ScrollSession::Startup startup;
+    startup.logicalRect = region.logical;
+    startup.firstFrame = grabRegion(region);
+    startup.origin = QStringLiteral("e2e");
+    ScrollSession* session = ScrollSession::start(startup);
+    if (session == nullptr) {
+        harness.check(tag + QStringLiteral(" start"), false,
+                      QStringLiteral("session refused the region"));
+        rig.destroy();
+        return;
+    }
+    QEventLoop loop;
+    bool cancelledSignal = false;
+    bool finishedSignal = false;
+    QObject::connect(session, &ScrollSession::cancelled, &loop, [&]() {
+        cancelledSignal = true;
+        loop.quit();
+    });
+    QObject::connect(session, &ScrollSession::finished, &loop, [&](const QImage&) {
+        finishedSignal = true;
+        loop.quit();
+    });
+    QTimer::singleShot(1200, &loop, [&]() { session->requestCancel(); });
+    QTimer::singleShot(6000, &loop, &QEventLoop::quit);
+    loop.exec();
+    harness.check(tag + QStringLiteral(" cancelled signal"), cancelledSignal,
+                  cancelledSignal ? QStringLiteral("received")
+                                  : QStringLiteral("missing"));
+    harness.check(tag + QStringLiteral(" no result emitted"), !finishedSignal,
+                  finishedSignal ? QStringLiteral("finished was emitted")
+                                 : QStringLiteral("clean"));
+    // The session deletes itself through deleteLater(); let that happen, then make
+    // sure none of its windows are still on screen.
+    QApplication::processEvents();
+    int leftovers = 0;
+    const QList<QWidget*> widgets = QApplication::topLevelWidgets();
+    for (QWidget* widget : widgets) {
+        if (widget != nullptr && widget->isVisible() &&
+            (widget->windowTitle() == QStringLiteral("长截图") ||
+             widget->windowTitle() == QStringLiteral("采集区"))) {
+            ++leftovers;
+        }
+    }
+    harness.check(tag + QStringLiteral(" no window left behind"), leftovers == 0,
+                  QStringLiteral("%1 visible").arg(leftovers));
+    closeResultWindows();
+    rig.destroy();
+}
+
+} // namespace
+
+int runScrollE2E()
+{
+    Harness harness;
+    const QList<QScreen*> screens = QGuiApplication::screens();
+    if (screens.isEmpty()) {
+        qInfo().noquote() << "scroll-e2e: no screens";
+        return 1;
+    }
+    int index = 0;
+    const QByteArray requested = qgetenv("AISHOT_SCROLL_E2E_SCREEN");
+    if (!requested.isEmpty()) {
+        index = qBound(0, QString::fromLatin1(requested).toInt(), screens.size() - 1);
+    }
+    QScreen* screen = screens.at(index);
+    const qreal dpr = screen->devicePixelRatio();
+    harness.log << QStringLiteral("== screen %1 (%2) %3x%4 logical, dpr %5, %6x%7 physical")
+                     .arg(index)
+                     .arg(screen->name())
+                     .arg(screen->geometry().width())
+                     .arg(screen->geometry().height())
+                     .arg(dpr, 0, 'f', 2)
+                     .arg(qRound(screen->geometry().width() * dpr))
+                     .arg(qRound(screen->geometry().height() * dpr));
+
+    // One case at a time while working on a failure; everything by default.
+    const QString only =
+      QString::fromLatin1(qgetenv("AISHOT_SCROLL_E2E_ONLY")).toLower();
+    const auto wanted = [&only](const char* name) {
+        return only.isEmpty() || only == QLatin1String(name);
+    };
+    QApplication::setQuitOnLastWindowClosed(false);
+    if (wanted("manual")) {
+        runClean(harness, screen->geometry(), dpr, false);
+    }
+    if (wanted("auto")) {
+        runClean(harness, screen->geometry(), dpr, true);
+    }
+    if (wanted("sticky")) {
+        runStickyBar(harness, screen->geometry(), dpr);
+    }
+    if (wanted("noscroll")) {
+        runNoScroll(harness, screen->geometry());
+    }
+    if (wanted("backward")) {
+        runBackward(harness, screen->geometry());
+    }
+    if (wanted("cancel")) {
+        runCancel(harness, screen->geometry());
+    }
+
+    harness.log << QStringLiteral("== %1 failure(s)").arg(harness.failures);
+    const QString text = harness.log.join(QLatin1Char('\n'));
+    qInfo().noquote() << text;
+    QFile out(QDir::tempPath() + QStringLiteral("/aishot-scroll-e2e.txt"));
+    if (out.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+        out.write(text.toUtf8());
+        out.close();
+    }
+    AiLog::info(QStringLiteral("scroll-e2e: %1").arg(text));
+    return harness.failures;
+}
+
+} // namespace scroll

@@ -92,6 +92,8 @@ public:
     // becomes, then leave the overlay. The button never runs this when the rope
     // is switched off - it shows a hint instead.
     void hangSelectionOnRope();
+    // Hands the current selection to a scroll-capture session (long screenshot).
+    void startScrollCapture();
 
     void setCaptureToolObjects(const CaptureToolObjects& captureToolObjects);
 #if !defined(DISABLE_UPDATE_CHECKER)

@@ -266,6 +266,9 @@ static QMap<QString, QSharedPointer<KeySequence>> recognizedShortcuts = {
     // disables every setting and reports a config file error.
     SHORTCUT("TYPE_AISEARCH"            ,                           ),
     SHORTCUT("TYPE_HANGROPE"           ,                           ),
+    // Scroll capture is click-only as well, but every iterable tool needs an
+    // entry here or the whole config is flagged as erroneous.
+    SHORTCUT("TYPE_SCROLL"             ,                           ),
     SHORTCUT("TYPE_CLOSE_ACTIVE_PIN_WINDOW"      ,   "Ctrl+Q"                ),
 };
 // clang-format on

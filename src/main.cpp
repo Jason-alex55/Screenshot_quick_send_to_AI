@@ -21,6 +21,10 @@
 #include "utils/filenamehandler.h"
 #include "utils/pathinfo.h"
 #include "tools/capturetool.h"
+#include "scroll/scrolle2e.h"
+#include "tools/scroll/scrolltool.h"
+#include "widgets/capture/capturetoolbutton.h"
+#include "scroll/scrollmatcher.h"
 #include "tools/pin/pinwidget.h"
 #include "utils/valuehandler.h"
 #include "widgets/capture/capturetoolbutton.h"
@@ -423,6 +427,145 @@ static ScreenContent analyseOnScreen(const QImage& image, const QRect& expected)
 }
 
 int main(int argc, char* argv[]);
+
+namespace {
+
+// Checks the parts of the feature that need a screen but no user: the toolbar
+// entry, its icon, and that a legacy profile still ends up showing the button.
+// Run with: AIShot.exe --scroll-ui-test
+static int runScrollUiTest()
+{
+    QStringList lines;
+    int failures = 0;
+    auto check = [&](const QString& name, bool ok, const QString& detail) {
+        if (!ok) {
+            ++failures;
+        }
+        lines << QStringLiteral("%1 %2 : %3")
+                   .arg(ok ? QStringLiteral("OK  ") : QStringLiteral("FAIL"),
+                        name,
+                        detail);
+    };
+
+    const QVector<CaptureTool::Type> iterable =
+      CaptureToolButton::getIterableButtonTypes().toVector();
+    check(QStringLiteral("type is registered in the tool table"),
+          iterable.contains(CaptureTool::TYPE_SCROLL),
+          QStringLiteral("%1 entries").arg(iterable.size()));
+
+    // A brand-new profile gets ButtonList::fallback(); an existing one gets the
+    // insertion rule below.
+    ButtonList buttonList;
+    const QList<CaptureTool::Type> defaults =
+      buttonList.fallback().value<QList<CaptureTool::Type>>();
+    check(QStringLiteral("type is in the default toolbar"),
+          defaults.contains(CaptureTool::TYPE_SCROLL),
+          QStringLiteral("%1 entries").arg(defaults.size()));
+
+    // What the overlay sees is the *stored* profile list, which for an existing
+    // install predates this tool: the insertion rule is the thing under test.
+    QVector<CaptureTool::Type> legacy;
+    legacy << CaptureTool::TYPE_PIN << CaptureTool::TYPE_HANGROPE
+           << CaptureTool::TYPE_ACCEPT << CaptureTool::TYPE_EXIT;
+    scroll::ensureToolbarEntry(&legacy);
+    const int at = legacy.indexOf(CaptureTool::TYPE_SCROLL);
+    check(QStringLiteral("legacy profile gains the button after the rope"),
+          at >= 0 && legacy.at(at - 1) == CaptureTool::TYPE_HANGROPE,
+          QStringLiteral("index %1 of %2").arg(at).arg(legacy.size()));
+
+    QVector<CaptureTool::Type> withoutRope;
+    withoutRope << CaptureTool::TYPE_PIN << CaptureTool::TYPE_ACCEPT;
+    scroll::ensureToolbarEntry(&withoutRope);
+    const int beforeAccept = withoutRope.indexOf(CaptureTool::TYPE_ACCEPT);
+    check(QStringLiteral("… or before accept when there is no rope"),
+          withoutRope.indexOf(CaptureTool::TYPE_SCROLL) == beforeAccept - 1,
+          QStringLiteral("order %1").arg(withoutRope.size()));
+
+    QVector<CaptureTool::Type> already;
+    already << CaptureTool::TYPE_SCROLL << CaptureTool::TYPE_PIN;
+    scroll::ensureToolbarEntry(&already);
+    check(QStringLiteral("… and never twice"),
+          already.count(CaptureTool::TYPE_SCROLL) == 1 &&
+            already.first() == CaptureTool::TYPE_SCROLL,
+          QStringLiteral("%1 entries").arg(already.size()));
+
+    // The button itself: does it build, does it have an icon and a tooltip that
+    // reads like something a person would click.
+    CaptureToolButton button(CaptureTool::TYPE_SCROLL);
+    button.show();
+    QApplication::processEvents();
+    const QPixmap shot = button.grab();
+    const QString file =
+      QDir::tempPath() + QStringLiteral("/aishot-scroll-button.png");
+    shot.save(file);
+    // The icon is what the user clicks: it has to come from the packaged
+    // resource, not from a missing-file placeholder.
+    const QIcon icon = button.icon();
+    const QImage iconImage = icon.pixmap(24, 24).toImage();
+    int drawn = 0;
+    for (int y = 0; y < iconImage.height(); ++y) {
+        const QRgb* row = reinterpret_cast<const QRgb*>(iconImage.constScanLine(y));
+        for (int x = 0; x < iconImage.width(); ++x) {
+            if (qAlpha(row[x]) > 8) {
+                ++drawn;
+            }
+        }
+    }
+    // A missing resource gives a null icon and QIcon::pixmap returns an empty
+    // image, so "something was actually drawn" is the meaningful test. The glyph
+    // itself is white on transparent, which is why comparing channels would not
+    // work here.
+    check(QStringLiteral("button renders its icon"),
+          !icon.isNull() && !iconImage.isNull() && drawn > 40,
+          QStringLiteral("%1x%2 button, icon %3x%4 with %5 painted pixels, "
+                         "saved to %6")
+            .arg(shot.width())
+            .arg(shot.height())
+            .arg(iconImage.width())
+            .arg(iconImage.height())
+            .arg(drawn)
+            .arg(file));
+    CaptureTool* tool = button.tool();
+    check(QStringLiteral("button owns a live scroll tool"),
+          tool != nullptr && tool->type() == CaptureTool::TYPE_SCROLL &&
+            !tool->name().isEmpty() && !tool->description().isEmpty(),
+          tool != nullptr
+            ? QStringLiteral("%1 / %2").arg(tool->name(), tool->description())
+            : QStringLiteral("no tool"));
+
+    const QString text = lines.join(QLatin1Char('\n'));
+    qInfo().noquote() << text;
+    QFile out(QDir::tempPath() + QStringLiteral("/aishot-scroll-ui-test.txt"));
+    if (out.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+        out.write(text.toUtf8());
+        out.close();
+    }
+    return failures;
+}
+
+} // namespace
+
+namespace {
+
+// Deterministic sample set for the scroll-capture matcher. Runs without a
+// desktop: synthetic pages with known offsets, a periodic texture, a frozen
+// frame, a step larger than the overlap, unrelated frames and a reverse scroll.
+// Run with: AIShot.exe --scroll-test  (report: %TEMP%\aishot-scroll-test.txt)
+static int runScrollTest()
+{
+    QStringList report;
+    const int failures = scroll::scrollMatcherSelfTest(&report);
+    const QString text = report.join(QLatin1Char('\n'));
+    qInfo().noquote() << QStringLiteral("scroll-test://n") + text;
+    QFile out(QDir::tempPath() + QStringLiteral("/aishot-scroll-test.txt"));
+    if (out.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+        out.write(text.toUtf8());
+        out.close();
+    }
+    return failures == 0 ? 0 : 1;
+}
+
+} // namespace
 
 namespace {
 
@@ -940,10 +1083,23 @@ int main(int argc, char* argv[])
     const bool pinDpiTestArg =
       argc == 2 &&
       QString::fromLocal8Bit(argv[1]) == QStringLiteral("--pin-dpi-test");
+    // Automated sample test for the scroll-capture matcher (see runScrollTest).
+    const bool scrollTestArg =
+      argc == 2 &&
+      QString::fromLocal8Bit(argv[1]) == QStringLiteral("--scroll-test");
+    // End-to-end scroll capture on the real desktop with a self-built target.
+    const bool scrollE2eArg =
+      argc == 2 &&
+      QString::fromLocal8Bit(argv[1]) == QStringLiteral("--scroll-e2e-test");
+    // Toolbar/entry check for scroll capture: no capture overlay needed.
+    const bool scrollUiArg =
+      argc == 2 &&
+      QString::fromLocal8Bit(argv[1]) == QStringLiteral("--scroll-ui-test");
 
     // No arguments, or the explicit startup switch, launches the resident
     // process without opening a foreground window.
-    if (argc == 1 || startInTray || aiWebArg || pinDpiTestArg) {
+    if (argc == 1 || startInTray || aiWebArg || pinDpiTestArg || scrollTestArg ||
+        scrollE2eArg || scrollUiArg) {
         QApplication app(argc, argv);
         configureTranslation(translator, qtTranslator);
 
@@ -964,6 +1120,18 @@ int main(int argc, char* argv[])
 
         if (pinDpiTestArg) {
             return runPinDpiTest();
+        }
+
+        if (scrollTestArg) {
+            return runScrollTest();
+        }
+
+        if (scrollE2eArg) {
+            return scroll::runScrollE2E();
+        }
+
+        if (scrollUiArg) {
+            return runScrollUiTest();
         }
 
         // DIAG: dump the exact configuration offenders. Enabled only through an

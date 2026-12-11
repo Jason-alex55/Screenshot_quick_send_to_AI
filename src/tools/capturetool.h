@@ -53,6 +53,8 @@ public:
         TYPE_CANCEL = 24,
         TYPE_AISEARCH = 25,
         TYPE_HANGROPE = 26,
+        // Scroll capture: fix the selection, collect while it scrolls, stitch.
+        TYPE_SCROLL = 27,
     };
     Q_ENUM(Type);
 
@@ -86,7 +88,9 @@ public:
         // Trigger AI search with the current edited canvas.
         REQ_AI_SEARCH,
         // Shrink the current selection onto the rope at the top of the screen.
-        REQ_HANG_ON_ROPE
+        REQ_HANG_ON_ROPE,
+        // Turn the current selection into a scroll-capture region.
+        REQ_SCROLL_CAPTURE
     };
 
     explicit CaptureTool(QObject* parent = nullptr)

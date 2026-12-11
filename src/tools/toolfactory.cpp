@@ -24,6 +24,7 @@
 #include "tools/rectangle/rectangletool.h"
 #include "tools/redo/redotool.h"
 #include "tools/save/savetool.h"
+#include "tools/scroll/scrolltool.h"
 #include "tools/selection/selectiontool.h"
 #include "tools/sizedecrease/sizedecreasetool.h"
 #include "tools/sizeincrease/sizeincreasetool.h"
@@ -70,6 +71,7 @@ CaptureTool* ToolFactory::CreateTool(CaptureTool::Type t, QObject* parent)
         if_TYPE_return_TOOL(TYPE_ACCEPT, AcceptTool);
         if_TYPE_return_TOOL(TYPE_AISEARCH, AISearchTool);
         if_TYPE_return_TOOL(TYPE_HANGROPE, HangRopeTool);
+        if_TYPE_return_TOOL(TYPE_SCROLL, ScrollTool);
         default:
             return nullptr;
     }

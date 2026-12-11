@@ -526,6 +526,48 @@ round 3: close（双双 LOW）→ re-open（NORMAL）→ restoreSurface ×2 → 
 | 触发点 | `AiConversationWindow::event()` 的 `Move` / `ScreenChangeInternal` / `DevicePixelRatioChange` + `showEvent`；`PinWidget` 另连当前屏的 `logicalDotsPerInchChanged` | 只在构造时读一次 DPR | 拖到另一块屏不重绘 |
 | AI 窗口定位锚点 | `m_besideAnchor` 是**一次性**的：`placeBeside()` 用掉即清空，且只由 `AiSession::submitScreenshot()`（新截图）设置 | 在 `sendImageToProvider()` 里每发一次就设一次 | 用户点 DeepSeek 标签（重发同一张图）窗口自己跳回旧选区旁边 |
 
+### 2.12 滚动长截图契约（2026-12-11）
+
+功能说明、用法与限制见 `src/scroll/README.md`。这里只记**不能改错的地方**，
+以及每一条都是怎么被测出来的。
+
+| 约束 | 正确做法 | 曾经/容易犯的错 | 后果 |
+|---|---|---|---|
+| 选区尺度 | `scroll::resolveRegion()` 一次定死 `region.physical`（该屏物理原点 + 逻辑偏移 × 该屏 DPR），整场只用它 | 每帧各自换算、或用逻辑尺寸直接喂 BitBlt | 混 DPI 下抓到的像素尺度不一致，拼接要缩放，文字必糊 |
+| 选区范围 | 必须完整落在一块屏内，跨屏**拒绝并说明** | 允许跨屏、按"两屏各算各的" | 一张图两套像素密度，无法无损拼 |
+| 追加范围 | `[H - bar - dy, H - bar)`，正好 `dy` 行 | 把 `bar` 从**长度**里扣（`H - dy` 到 `H - bar`） | 每个接缝少追加一个栏高；实测每步丢 84 行，成图上每隔一段就断一次 |
+| 固定栏采纳时机 | 第一步**先**采纳 `FixedBands`，**再**追加 | 先追加再采纳 | 第一段把栏一起拼进去，长图中间多一条栏（实测 1220..1311 处重复） |
+| 固定栏来源 | 随匹配结果一起返回（`MatchResult::fixedBands`，由胜出 offset 的**边缘不一致段**算出） | 事后再拿"当前帧 vs 当前帧"去比 | 自己和自己比，每一行都"没动"，永远检测不出栏；更早的版本还会把大片同色区域误判成栏，一次吞掉 238 行内容 |
+| 固定栏判定门槛 | 必须成段 + 被一行"动过的"行分界 + ≤ 帧高 1/8 + 下栏 ≤ 一步的一半 | 只要"同一屏位置相同"就认 | 大片空白（页首留白、短列表的空白底）被判成栏，每步吃内容 |
+| 单帧接受 | `residual ≤ 34` 且 `confidence ≥ 1.22` 且 (`逐行一致率 ≥ 0.85` 或 `仅边缘不一致且内容区残差 ≤ 8`) | 只看平均残差 | 重复版面/拼接错位能被"平均"糊过去，拼出顺序错的图 |
+| 基准帧 | `Matched` 与 `NoChange` 都要把 `m_lastCompared = frame` | 只在其中一条路径更新 | 同一帧被反复判定"又滚了一步"，长图无限重复同一块，直到撞内存上限（实测 70374 行） |
+| 到底判定（自动模式） | 每步之后看**画布长没长**；连续 3 步没长：全程没长过 → "没收到输入"切手动；长过又停 → "可能到底"暂停 | 用"两帧一样"来判到底 | 没有新内容就不会有匹配任务，`NoChange` 永远不来，自动模式会一直发滚轮不发停（实测定时 150 秒不停） |
+| 模式告知顺序 | 先 `setMode(Manual)` 再 `setNotice(原因)` | 反过来 | `setMode` 的通用文案把"为什么退回手动"盖掉，用户只看到"已切到手动" |
+| 遮罩退出 | `startScrollCapture()`：先 `resolveRegion` 校验 → `captureCancelled()` → `close()` → 120ms 后才抓第一帧 | 先关遮罩再校验；关完立刻抓 | 校验失败时用户的选区白丢了；立刻抓会把遮罩拍进图 |
+| 窗口不入镜 | 控制条/蓝框 `WDA_EXCLUDEFROMCAPTURE`，蓝框 `setMask` 挖空 + `WindowTransparentForInput`，控制条 `WS_EX_NOACTIVATE` | 靠"放在选区外面"来保证 | 屏幕小或选区大时必然压上去，工具栏就进了成图；抢焦点会让目标窗口失焦停滚 |
+| 新工具登记 | 枚举 + factory + `tools/CMakeLists.txt` + **`confighandler.cpp` 的 `SHORTCUT`** + `iterableButtonTypes` + `buttonTypeOrder` + 两套图标 + qrc | 漏 `SHORTCUT` | **整份配置被判为错误**（`assertKeyRecognized`），截图遮罩和配置界面都会挂错误提示 |
+| 老配置兼容 | `scroll::ensureToolbarEntry()` 把按钮插到"上绳"后面，**不写回配置** | 只加枚举和默认列表 | 老用户的按钮列表是存下来的，新按钮永远不出现 |
+| 内存上限 | 画布按预算预分配 + 倍增，达到上限保留已有内容并完成 | 每帧复制整张累计图 | 长图越长越卡，最后 OOM |
+
+**验证（每条都是实测跑出来的，不是推理）**：
+
+```bat
+AIShot.exe --scroll-test        :: 19 项，纯图像：已知位移、重复纹理、无变化、反向、重叠不足、固定栏、空白区
+AIShot.exe --scroll-ui-test     :: 7 项：枚举登记、默认列表、老配置插入规则、图标真的画出来了、工具可创建
+AIShot.exe --scroll-e2e-test    :: 26 项，真窗口 + 真 BitBlt 抓屏 + 真滚轮
+```
+
+端到端的关键在于**页面每一行的序号编码在颜色里**（红通道是亮度水印，绿蓝是序号），
+于是"有没有重复/丢行"是数出来的：相邻序号必须 +1、除首尾每条色带高度必须是
+`6 × DPR`、覆盖必须连续、宽度必须等于 `region.physical.width()`。
+200% 与 100% 两块屏各 26/26 通过；`AISHOT_SCROLL_E2E_SCREEN=0/1` 切换。
+
+**这台机器上验证不了、必须人来的**：真人滚动手感、真实网页（无限滚动、懒加载、
+粘性导航）、绳条 ghost 与长截图同时用、以及"控制条压在选区上时目标还能不能滚"
+（靠 `WDA_EXCLUDEFROMCAPTURE` + 命中测试穿透，逻辑上成立，观感要人看）。
+
+---
+
 ## 3. 改动前检查清单（逐条打勾）
 - [ ] 我这次改动，有没有让宿主 HWND 在任何时刻变成"不可见"？→ 有就停手
 - [ ] 我有没有新增 `put_IsVisible(...)` 调用？→ 有就停手（创建时那次除外）
