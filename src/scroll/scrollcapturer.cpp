@@ -161,63 +161,139 @@ bool resolveRegion(const QRect& logicalRect, CaptureRegion* region, QString* err
     return true;
 }
 
+#ifdef Q_OS_WIN
+
+// One reusable capture surface.
+//
+// Creating a compatible bitmap and converting it back with GetDIBits on every grab
+// measured 37-49 ms for a 1200x950 region on a composited desktop - longer than the
+// capture interval itself, which meant the content could move a whole viewport
+// between two grabs and no placement could be found. A DIB section written directly
+// by BitBlt removes the conversion: GDI paints into memory this process owns.
+class GrabSurface
+{
+public:
+    ~GrabSurface()
+    {
+        if (m_bitmap != nullptr) {
+            ::DeleteObject(m_bitmap);
+        }
+        if (m_memoryDc != nullptr) {
+            ::DeleteDC(m_memoryDc);
+        }
+        if (m_screenDc != nullptr) {
+            ::ReleaseDC(nullptr, m_screenDc);
+        }
+    }
+
+    // Captures `rect` of the desktop into the surface and returns a pointer to its
+    // first row, or nullptr when GDI refused. Valid until the next grab.
+    uchar* grab(const QRect& rect, int* stride)
+    {
+        if (!ensure(rect.width(), rect.height())) {
+            return nullptr;
+        }
+        const BOOL copied = ::BitBlt(m_memoryDc,
+                                     0,
+                                     0,
+                                     rect.width(),
+                                     rect.height(),
+                                     m_screenDc,
+                                     rect.left(),
+                                     rect.top(),
+                                     SRCCOPY | CAPTUREBLT);
+        if (copied == FALSE) {
+            return nullptr;
+        }
+        *stride = m_width * 4;
+        return static_cast<uchar*>(m_bits);
+    }
+
+private:
+    bool ensure(int width, int height)
+    {
+        if (width <= 0 || height <= 0) {
+            return false;
+        }
+        if (width == m_width && height == m_height && m_bits != nullptr) {
+            return true;
+        }
+        if (m_screenDc == nullptr) {
+            m_screenDc = ::GetDC(nullptr);
+            if (m_screenDc == nullptr) {
+                return false;
+            }
+        }
+        if (m_memoryDc == nullptr) {
+            m_memoryDc = ::CreateCompatibleDC(m_screenDc);
+            if (m_memoryDc == nullptr) {
+                return false;
+            }
+        }
+        if (m_bitmap != nullptr) {
+            ::SelectObject(m_memoryDc, m_previous);
+            ::DeleteObject(m_bitmap);
+            m_bitmap = nullptr;
+        }
+        m_bits = nullptr;
+        m_width = 0;
+        m_height = 0;
+
+        BITMAPINFO info{};
+        info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+        info.bmiHeader.biWidth = width;
+        info.bmiHeader.biHeight = -height; // top-down rows, like a QImage
+        info.bmiHeader.biPlanes = 1;
+        info.bmiHeader.biBitCount = 32;
+        info.bmiHeader.biCompression = BI_RGB;
+        void* bits = nullptr;
+        m_bitmap = ::CreateDIBSection(
+          m_screenDc, &info, DIB_RGB_COLORS, &bits, nullptr, 0);
+        if (m_bitmap == nullptr || bits == nullptr) {
+            if (m_bitmap != nullptr) {
+                ::DeleteObject(m_bitmap);
+                m_bitmap = nullptr;
+            }
+            return false;
+        }
+        m_previous = ::SelectObject(m_memoryDc, m_bitmap);
+        m_bits = bits;
+        m_width = width;
+        m_height = height;
+        return true;
+    }
+
+    HDC m_screenDc{ nullptr };
+    HDC m_memoryDc{ nullptr };
+    HBITMAP m_bitmap{ nullptr };
+    HGDIOBJ m_previous{ nullptr };
+    void* m_bits{ nullptr };
+    int m_width{ 0 };
+    int m_height{ 0 };
+};
+
+#endif
+
 QImage grabRegion(const CaptureRegion& region)
 {
 #ifdef Q_OS_WIN
     if (!region.valid()) {
         return QImage();
     }
-    const QRect rect = region.physical;
-    HDC screenDc = ::GetDC(nullptr);
-    if (screenDc == nullptr) {
+    static GrabSurface surface;
+    int stride = 0;
+    const uchar* bits = surface.grab(region.physical, &stride);
+    if (bits == nullptr) {
         return QImage();
     }
-    HDC memoryDc = ::CreateCompatibleDC(screenDc);
-    HBITMAP bitmap =
-      ::CreateCompatibleBitmap(screenDc, rect.width(), rect.height());
-    QImage image;
-    if (memoryDc != nullptr && bitmap != nullptr) {
-        HGDIOBJ previous = ::SelectObject(memoryDc, bitmap);
-        // CAPTUREBLT keeps layered windows (ours are excluded from capture anyway)
-        // from leaving holes in the grab.
-        const BOOL copied = ::BitBlt(memoryDc,
-                                     0,
-                                     0,
-                                     rect.width(),
-                                     rect.height(),
-                                     screenDc,
-                                     rect.left(),
-                                     rect.top(),
-                                     SRCCOPY | CAPTUREBLT);
-        if (copied != FALSE) {
-            image = QImage(rect.width(), rect.height(), QImage::Format_RGB32);
-            BITMAPINFO info{};
-            info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
-            info.bmiHeader.biWidth = rect.width();
-            info.bmiHeader.biHeight = -rect.height(); // top-down rows
-            info.bmiHeader.biPlanes = 1;
-            info.bmiHeader.biBitCount = 32;
-            info.bmiHeader.biCompression = BI_RGB;
-            if (::GetDIBits(memoryDc,
-                            bitmap,
-                            0,
-                            rect.height(),
-                            image.bits(),
-                            &info,
-                            DIB_RGB_COLORS) == 0) {
-                image = QImage();
-            }
-        }
-        ::SelectObject(memoryDc, previous);
-    }
-    if (bitmap != nullptr) {
-        ::DeleteObject(bitmap);
-    }
-    if (memoryDc != nullptr) {
-        ::DeleteDC(memoryDc);
-    }
-    ::ReleaseDC(nullptr, screenDc);
-    return image;
+    // The surface belongs to the next grab, so this one has to be copied out. That
+    // copy is the price of never waiting on GDI twice per tick.
+    return QImage(bits,
+                  region.physical.width(),
+                  region.physical.height(),
+                  stride,
+                  QImage::Format_RGB32)
+      .copy();
 #else
     Q_UNUSED(region)
     return QImage();

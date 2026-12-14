@@ -2,6 +2,8 @@ target_sources(
   flameshot
   PRIVATE scrollmatcher.h
           scrollmatcher.cpp
+          scrollcanvas.h
+          scrollcanvas.cpp
           scrollcapturer.h
           scrollcapturer.cpp
           scrollsession.h

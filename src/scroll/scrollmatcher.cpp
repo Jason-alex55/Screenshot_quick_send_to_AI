@@ -23,291 +23,173 @@ inline quint8 grayOf(QRgb pixel)
                                8);
 }
 
-qreal rowDifference(const RowSignature& a,
-                    const RowSignature& b,
-                    int y,
-                    int columnStride)
+// The x position of sample `c` in a row of `width` pixels. One implementation for
+// every signature, so a strip copied into the picture's signature and a signature
+// built from scratch describe the same columns.
+inline int sampleX(int c, int columns, int width)
 {
-    if (y < 0 || y >= b.height || y >= a.height) {
-        return 255.0;
+    if (columns <= 1) {
+        return 0;
     }
-    const quint8* ra = a.row(y);
-    const quint8* rb = b.row(y);
+    return (c * (width - 1)) / (columns - 1);
+}
+
+// Mean absolute difference between two sampled rows.
+qreal rowPairDifference(const quint8* a, const quint8* b, int columns, int stride)
+{
     qint64 sum = 0;
-    qint64 count = 0;
-    for (int c = 0; c < b.columns; c += columnStride) {
-        sum += qAbs(static_cast<int>(ra[c]) - static_cast<int>(rb[c]));
+    int count = 0;
+    for (int c = 0; c < columns; c += stride) {
+        sum += qAbs(static_cast<int>(a[c]) - static_cast<int>(b[c]));
         ++count;
     }
     return count > 0 ? qreal(sum) / count : 255.0;
 }
 
-struct Score
+// How much detail a row carries: mean deviation from its own mean. A row of solid
+// colour scores ~0 and cannot tell one offset from another, which is why probe rows
+// are picked by this number instead of by position.
+qreal rowStructure(const quint8* row, int columns)
 {
-    int dy{ 0 };
-    qreal residual{ 255.0 };
-    qreal runnerUp{ 255.0 };
-    qreal rowMatchRatio{ 0.0 }; // share of overlap rows agreeing at rowTolerance
-    int edgeTop{ 0 };           // disagreeing run at the top of the overlap
-    int edgeBottom{ 0 };        // disagreeing run at the bottom
-    qreal contentResidual{ 255.0 }; // difference between the edge runs
-    bool edgesOnly{ false };    // every disagreeing row is in an edge run
-    bool boundary{ false };     // the winner sits at the largest offset searched
-};
-
-// Scores every offset in [1, maxShift] over the rows the two frames really share.
-//
-// The rows compared are the *content* rows of both frames: the fixed bands the
-// caller declared (ignoreTop/ignoreBottom) are skipped, and so is the strip the
-// previous frame has below the new frame's bottom. A fixed header would otherwise
-// score the same for every offset and flatten the whole ranking.
-qreal scoreOffset(const RowSignature& prev,
-                  const RowSignature& next,
-                  int dy,
-                  int ignoreTop,
-                  int ignoreBottom,
-                  int rowStride,
-                  int columnStride,
-                  qint64* sampleCount = nullptr)
-{
-    const int height = next.height;
-    const int yLo = qMax(ignoreTop, 0);
-    const int yHi = qMin(height - ignoreBottom - dy, height - ignoreBottom);
     qint64 sum = 0;
-    qint64 count = 0;
-    for (int y = yLo; y < yHi; y += rowStride) {
-        const int prevRow = y + dy;
-        const quint8* rp = prev.row(prevRow);
-        const quint8* rn = next.row(y);
-        for (int c = 0; c < next.columns; c += columnStride) {
-            sum += qAbs(static_cast<int>(rp[c]) - static_cast<int>(rn[c]));
-            ++count;
-        }
+    for (int c = 0; c < columns; ++c) {
+        sum += row[c];
     }
-    if (sampleCount != nullptr) {
-        *sampleCount = count;
+    const qreal mean = qreal(sum) / columns;
+    qint64 deviation = 0;
+    for (int c = 0; c < columns; ++c) {
+        deviation += qAbs(qreal(row[c]) - mean);
     }
-    return count > 0 ? qreal(sum) / count : 255.0;
+    return qreal(deviation) / columns;
 }
 
-// Per-row agreement of a candidate offset: the share of overlapping rows whose
-// mean absolute difference stays under `tolerance`. This is the test that tells a
-// real scroll from a coincidence - a page of repetitive paragraphs can produce a
-// Where the disagreement is, not just how much of it there is.
+// Where the disagreement sits, not just how much of it there is.
 //
-// The rows of one frame compared with the rows of the other at a candidate offset
+// The rows of a frame compared with the rows of the picture at a candidate anchor
 // fall into three groups: those that agree, those that disagree in a run touching
 // the top or bottom of the overlap, and those that disagree in the middle. The
 // middle is the discriminating part: a page full of fixed chrome (a browser
-// toolbar, a chat input box) disagrees only at the edges, while a wrong offset -
-// or two different pages - disagrees somewhere in the middle too.
+// toolbar, a chat input box) disagrees only at the edges, while a wrong anchor - or
+// two different pages - disagrees somewhere in the middle too.
 struct OverlapVerdict
 {
-    int rows{ 0 };        // rows compared
-    int bad{ 0 };         // rows whose mean difference exceeds the tolerance
-    int leadingBad{ 0 };  // bad run starting at the top of the overlap
-    int trailingBad{ 0 }; // bad run ending at the bottom of the overlap
-    // Mean difference of the rows *between* the edge runs. This is the number
-    // that decides whether the scroll was really found: inside the content the
-    // pixels are identical at the right offset, so anything above a few units
-    // means the offset is wrong and the edges are a coincidence.
+    int rows{ 0 };
+    int bad{ 0 };
+    int leadingBad{ 0 };
+    int trailingBad{ 0 };
+    qreal residual{ 255.0 };
     qreal contentResidual{ 255.0 };
 
     qreal agreement() const { return rows > 0 ? qreal(rows - bad) / rows : 0.0; }
-    // Every bad row is part of an edge run: nothing is wrong in the middle.
     bool edgesOnly() const { return bad > 0 && bad <= leadingBad + trailingBad; }
 };
 
-qreal rowMeanDifference(const RowSignature& prev,
-                        const RowSignature& next,
-                        int y,
-                        int dy)
-{
-    if (y < 0 || y >= next.height || y + dy < 0 || y + dy >= prev.height) {
-        return 255.0;
-    }
-    // prev row y+dy against next row y: the same pairing the score uses.
-    const quint8* rp = prev.row(y + dy);
-    const quint8* rn = next.row(y);
-    qint64 sum = 0;
-    for (int c = 0; c < next.columns; ++c) {
-        sum += qAbs(static_cast<int>(rp[c]) - static_cast<int>(rn[c]));
-    }
-    return qreal(sum) / next.columns;
-}
-
-OverlapVerdict rowVerdict(const RowSignature& prev,
-                          const RowSignature& next,
-                          int dy,
-                          int ignoreTop,
-                          int ignoreBottom,
-                          qreal tolerance)
+// Compares frame rows [yLo, yHi) against picture rows (anchor + y).
+OverlapVerdict compareOverlap(const RowSignature& frame,
+                              const RowSignature& picture,
+                              int yLo,
+                              int yHi,
+                              int anchor,
+                              qreal tolerance)
 {
     OverlapVerdict verdict;
-    const int height = next.height;
-    const int yLo = qMax(ignoreTop, 0);
-    const int yHi = qMin(height - ignoreBottom - dy, height - ignoreBottom);
     if (yHi <= yLo) {
         return verdict;
     }
     verdict.rows = yHi - yLo;
+    QVector<qreal> differences(verdict.rows);
+    qint64 sum = 0;
     int firstBad = -1;
     int lastBad = -1;
-    for (int y = yLo; y < yHi; ++y) {
-        if (rowMeanDifference(prev, next, y, dy) > tolerance) {
+    for (int i = 0; i < verdict.rows; ++i) {
+        const int y = yLo + i;
+        const qreal difference =
+          rowPairDifference(frame.row(y), picture.row(anchor + y), frame.columns, 1);
+        differences[i] = difference;
+        sum += difference;
+        if (difference > tolerance) {
             if (firstBad < 0) {
-                firstBad = y;
+                firstBad = i;
             }
-            lastBad = y;
+            lastBad = i;
             ++verdict.bad;
         }
     }
+    verdict.residual = qreal(sum) / verdict.rows;
     if (verdict.bad == 0) {
-        // Nothing disagrees, so the whole overlap is "content": report its mean
-        // difference, which is what a legible log needs.
-        qreal sum = 0;
-        for (int y = yLo; y < yHi; ++y) {
-            sum += rowMeanDifference(prev, next, y, dy);
-        }
-        verdict.contentResidual = verdict.rows > 0 ? sum / verdict.rows : 255.0;
+        verdict.contentResidual = verdict.residual;
         return verdict;
     }
-    for (int y = yLo; y <= lastBad; ++y) {
-        if (rowMeanDifference(prev, next, y, dy) > tolerance) {
+    for (int i = 0; i <= lastBad; ++i) {
+        if (differences[i] > tolerance) {
             ++verdict.leadingBad;
         } else {
             break;
         }
     }
-    for (int y = yHi - 1; y >= firstBad; --y) {
-        if (rowMeanDifference(prev, next, y, dy) > tolerance) {
+    for (int i = verdict.rows - 1; i >= firstBad; --i) {
+        if (differences[i] > tolerance) {
             ++verdict.trailingBad;
         } else {
             break;
         }
     }
-    const int insideLo = yLo + verdict.leadingBad;
-    const int insideHi = yHi - verdict.trailingBad;
+    const int insideLo = verdict.leadingBad;
+    const int insideHi = verdict.rows - verdict.trailingBad;
     if (insideHi > insideLo) {
-        qreal sum = 0;
-        for (int y = insideLo; y < insideHi; ++y) {
-            sum += rowMeanDifference(prev, next, y, dy);
+        qreal inside = 0;
+        for (int i = insideLo; i < insideHi; ++i) {
+            inside += differences[i];
         }
-        verdict.contentResidual = sum / (insideHi - insideLo);
+        verdict.contentResidual = inside / (insideHi - insideLo);
     }
     return verdict;
 }
 
-// Turns the edge runs of a winning offset into the bands to skip, with the same
-// two guards the fixed-bar detector needed: a band has to be big enough to be a
-// bar rather than noise, and small enough that most of one step still gets
-// appended.
-FixedBands chromeBands(const Score& winner, int height, int dy)
+// A candidate anchor: how many probe rows found it, how well they agree with the
+// picture there, and how many probe rows could have been checked from there.
+struct Seed
 {
-    FixedBands bands;
-    const int minimum = qMax(4, height / 100);
-    const int cap = qMax(8, height / 8);
-    if (winner.edgeTop >= minimum) {
-        bands.top = qMin(winner.edgeTop, cap);
-    }
-    if (winner.edgeBottom >= minimum) {
-        bands.bottom = qMin(winner.edgeBottom, cap);
-    }
-    bands.bottom = qMin(bands.bottom, dy / 2);
-    return bands;
-}
+    int anchor{ 0 };
+    int hits{ 0 };
+    qreal cost{ 0.0 };
+    int expected{ 0 };
 
-// Coarse-to-fine search. The coarse pass samples every third row and column and
-// inspects every offset; the fine pass re-scores a few offsets around the best
-// three at full sampling. Accuracy is unchanged (the exact offset is always
-// re-scored), the cost is ~15x lower.
-Score searchOffset(const RowSignature& prev,
-                   const RowSignature& next,
-                   const MatchParams& params,
-                   int minOverlap)
+    // Lower is better: the mean agreement of the probes that found this anchor, plus
+    // a penalty for every probe that should have been visible there and was not. The
+    // "should have been" part matters at the ends of the picture, where only half the
+    // frame overlaps: without it an anchor in the middle of a long picture always
+    // beats the correct one near its edge.
+    //
+    // Counting hits alone is not enough either: a probe row inside a vertically
+    // uniform block matches a hundred places at zero cost and would bury the real
+    // anchor under its own certainty.
+    qreal rank() const
+    {
+        if (hits <= 0) {
+            return 999.0;
+        }
+        return cost / hits + 4.0 * qMax(0, expected - hits);
+    }
+};
+
+// Keeps the `capacity` best seeds seen so far, cheapest possible: the tail is
+// compared before anything moves, so the flood of candidate anchors a blank page
+// produces costs one real compare each.
+void offerSeed(QVector<Seed>* seeds, int capacity, const Seed& seed)
 {
-    Score result;
-    const int height = next.height;
-    const int maxShift =
-      params.maxShiftPx > 0
-        ? qMin(params.maxShiftPx, height - minOverlap)
-        : height - minOverlap;
-    if (maxShift < 1) {
-        return result;
+    const qreal rank = seed.rank();
+    if (seeds->size() >= capacity && rank >= seeds->last().rank()) {
+        return;
     }
-
-    QVector<QPair<qreal, int>> coarse;
-    coarse.reserve(maxShift);
-    for (int dy = 1; dy <= maxShift; dy += 2) {
-        const qreal residual = scoreOffset(prev,
-                                            next,
-                                            dy,
-                                            params.ignoreTop,
-                                            params.ignoreBottom,
-                                            3,
-                                            3);
-        coarse.append({ residual, dy });
+    int at = seeds->size();
+    while (at > 0 && seeds->at(at - 1).rank() > rank) {
+        --at;
     }
-    std::sort(coarse.begin(),
-              coarse.end(),
-              [](const QPair<qreal, int>& l, const QPair<qreal, int>& r) {
-                  return l.first < r.first;
-              });
-
-    const int candidates = qMin(3, coarse.size());
-    qreal keeper = 255.0;
-    int winner = 0;
-    for (int i = 0; i < candidates; ++i) {
-        const int center = coarse.at(i).second;
-        for (int dy = qMax(1, center - 3); dy <= qMin(maxShift, center + 3);
-             ++dy) {
-            const qreal residual = scoreOffset(prev,
-                                                next,
-                                                dy,
-                                                params.ignoreTop,
-                                                params.ignoreBottom,
-                                                1,
-                                                1);
-            if (residual < result.residual) {
-                result.residual = residual;
-                result.dy = dy;
-                result.boundary = dy >= maxShift;
-                winner = dy;
-            }
-        }
-        // Keep the best coarse score outside the winner's neighbourhood: it is
-        // the "some other alignment of these two frames" hypothesis.
-        for (int j = 0; j < coarse.size(); ++j) {
-            if (qAbs(coarse.at(j).second - center) > params.peakExclusionPx) {
-                keeper = qMin(keeper, coarse.at(j).first);
-                break;
-            }
-        }
+    seeds->insert(at, seed);
+    if (seeds->size() > capacity) {
+        seeds->removeLast();
     }
-    // Recompute the runner-up from the *coarse* table around the winning offset.
-    qreal runnerUp = 255.0;
-    for (int j = 0; j < coarse.size(); ++j) {
-        if (qAbs(coarse.at(j).second - result.dy) > params.peakExclusionPx) {
-            runnerUp = qMin(runnerUp, coarse.at(j).first);
-        }
-    }
-    result.runnerUp = qMin(runnerUp, keeper);
-    if (winner > 0) {
-        // Measured once, for the winner only: it is the expensive one (every row,
-        // every sample) and it is the only verdict that matters.
-        const OverlapVerdict verdict = rowVerdict(prev,
-                                                  next,
-                                                  winner,
-                                                  params.ignoreTop,
-                                                  params.ignoreBottom,
-                                                  params.rowTolerance);
-        result.rowMatchRatio = verdict.agreement();
-        result.edgeTop = verdict.leadingBad;
-        result.edgeBottom = verdict.trailingBad;
-        result.contentResidual = verdict.contentResidual;
-        result.edgesOnly = verdict.edgesOnly();
-    }
-    return result;
 }
 
 // Draws a deterministic fake page: headings, paragraphs of ragged text, image
@@ -417,24 +299,26 @@ QImage makeNoise(int width, int height, quint64 seed)
 
 } // namespace
 
-QString MatchResult::statusName() const
+QString CanvasMatchResult::statusName() const
 {
     switch (status) {
         case Matched:
             return QStringLiteral("matched");
         case NoChange:
             return QStringLiteral("no-change");
-        case Backward:
-            return QStringLiteral("backward");
-        case NoOverlap:
-            return QStringLiteral("no-overlap");
-        case NotConfident:
-            return QStringLiteral("not-confident");
+        case CannotPlace:
+            return QStringLiteral("cannot-place");
+        case NoStructure:
+            return QStringLiteral("no-structure");
         case Invalid:
         default:
             return QStringLiteral("invalid");
     }
 }
+
+// ---------------------------------------------------------------------------
+// Signatures
+// ---------------------------------------------------------------------------
 
 RowSignature buildSignature(const QImage& image, int columns)
 {
@@ -447,21 +331,30 @@ RowSignature buildSignature(const QImage& image, int columns)
     signature.columns = qBound(1, columns, image.width());
     signature.data.resize(qsizetype(signature.height) * signature.columns);
     const QImage source =
-      image.format() == QImage::Format_RGB32 || image.format() == QImage::Format_ARGB32 ||
-          image.format() == QImage::Format_ARGB32_Premultiplied
-        ? image
-        : image.convertToFormat(QImage::Format_RGB32);
+      image.format() == QImage::Format_RGB32 ? image
+                                             : image.convertToFormat(QImage::Format_RGB32);
     for (int y = 0; y < signature.height; ++y) {
         const auto* line = reinterpret_cast<const QRgb*>(source.constScanLine(y));
         quint8* out = signature.data.data() + qsizetype(y) * signature.columns;
         for (int c = 0; c < signature.columns; ++c) {
-            const int x = signature.columns == 1
-                            ? 0
-                            : (c * (signature.width - 1)) / (signature.columns - 1);
-            out[c] = grayOf(line[x]);
+            out[c] = grayOf(line[sampleX(c, signature.columns, signature.width)]);
         }
     }
     return signature;
+}
+
+void sampleRowSignature(const QImage& image, int y, int columns, quint8* out)
+{
+    if (image.isNull() || y < 0 || y >= image.height() || columns <= 0 || out == nullptr) {
+        return;
+    }
+    const QImage source =
+      image.format() == QImage::Format_RGB32 ? image
+                                             : image.convertToFormat(QImage::Format_RGB32);
+    const auto* line = reinterpret_cast<const QRgb*>(source.constScanLine(y));
+    for (int c = 0; c < columns; ++c) {
+        out[c] = grayOf(line[sampleX(c, columns, source.width())]);
+    }
 }
 
 qreal signatureDifference(const RowSignature& a,
@@ -490,147 +383,504 @@ qreal signatureDifference(const RowSignature& a,
     return count > 0 ? qreal(sum) / count : 255.0;
 }
 
-MatchResult matchVertical(const QImage& previous,
-                          const QImage& next,
-                          const MatchParams& params)
+// ---------------------------------------------------------------------------
+// Placement arithmetic
+// ---------------------------------------------------------------------------
+
+PlaceResult placeFrame(int anchor,
+                       int frameHeight,
+                       int canvasRows,
+                       int topBand,
+                       int bottomBand)
 {
-    MatchResult result;
-    if (previous.isNull() || next.isNull()) {
-        result.detail = QStringLiteral("empty frame");
+    PlaceResult place;
+    const int contentTop = qBound(0, topBand, frameHeight / 2);
+    const int contentBottom = frameHeight - qBound(0, bottomBand, frameHeight / 2);
+    const int contentRows = contentBottom - contentTop;
+    if (contentRows <= 0) {
+        return place;
+    }
+    const int pictureTop = anchor + contentTop;
+    const int pictureBottom = anchor + contentBottom;
+    if (pictureTop < 0) {
+        // The frame shows rows above the top of the picture: prepend them.
+        place.prependFrom = contentTop;
+        place.prependRows = qMin(-pictureTop, contentRows);
+    }
+    if (pictureBottom > canvasRows) {
+        // ... and rows below the bottom: append them. Both can only happen for a
+        // frame taller than the picture, which is the very first step.
+        const int room = contentRows - place.prependRows;
+        place.appendRows = qMin(pictureBottom - canvasRows, room);
+        place.appendFrom = contentBottom - place.appendRows;
+    }
+    return place;
+}
+
+// ---------------------------------------------------------------------------
+// Placement
+// ---------------------------------------------------------------------------
+
+CanvasMatchResult matchFrameToCanvas(const QImage& frame,
+                                     const RowSignature& picture,
+                                     const MatchParams& params,
+                                     int hintAnchor,
+                                     int hintRadius)
+{
+    CanvasMatchResult result;
+    if (frame.isNull() || !picture.isValid()) {
+        result.detail = QStringLiteral("empty frame or empty picture");
         return result;
     }
-    if (previous.size() != next.size()) {
-        result.detail = QStringLiteral("frame size changed (%1x%2 -> %3x%4)")
-                          .arg(previous.width())
-                          .arg(previous.height())
-                          .arg(next.width())
-                          .arg(next.height());
+    if (picture.external == nullptr && picture.data.isEmpty()) {
+        result.detail = QStringLiteral("picture signature has no rows");
         return result;
     }
-    const int height = next.height();
-    if (next.width() < 8 || height < 16) {
-        result.detail = QStringLiteral("frame too small to match");
+    const int columns = picture.columns;
+    const RowSignature signature = buildSignature(frame, columns);
+    if (!signature.isValid() || signature.columns != columns) {
+        result.detail = QStringLiteral("could not sample the frame (%1 columns)")
+                          .arg(columns);
         return result;
     }
-
-    const RowSignature prev = buildSignature(previous, params.columns);
-    const RowSignature now = buildSignature(next, params.columns);
-    if (!prev.isValid() || !now.isValid()) {
-        result.detail = QStringLiteral("could not build signatures");
-        return result;
-    }
-
-    const qreal identical = signatureDifference(prev, now, 0);
-    const int minOverlap = qMax(params.minOverlapPx,
-                                qRound(height * params.minOverlapRatio));
-
-    // Frozen frame: nothing moved, nothing to append. Checked first so that a
-    // static picture is never reported as a tiny scroll.
-    if (identical <= params.identicalTolerance) {
-        result.status = MatchResult::NoChange;
-        result.residual = identical;
-        result.detail = QStringLiteral("frames identical (diff %1)")
-                          .arg(identical, 0, 'f', 2);
-        return result;
-    }
-
-    const Score forward = searchOffset(prev, now, params, minOverlap);
-    const int maxShift = params.maxShiftPx > 0
-                           ? qMin(params.maxShiftPx, height - minOverlap)
-                           : height - minOverlap;
-    result.dy = forward.dy;
-    result.residual = forward.residual;
-    result.confidence = forward.residual > 0.001
-                          ? forward.runnerUp / forward.residual
-                          : 999.0;
-    result.overlap = forward.dy > 0 ? height - forward.dy : 0;
-
-    const bool atSearchEdge = forward.dy >= maxShift - 1;
-    if (atSearchEdge && forward.residual > params.maxResidual) {
-        // Every offset the caller allowed still leaves a mismatch, and the best
-        // one is the largest allowed: the content moved further than the region
-        // can bridge. Reported separately from "not confident" because the user
-        // can fix this by scrolling less.
-        result.status = MatchResult::NoOverlap;
-        result.detail =
-          QStringLiteral("no candidate inside %1 rows scored below %2 "
-                         "(best %3 at %4)")
-            .arg(maxShift)
-            .arg(params.maxResidual, 0, 'f', 1)
-            .arg(forward.residual, 0, 'f', 1)
-            .arg(forward.dy);
+    const int H = signature.height;
+    const int N = picture.height;
+    if (H < 16 || N < 16) {
+        result.detail = QStringLiteral("frame %1 rows, picture %2 rows: too small")
+                          .arg(H)
+                          .arg(N);
         return result;
     }
 
-    const bool residualOk = forward.residual <= params.maxResidual;
-    // Inside the content the pixels must be *exactly* the same at the right
-    // offset, so this is a much tighter test than the overall residual - and it is
-    // what keeps a coincidental edge alignment of two unrelated frames out.
+    const int top = qBound(0, params.ignoreTop, H / 2);
+    const int bottom = qBound(0, params.ignoreBottom, H / 2);
+    const int contentRows = H - top - bottom;
+    if (contentRows < 16) {
+        result.detail = QStringLiteral("the declared bands leave no content rows");
+        return result;
+    }
+    const int minOverlap =
+      qMax(params.minOverlapPx, qRound(contentRows * params.minOverlapRatio));
+
+    // Probe rows, one per horizontal band of the frame. Bands rather than "the six
+    // most detailed rows anywhere": the overlap between a frame and the picture is
+    // usually a slice at one end - the top when scrolling down, the bottom when
+    // scrolling up - so a probe set drawn only from the middle would leave the very
+    // place the frame can be recognised by uncovered. Within its band each probe is
+    // the row with the most structure: a row of solid colour matches every row of a
+    // blank page equally well and would bury the real answer in noise.
+    QVector<int> probes;
+    {
+        constexpr int kBands = 12;
+        const int step = qMax(1, contentRows / kBands);
+        for (int i = 0; i < kBands; ++i) {
+            const int lo = top + i * step;
+            const int hi = i == kBands - 1 ? (H - bottom)
+                                           : qMin(H - bottom, lo + step);
+            int bestRow = -1;
+            qreal bestStructure = 0;
+            for (int y = lo; y < hi; y += 2) {
+                const qreal structure = rowStructure(signature.row(y), columns);
+                if (structure > bestStructure) {
+                    bestStructure = structure;
+                    bestRow = y;
+                }
+            }
+            if (bestRow >= 0 && bestStructure >= 4.0) {
+                probes.append(bestRow);
+            }
+        }
+    }
+    if (probes.isEmpty()) {
+        result.status = CanvasMatchResult::NoStructure;
+        result.detail = QStringLiteral("the frame has no recognisable detail "
+                                       "(uniform colour), so its position cannot "
+                                       "be decided");
+        return result;
+    }
+
+    // Anchors at which at least `minOverlap` content rows overlap the picture.
+    const int anchorLo = minOverlap - contentRows - top;
+    const int anchorHi = N - minOverlap - top;
+    if (anchorHi < anchorLo) {
+        result.status = CanvasMatchResult::CannotPlace;
+        result.detail = QStringLiteral("the picture (%1 rows) is shorter than the "
+                                       "minimum overlap (%2 rows)")
+                          .arg(N)
+                          .arg(minOverlap);
+        return result;
+    }
+
+    auto mediumScore = [&](int anchor) {
+        const int lo = qMax(top, -anchor);
+        const int hi = qMin(H - bottom, N - anchor);
+        if (hi - lo < minOverlap) {
+            return 255.0;
+        }
+        qint64 sum = 0;
+        int count = 0;
+        for (int y = lo; y < hi; y += 2) {
+            sum += rowPairDifference(
+              signature.row(y), picture.row(anchor + y), columns, 2);
+            ++count;
+        }
+        return count > 0 ? qreal(sum) / count : 255.0;
+    };
+
+    // Candidate anchors, ranked by how well *all* the probes that can apply agree
+    // with them.
+    //
+    // Counting single-probe hits is not enough: a probe row that sits inside a
+    // vertically uniform block matches a hundred positions at zero cost and buries
+    // the real anchor under its own certainty. What separates the true anchor is a
+    // probe that *only* matches there - so every anchor keeps the mean cost of the
+    // probes that found it, and anchors that more probes agree with are pushed to
+    // the front.
+    auto candidates = [&](int lo, int hi) {
+        QVector<Seed> seeds;
+        const int range = hi - lo + 1;
+        if (range <= 0) {
+            return seeds;
+        }
+        QVector<qreal> sums(range, 0.0);
+        QVector<quint8> counts(range, 0);
+        QVector<quint8> expected(range, 0);
+        for (int probe : probes) {
+            const quint8* probeRow = signature.row(probe);
+            const int first = qMax(0, lo + probe);
+            const int last = qMin(N - 1, hi + probe);
+            for (int r = first; r <= last; ++r) {
+                const int index = r - probe - lo;
+                ++expected[index];
+                const qreal cost =
+                  rowPairDifference(probeRow, picture.row(r), columns, 2);
+                if (cost > params.probeTolerance) {
+                    continue; // this row did not come from here
+                }
+                sums[index] += cost;
+                ++counts[index];
+            }
+        }
+        seeds.reserve(32);
+        for (int i = 0; i < range; ++i) {
+            if (counts[i] == 0) {
+                continue;
+            }
+            Seed seed;
+            seed.anchor = lo + i;
+            seed.hits = counts[i];
+            seed.cost = sums[i];
+            seed.expected = expected[i];
+            offerSeed(&seeds, 32, seed);
+        }
+        return seeds;
+    };
+
+    // Try the neighbourhood of the last known position first: on a long picture
+    // this is the difference between one millisecond and ten. The hint can only
+    // cost time, never correctness - a miss falls through to the full search.
+    int searchLo = anchorLo;
+    int searchHi = anchorHi;
+    if (hintRadius > 0) {
+        searchLo = qMax(anchorLo, hintAnchor - hintRadius);
+        searchHi = qMin(anchorHi, hintAnchor + hintRadius);
+    }
+
+    struct Attempt
+    {
+        bool placed{ false };
+        int anchor{ 0 };
+        OverlapVerdict verdict;
+        qreal confidence{ 0 };
+        qreal bestScore{ 255.0 };
+        qreal runnerUp{ 255.0 };
+    };
+
+    auto attempt = [&](int lo, int hi) {
+        Attempt best;
+        if (hi < lo) {
+            return best;
+        }
+        const QVector<Seed> seeds = candidates(lo, hi);
+        if (seeds.isEmpty()) {
+            return best;
+        }
+        // Seeds are single probes' best positions; merge the ones that describe the
+        // same place (a probe row found a row or two apart) before scoring.
+        QVector<Seed> clusters;
+        for (const Seed& seed : seeds) {
+            bool merged = false;
+            for (Seed& cluster : clusters) {
+                if (qAbs(cluster.anchor - seed.anchor) <= 5) {
+                    cluster.hits += seed.hits;
+                    cluster.cost += seed.cost;
+                    merged = true;
+                    break;
+                }
+            }
+            if (!merged) {
+                clusters.append(seed);
+            }
+            if (clusters.size() >= 10) {
+                break;
+            }
+        }
+        // Refine every cluster at full column sampling: the coarse pass looked at
+        // every other column and can be a row off.
+        QVector<QPair<int, qreal>> scored;
+        for (const Seed& cluster : clusters) {
+            for (int anchor = cluster.anchor - 5; anchor <= cluster.anchor + 5;
+                 ++anchor) {
+                if (anchor < lo || anchor > hi) {
+                    continue;
+                }
+                const qreal score = mediumScore(anchor);
+                if (score >= 255.0) {
+                    continue;
+                }
+                scored.append({ anchor, score });
+                if (score < best.bestScore) {
+                    best.bestScore = score;
+                    best.anchor = anchor;
+                    best.placed = true;
+                }
+            }
+        }
+        if (!best.placed) {
+            return best;
+        }
+        qreal runnerUp = 255.0;
+        for (const QPair<int, qreal>& candidate : scored) {
+            if (qAbs(candidate.first - best.anchor) > params.peakExclusionPx) {
+                runnerUp = qMin(runnerUp, candidate.second);
+            }
+        }
+        best.runnerUp = runnerUp;
+        best.confidence =
+          best.bestScore > 0.001 ? runnerUp / best.bestScore : 999.0;
+        const int yLo = qMax(top, -best.anchor);
+        const int yHi = qMin(H - bottom, N - best.anchor);
+        best.verdict = compareOverlap(signature,
+                                      picture,
+                                      yLo,
+                                      yHi,
+                                      best.anchor,
+                                      params.rowTolerance);
+        return best;
+    };
+
+    // "Would this attempt be accepted?" - used only to decide whether the hinted
+    // window was good enough, never to accept a frame.
+    auto acceptable = [&](const Attempt& candidate) {
+        if (!candidate.placed) {
+            return false;
+        }
+        const bool residualOk = candidate.verdict.residual <= params.maxResidual;
+        const bool chromeResidualOk =
+          candidate.verdict.contentResidual <= params.chromeResidualLimit;
+        const bool strong =
+          (residualOk || (candidate.verdict.edgesOnly() && chromeResidualOk)) &&
+          candidate.confidence >= params.minConfidence;
+        const bool agree = candidate.verdict.agreement() >=
+                           (candidate.verdict.edgesOnly()
+                              ? params.minRowMatchRatioWithChrome
+                              : params.minRowMatchRatio);
+        return strong && agree;
+    };
+
+    const bool narrowed = searchLo > anchorLo || searchHi < anchorHi;
+    Attempt chosen = narrowed ? attempt(searchLo, searchHi) : Attempt{};
+    if (!acceptable(chosen)) {
+        // Either there was no hint or the hinted window found nothing worth
+        // accepting: look at the whole picture before refusing the frame.
+        const Attempt full = attempt(anchorLo, anchorHi);
+        if (acceptable(full) || !chosen.placed) {
+            chosen = full;
+        }
+    }
+
+    result.anchor = chosen.anchor;
+    result.overlap = chosen.verdict.rows;
+    result.residual = chosen.verdict.residual;
+    result.rowMatchRatio = chosen.verdict.agreement();
+    result.contentResidual = chosen.verdict.contentResidual;
+    result.confidence = chosen.confidence;
+    result.edgeTop = chosen.verdict.leadingBad;
+    result.edgeBottom = chosen.verdict.trailingBad;
+
+    const bool residualOk = chosen.verdict.residual <= params.maxResidual;
     const bool chromeResidualOk =
-      forward.contentResidual <= params.chromeResidualLimit;
-    const bool strong = (residualOk || (forward.edgesOnly && chromeResidualOk)) &&
-                        result.confidence >= params.minConfidence && forward.dy > 0;
-    const bool agreeEnough = forward.rowMatchRatio >= params.minRowMatchRatio;
-    // Chrome at the very top/bottom of the captured region disagrees by
-    // definition, because it does not scroll. Accepting it as chrome is what lets
-    // a chat window with an input box - or a browser with a toolbar - be captured
-    // at all; dropping those rows from the append is what stops the bar from
-    // appearing at every seam.
-    const bool chromeOnly = forward.edgesOnly && chromeResidualOk &&
-                            forward.rowMatchRatio >= params.minRowMatchRatioWithChrome;
-    if (strong && (agreeEnough || chromeOnly)) {
-        result.status = MatchResult::Matched;
-        result.rowMatchRatio = forward.rowMatchRatio;
-        result.contentResidual = forward.contentResidual;
-        result.fixedBands = chromeBands(forward, height, forward.dy);
-        result.detail = QStringLiteral("dy=%1 overlap=%2 residual=%3 "
-                                       "rows=%4 confidence=%5%6")
-                          .arg(forward.dy)
-                          .arg(result.overlap)
-                          .arg(forward.residual, 0, 'f', 2)
-                          .arg(forward.rowMatchRatio, 0, 'f', 3)
-                          .arg(result.confidence, 0, 'f', 2)
-                          .arg(chromeOnly
-                                 ? QStringLiteral(" chrome=%1/%2")
-                                     .arg(result.fixedBands.top)
-                                     .arg(result.fixedBands.bottom)
-                                 : QString());
+      chosen.verdict.contentResidual <= params.chromeResidualLimit;
+    const bool strong = chosen.placed &&
+                        (residualOk || (chosen.verdict.edgesOnly() && chromeResidualOk)) &&
+                        chosen.confidence >= params.minConfidence;
+    const bool agreeEnough =
+      chosen.verdict.agreement() >= params.minRowMatchRatio;
+    const bool chromeOnly = chosen.verdict.edgesOnly() && chromeResidualOk &&
+                            chosen.verdict.agreement() >=
+                              params.minRowMatchRatioWithChrome;
+
+    auto describe = [&]() {
+        return QStringLiteral("anchor=%1 overlap=%2 residual=%3 rows=%4 "
+                              "confidence=%5 (needs %6/1, %7 rows, %8)")
+          .arg(chosen.anchor)
+          .arg(chosen.verdict.rows)
+          .arg(chosen.verdict.residual, 0, 'f', 2)
+          .arg(chosen.verdict.agreement(), 0, 'f', 3)
+          .arg(chosen.confidence, 0, 'f', 2)
+          .arg(params.minRowMatchRatio, 0, 'f', 2)
+          .arg(params.minConfidence, 0, 'f', 2)
+          .arg(params.maxResidual, 0, 'f', 1);
+    };
+
+    if (!chosen.placed) {
+        result.status = CanvasMatchResult::CannotPlace;
+        result.detail = QStringLiteral("no position in the picture explains this "
+                                       "frame (%1 probe rows, minimum overlap %2)")
+                          .arg(probes.size())
+                          .arg(minOverlap);
+        return result;
+    }
+    if (!(strong && (agreeEnough || chromeOnly))) {
+        result.status = CanvasMatchResult::CannotPlace;
+        result.detail = describe();
         return result;
     }
 
-    // Not a forward scroll: ask the opposite question before giving up. If the
-    // previous frame sits *lower* in the new one, the user scrolled up, and
-    // appending would duplicate a block instead of extending the picture.
-    const Score backward = searchOffset(now, prev, params, minOverlap);
-    const qreal backwardConfidence =
-      backward.residual > 0.001 ? backward.runnerUp / backward.residual : 999.0;
-    if (backward.dy > 0 && backward.residual <= params.maxResidual &&
-        backwardConfidence >= params.minConfidence &&
-        backward.rowMatchRatio >= params.minRowMatchRatio) {
-        result.status = MatchResult::Backward;
-        result.dy = -backward.dy;
-        result.overlap = height - backward.dy;
-        result.residual = backward.residual;
-        result.confidence = backwardConfidence;
-        result.detail = QStringLiteral("content moved down by %1")
-                          .arg(backward.dy);
+    result.place = placeFrame(chosen.anchor, H, N, top, bottom);
+    if (result.place.newRows() == 0) {
+        result.status = CanvasMatchResult::NoChange;
+        result.detail = describe() +
+                        QStringLiteral(" (the frame is already in the picture)");
         return result;
     }
-
-    result.status = MatchResult::NotConfident;
-    result.rowMatchRatio = forward.rowMatchRatio;
-    result.detail =
-      QStringLiteral("best dy=%1 residual=%2 (limit %3) rows=%4 (needs %5) "
-                     "confidence=%6 (needs %7)")
-        .arg(forward.dy)
-        .arg(forward.residual, 0, 'f', 2)
-        .arg(params.maxResidual, 0, 'f', 1)
-        .arg(forward.rowMatchRatio, 0, 'f', 3)
-        .arg(params.minRowMatchRatio, 0, 'f', 2)
-        .arg(result.confidence, 0, 'f', 2)
-        .arg(params.minConfidence, 0, 'f', 2);
+    result.status = CanvasMatchResult::Matched;
+    result.detail = describe() +
+                    QStringLiteral(" prepend=%1 append=%2")
+                      .arg(result.place.prependRows)
+                      .arg(result.place.appendRows);
     return result;
 }
+
+// ---------------------------------------------------------------------------
+// Fixed chrome
+// ---------------------------------------------------------------------------
+
+FixedBands detectFixedBands(const QImage& previous,
+                            const QImage& current,
+                            const MatchParams& params)
+{
+    FixedBands bands;
+    if (previous.isNull() || current.isNull() ||
+        previous.size() != current.size()) {
+        return bands;
+    }
+    const int H = current.height();
+    const int W = current.width();
+    if (H < 48 || W < 16) {
+        return bands;
+    }
+    const QImage a = previous.format() == QImage::Format_RGB32
+                       ? previous
+                       : previous.convertToFormat(QImage::Format_RGB32);
+    const QImage b = current.format() == QImage::Format_RGB32
+                       ? current
+                       : current.convertToFormat(QImage::Format_RGB32);
+    const int columns = qBound(8, params.columns, W);
+
+    // Per row: how much the two grabs differ in colour, and what colour the current
+    // one is. Colour, not grey: a grey toolbar above a grey page is still a toolbar,
+    // and the grey channel cannot tell it from a blank margin.
+    QVector<qreal> difference(H);
+    QVector<qreal> meanR(H);
+    QVector<qreal> meanG(H);
+    QVector<qreal> meanB(H);
+    for (int y = 0; y < H; ++y) {
+        const auto* left = reinterpret_cast<const QRgb*>(a.constScanLine(y));
+        const auto* right = reinterpret_cast<const QRgb*>(b.constScanLine(y));
+        qint64 dr = 0;
+        qint64 dg = 0;
+        qint64 db = 0;
+        qint64 mr = 0;
+        qint64 mg = 0;
+        qint64 mb = 0;
+        for (int c = 0; c < columns; ++c) {
+            const int x = sampleX(c, columns, W);
+            const QRgb p = left[x];
+            const QRgb q = right[x];
+            dr += qAbs(qRed(p) - qRed(q));
+            dg += qAbs(qGreen(p) - qGreen(q));
+            db += qAbs(qBlue(p) - qBlue(q));
+            mr += qRed(q);
+            mg += qGreen(q);
+            mb += qBlue(q);
+        }
+        difference[y] = (qreal(dr) + dg + db) / (3.0 * columns);
+        meanR[y] = qreal(mr) / columns;
+        meanG[y] = qreal(mg) / columns;
+        meanB[y] = qreal(mb) / columns;
+    }
+
+    const qreal tolerance = params.identicalRowTolerance;
+    int topRun = 0;
+    while (topRun < H && difference[topRun] <= tolerance) {
+        ++topRun;
+    }
+    int bottomRun = 0;
+    while (bottomRun < H && difference[H - 1 - bottomRun] <= tolerance) {
+        ++bottomRun;
+    }
+    if (topRun + bottomRun >= H) {
+        // Nothing moved in this pair (or the runs meet in the middle): there is no
+        // "chrome that stayed put while the content moved" to report.
+        return bands;
+    }
+
+    const int minimum = qMax(4, H / 100);
+    const int cap = qMax(8, H / 8);
+    auto chromeLike = [&](int lo, int hi) {
+        const int run = hi - lo;
+        if (run < minimum || run > cap || run * 3 > H) {
+            return false;
+        }
+        qreal mr = 0;
+        qreal mg = 0;
+        qreal mb = 0;
+        for (int y = lo; y < hi; ++y) {
+            mr += meanR[y];
+            mg += meanG[y];
+            mb += meanB[y];
+        }
+        mr /= run;
+        mg /= run;
+        mb /= run;
+        // A bar holds something (a title, a button, an input box) or sits on a hard
+        // edge against the page. A blank margin does neither, and dropping a blank
+        // margin from the picture would silently delete content rows.
+        qreal spread = 0;
+        for (int y = lo; y < hi; ++y) {
+            const qreal deviation = qAbs(meanR[y] - mr) + qAbs(meanG[y] - mg) +
+                                    qAbs(meanB[y] - mb);
+            spread = qMax(spread, deviation);
+        }
+        qreal edge = 255.0;
+        if (lo > 0) {
+            edge = qAbs(meanR[lo - 1] - mr) + qAbs(meanG[lo - 1] - mg) +
+                   qAbs(meanB[lo - 1] - mb);
+        }
+        return spread > 12.0 || edge > 16.0;
+    };
+
+    if (chromeLike(0, topRun)) {
+        bands.top = topRun;
+    }
+    if (chromeLike(H - bottomRun, H)) {
+        bands.bottom = bottomRun;
+    }
+    return bands;
+}
+
+// ---------------------------------------------------------------------------
 
 qreal frameDifference(const QImage& a, const QImage& b, int sampleStride)
 {
@@ -657,6 +907,37 @@ qreal frameDifference(const QImage& a, const QImage& b, int sampleStride)
     return count > 0 ? qreal(sum) / count : 255.0;
 }
 
+// ---------------------------------------------------------------------------
+// Self test
+// ---------------------------------------------------------------------------
+
+namespace {
+
+// The picture a session would have built, described against the source page: the
+// page row of picture row 0, and how many rows it holds. Enough to drive a whole
+// capture - growth at both ends included - without a canvas, a window or a screen.
+struct TestPicture
+{
+    QImage page;
+    int width{ 0 };
+    int height{ 0 };
+    int startRow{ 0 };
+    int rows{ 0 };
+
+    RowSignature signature(int columns) const
+    {
+        return buildSignature(page.copy(0, startRow, width, rows), columns);
+    }
+    void apply(const CanvasMatchResult& result)
+    {
+        startRow -= result.place.prependRows;
+        rows += result.place.newRows();
+    }
+    int bottomRow() const { return startRow + rows; }
+};
+
+} // namespace
+
 int scrollMatcherSelfTest(QStringList* report)
 {
     int failures = 0;
@@ -675,14 +956,27 @@ int scrollMatcherSelfTest(QStringList* report)
     const int W = 640;
     const int H = 600;
     const QImage page = makePage(W, 4200, 20261211);
+    const MatchParams defaults;
 
-    // 1. Plain scrolling: the offset must come back exactly, not approximately.
+    // Places `next` in a picture that holds exactly `previous`.
+    auto place = [&](const QImage& previous,
+                     const QImage& next,
+                     const MatchParams& params = MatchParams(),
+                     int hint = 0,
+                     int radius = 0) {
+        return matchFrameToCanvas(next, buildSignature(previous, params.columns),
+                                  params, hint, radius);
+    };
+
+    // 1. Plain scrolling: the frame has to be placed exactly, and exactly the rows
+    //    below the picture appended - not the whole frame.
     for (const int dy : { 137, 340, 480 }) {
         const QImage previous = page.copy(0, 1000, W, H);
         const QImage next = page.copy(0, 1000 + dy, W, H);
-        const MatchResult result = matchVertical(previous, next);
+        const CanvasMatchResult result = place(previous, next);
         check(QStringLiteral("plain scroll dy=%1").arg(dy),
-              result.matched() && result.dy == dy,
+              result.matched() && result.anchor == dy &&
+                result.place.appendRows == dy && result.place.prependRows == 0,
               result.detail);
     }
 
@@ -691,37 +985,38 @@ int scrollMatcherSelfTest(QStringList* report)
     {
         const QImage previous = page.copy(0, 1500, W, H);
         const QImage next = page.copy(0, 1503, W, H);
-        const MatchResult result = matchVertical(previous, next);
+        const CanvasMatchResult result = place(previous, next);
         check(QStringLiteral("tiny scroll dy=3"),
-              result.matched() && result.dy == 3,
+              result.matched() && result.place.appendRows == 3,
               result.detail);
     }
 
-    // 3. Frozen frame: no append, and specifically not a bogus 1-row scroll.
+    // 3. Frozen frame: placed, but nothing new - not a bogus 1-row scroll.
     {
         const QImage previous = page.copy(0, 2000, W, H);
-        const MatchResult result = matchVertical(previous, previous);
+        const CanvasMatchResult result = place(previous, previous);
         check(QStringLiteral("frozen frame -> no-change"),
-              result.status == MatchResult::NoChange,
+              result.status == CanvasMatchResult::NoChange,
               result.detail);
     }
 
-    // 4. Blank region (white page, caret-free): nothing to append either.
+    // 4. Blank region (white page, caret-free): nothing to line the frame up with,
+    //    so the honest answer is "cannot tell", not a guess.
     {
         QImage blank(W, H, QImage::Format_RGB32);
         blank.fill(Qt::white);
-        const MatchResult result = matchVertical(blank, blank);
-        check(QStringLiteral("blank region -> no-change"),
-              result.status == MatchResult::NoChange,
+        const CanvasMatchResult result = place(blank, blank);
+        check(QStringLiteral("blank region -> no structure"),
+              result.status == CanvasMatchResult::NoStructure,
               result.detail);
     }
 
-    // 5. Step larger than the region: the overlap is too small to trust. It must
+    // 5. Step larger than the picture: the overlap is too small to trust. It must
     //    say so instead of inventing a seam.
     {
         const QImage previous = page.copy(0, 1000, W, H);
         const QImage next = page.copy(0, 1000 + H - 6, W, H);
-        const MatchResult result = matchVertical(previous, next);
+        const CanvasMatchResult result = place(previous, next);
         check(QStringLiteral("step with 6px overlap -> refused"),
               !result.matched(),
               QStringLiteral("%1 (%2)").arg(result.statusName(), result.detail));
@@ -732,8 +1027,8 @@ int scrollMatcherSelfTest(QStringList* report)
     {
         const QImage previous = page.copy(0, 1000, W, H);
         const QImage next = page.copy(0, 1000 + H + 120, W, H);
-        const MatchResult result = matchVertical(previous, next);
-        check(QStringLiteral("step past the region -> refused"),
+        const CanvasMatchResult result = place(previous, next);
+        check(QStringLiteral("step past the picture -> refused"),
               !result.matched(),
               QStringLiteral("%1 (%2)").arg(result.statusName(), result.detail));
     }
@@ -742,35 +1037,38 @@ int scrollMatcherSelfTest(QStringList* report)
     {
         const QImage previous = makeNoise(W, H, 11);
         const QImage next = makeNoise(W, H, 12);
-        const MatchResult result = matchVertical(previous, next);
+        const CanvasMatchResult result = place(previous, next);
         check(QStringLiteral("unrelated frames -> refused"),
               !result.matched(),
               QStringLiteral("%1 (%2)").arg(result.statusName(), result.detail));
     }
 
-    // 7. Reverse scrolling is recognised as such, so the caller can refuse to
-    //    append a duplicated block and tell the user to scroll down again.
+    // 7. Reverse scrolling extends the picture *upwards*: the newly revealed rows
+    //    are prepended, and nothing is appended. This is the direction the first
+    //    version of this feature refused outright.
     {
         const QImage previous = page.copy(0, 1800, W, H);
         const QImage next = page.copy(0, 1800 - 220, W, H);
-        const MatchResult result = matchVertical(previous, next);
-        check(QStringLiteral("reverse scroll -> backward"),
-              result.status == MatchResult::Backward && result.dy == -220,
-              QStringLiteral("%1 (%2)").arg(result.statusName(), result.detail));
+        const CanvasMatchResult result = place(previous, next);
+        check(QStringLiteral("reverse scroll -> prepends"),
+              result.matched() && result.anchor == -220 &&
+                result.place.prependRows == 220 && result.place.prependFrom == 0 &&
+                result.place.appendRows == 0,
+              result.detail);
     }
 
-    // 8. Repeated texture without any unique landmark: several offsets fit
-    //    equally well, so the honest answer is "cannot tell", not a guess.
+    // 8. Repeated texture without any unique landmark: several offsets fit equally
+    //    well, so the honest answer is "cannot tell", not a guess.
     {
         const QImage tiled = makePage(W, 3000, 7, 0, 0, true);
         const QImage previous = tiled.copy(0, 1000, W, H);
         const QImage next = tiled.copy(0, 1000 + 240, W, H);
-        const MatchResult result = matchVertical(previous, next);
+        const CanvasMatchResult result = place(previous, next);
         check(QStringLiteral("periodic texture -> refused or exact"),
-              !result.matched() || (result.dy % 120) == 0,
-              QStringLiteral("%1 dy=%2 (%3)")
+              !result.matched() || (result.anchor % 120) == 0,
+              QStringLiteral("%1 anchor=%2 (%3)")
                 .arg(result.statusName())
-                .arg(result.dy)
+                .arg(result.anchor)
                 .arg(result.detail));
     }
 
@@ -787,22 +1085,20 @@ int scrollMatcherSelfTest(QStringList* report)
             painter.fillRect(QRect(0, H - H / 4, W, H / 4), QColor(250, 250, 250));
             painter.end();
         }
-        const MatchResult result = matchVertical(previous, next);
+        const FixedBands bands = detectFixedBands(previous, next);
         // The dangerous half is the bottom: those rows are dropped from every
         // append, so a false bottom band deletes content. A top band only trims
-        // what the matcher compares, which is why it is allowed here.
-        check(QStringLiteral("uniform margins never drop content"),
-              result.matched() && result.fixedBands.bottom == 0,
-              QStringLiteral("%1 top=%2 bottom=%3")
-                .arg(result.statusName())
-                .arg(result.fixedBands.top)
-                .arg(result.fixedBands.bottom));
+        // what the matcher compares, which is why it is less harmful - it is still
+        // wrong here and reported as such.
+        check(QStringLiteral("uniform margins are never chrome"),
+              bands.bottom == 0 && bands.top == 0,
+              QStringLiteral("top=%1 bottom=%2").arg(bands.top).arg(bands.bottom));
     }
 
-    // 9. Fixed header/footer: a browser toolbar above, an input box below. Both
-    //    are painted at the same screen position in every frame, independent of
-    //    the content that scrolls underneath - which is exactly why they must not
-    //    be appended at every seam, and how they are recognised.
+    // 9. Fixed header/footer: a browser toolbar above, an input box below. Both are
+    //    painted at the same screen position in every frame, independent of the
+    //    content that scrolls underneath - which is exactly why they must not be
+    //    appended at every seam, and how they are recognised.
     {
         QImage previous = page.copy(0, 900, W, H);
         QImage next = page.copy(0, 1200, W, H);
@@ -812,50 +1108,58 @@ int scrollMatcherSelfTest(QStringList* report)
             QPainter painter(frame);
             painter.fillRect(QRect(0, 0, W, stickyTop), QColor(32, 60, 96));
             painter.fillRect(QRect(12, stickyTop / 2 - 4, 140, 8), Qt::white);
-            painter.fillRect(
-              QRect(0, H - stickyBottom, W, stickyBottom), QColor(52, 52, 58));
+            painter.fillRect(QRect(0, H - stickyBottom, W, stickyBottom),
+                             QColor(52, 52, 58));
             painter.fillRect(QRect(20, H - stickyBottom + 16, W - 40, 22),
                              Qt::white);
             painter.end();
         }
-        // Nothing declared: the matcher has to find the offset *and* the bars on
-        // its own, from the same pair. This is the case that used to be refused
-        // outright once the bar was more than a tenth of the window.
-        const MatchResult blind = matchVertical(previous, next);
-        check(QStringLiteral("sticky bars: matched blind"),
-              blind.matched() && blind.dy == 300,
-              blind.detail);
-        check(QStringLiteral("sticky bars: reported with the match"),
-              qAbs(blind.fixedBands.top - stickyTop) <= 6 &&
-                qAbs(blind.fixedBands.bottom - stickyBottom) <= 6,
-              QStringLiteral("top=%1 bottom=%2")
-                .arg(blind.fixedBands.top)
-                .arg(blind.fixedBands.bottom));
+        const FixedBands bands = detectFixedBands(previous, next);
+        check(QStringLiteral("sticky bars detected from two grabs"),
+              qAbs(bands.top - stickyTop) <= 6 &&
+                qAbs(bands.bottom - stickyBottom) <= 6,
+              QStringLiteral("top=%1 bottom=%2").arg(bands.top).arg(bands.bottom));
 
-        // ... and with the bars declared, the matcher still finds the real
-        // offset instead of locking onto them.
+        // Nothing declared: the matcher has to find the anchor anyway. The bars are
+        // identical in both frames, so they disagree with the picture at every
+        // offset - which is what makes them edge runs instead of evidence.
+        const CanvasMatchResult blind = place(previous, next);
+        check(QStringLiteral("sticky bars: placed blind"),
+              blind.matched() && blind.anchor == 300,
+              blind.detail);
+
+        // The caller adopts the bands *from this same match* and recomputes what to
+        // keep: the rows under the bar are lost (they never differ), the bar itself
+        // never enters the picture.
+        const PlaceResult placed =
+          placeFrame(blind.anchor, H, H, bands.top, bands.bottom);
+        check(QStringLiteral("sticky bars: bar never appended"),
+              placed.appendRows + placed.prependRows == 300 - stickyBottom,
+              QStringLiteral("append=%1 prepend=%2 (want %3)")
+                .arg(placed.appendRows)
+                .arg(placed.prependRows)
+                .arg(300 - stickyBottom));
+
+        // ... and with the bars declared, the matcher still finds the real anchor
+        // instead of locking onto them. The picture here *is* one frame, so its own
+        // bottom bar still sits in the raw rows the frame is compared against -
+        // which is why this is judged on the anchor and the acceptance, not on a
+        // perfect row count.
         MatchParams ignore;
-        ignore.ignoreTop = blind.fixedBands.top;
-        ignore.ignoreBottom = blind.fixedBands.bottom;
-        const MatchResult result = matchVertical(previous, next, ignore);
-        check(QStringLiteral("match with sticky bars declared"),
-              result.matched() && result.dy == 300,
-              result.detail);
-        // With the bars excluded the matcher only sees content, so it reports no
-        // bands of its own - which is right: the caller already knows them. What
-        // matters is that the match is now clean instead of marginal.
-        check(QStringLiteral("declared bands give a clean match"),
-              result.matched() && result.dy == 300 &&
-                result.rowMatchRatio > 0.99 && result.residual < 5.0,
-              QStringLiteral("rows=%1 residual=%2 (blind: rows=%3 residual=%4)")
-                .arg(result.rowMatchRatio, 0, 'f', 3)
-                .arg(result.residual, 0, 'f', 2)
-                .arg(blind.rowMatchRatio, 0, 'f', 3)
-                .arg(blind.residual, 0, 'f', 2));
+        ignore.ignoreTop = bands.top;
+        ignore.ignoreBottom = bands.bottom;
+        const CanvasMatchResult declared = place(previous, next, ignore);
+        check(QStringLiteral("sticky bars: declared bands give the same anchor"),
+              declared.matched() && declared.anchor == 300 &&
+                declared.residual < ignore.maxResidual,
+              QStringLiteral("anchor=%1 rows=%2 residual=%3")
+                .arg(declared.anchor)
+                .arg(declared.rowMatchRatio, 0, 'f', 3)
+                .arg(declared.residual, 0, 'f', 2));
     }
 
-    // 10. What the capture loop asks every tick: "has the picture stopped
-    //     moving?" - identical frames are quiet, a scrolled one is not.
+    // 10. What the capture loop asks every tick: "has anything on screen changed?"
+    //     Identical grabs are quiet, a scrolled one is not.
     {
         const QImage a = page.copy(0, 1200, W, H);
         const QImage b = page.copy(0, 1200, W, H);
@@ -866,19 +1170,143 @@ int scrollMatcherSelfTest(QStringList* report)
         check(QStringLiteral("stability: moved frame"),
               frameDifference(a, c) > 2.0,
               QString::number(frameDifference(a, c)));
-    }
-
-    // 11. A blinking caret inside an otherwise still frame must not block
-    //     stability forever (it changes a handful of pixels).
-    {
-        QImage a = page.copy(0, 1200, W, H);
-        QImage b = a;
-        QPainter painter(&b);
+        // A blinking caret inside an otherwise still frame must not look like a
+        // scroll (it changes a handful of pixels).
+        QImage blinking = a;
+        QPainter painter(&blinking);
         painter.fillRect(QRect(300, 280, 2, 18), Qt::black);
         painter.end();
         check(QStringLiteral("stability: caret blink"),
-              frameDifference(a, b) < 1.2,
-              QString::number(frameDifference(a, b)));
+              frameDifference(a, blinking) < 1.2,
+              QString::number(frameDifference(a, blinking)));
+    }
+
+    // 11. A large step - nearly five screens - is placeable as long as the picture
+    //     is tall enough to contain it. This is the property that makes fast
+    //     scrolling work: the frame is compared with the picture, not with the frame
+    //     before it.
+    {
+        const QImage picture = page.copy(0, 300, W, 3200);
+        const QImage next = page.copy(0, 300 + 2900, W, H);
+        const CanvasMatchResult result =
+          matchFrameToCanvas(next, buildSignature(picture, defaults.columns));
+        check(QStringLiteral("step larger than a screen"),
+              result.matched() && result.anchor == 2900 &&
+                result.place.appendRows == 300,
+              QStringLiteral("%1 anchor=%2 append=%3 %4")
+                .arg(result.statusName())
+                .arg(result.anchor)
+                .arg(result.place.appendRows)
+                .arg(result.detail));
+    }
+
+    // 12. A whole capture, one step at a time: twelve steps of 400 rows down, each
+    //     one appended exactly, ending at exactly the page row it should.
+    const QImage longPage = makePage(W, 9000, 424242);
+    {
+        TestPicture picture{ longPage, W, H, 1000, H };
+        int frameTop = 1000;
+        int worstError = 0;
+        QString firstBad;
+        for (int step = 0; step < 12; ++step) {
+            frameTop += 400;
+            const CanvasMatchResult result = matchFrameToCanvas(
+              longPage.copy(0, frameTop, W, H), picture.signature(defaults.columns));
+            if (result.place.appendRows != 400 || result.place.prependRows != 0) {
+                const int error = qAbs(result.place.appendRows - 400);
+                if (error > worstError) {
+                    worstError = error;
+                    firstBad = QStringLiteral("step %1: %2").arg(step).arg(result.detail);
+                }
+            }
+            picture.apply(result);
+        }
+        check(QStringLiteral("twelve steps down, every row once"),
+              picture.startRow == 1000 && picture.rows == H + 12 * 400 &&
+                worstError == 0,
+              QStringLiteral("start=%1 rows=%2 want=%3 %4")
+                .arg(picture.startRow)
+                .arg(picture.rows)
+                .arg(H + 12 * 400)
+                .arg(firstBad));
+    }
+
+    // 13. ... then scrolling back up: rows already captured add nothing, and rows
+    //     above the first one are prepended exactly once. The bottom of the picture
+    //     must not move at all.
+    {
+        TestPicture picture{ longPage, W, H, 1000, H };
+        int frameTop = 1000;
+        for (int step = 0; step < 10; ++step) {
+            frameTop += 400;
+            picture.apply(matchFrameToCanvas(
+              longPage.copy(0, frameTop, W, H), picture.signature(defaults.columns)));
+        }
+        const int bottomBefore = picture.bottomRow();
+        int prepended = 0;
+        int duplicated = 0;
+        for (int step = 0; step < 16; ++step) {
+            frameTop -= 300;
+            const CanvasMatchResult result = matchFrameToCanvas(
+              longPage.copy(0, frameTop, W, H), picture.signature(defaults.columns));
+            const int wanted = qMax(0, picture.startRow - frameTop);
+            if (result.place.prependRows != wanted) {
+                ++duplicated;
+            }
+            if (result.place.appendRows != 0) {
+                ++duplicated;
+            }
+            prepended += result.place.prependRows;
+            picture.apply(result);
+        }
+        check(QStringLiteral("scrolling back up prepends, never duplicates"),
+              duplicated == 0 && picture.startRow == 200 &&
+                picture.bottomRow() == bottomBefore && prepended == 800,
+              QStringLiteral("start=%1 rows=%2 bottom=%3 (was %4) prepended=%5")
+                .arg(picture.startRow)
+                .arg(picture.rows)
+                .arg(picture.bottomRow())
+                .arg(bottomBefore)
+                .arg(prepended));
+    }
+
+    // 14. A hint narrows the search without changing the answer - and a hint that
+    //     points at the wrong place falls back to the whole picture instead of
+    //     refusing the frame.
+    {
+        const QImage previous = page.copy(0, 1000, W, H);
+        const QImage next = page.copy(0, 1400, W, H);
+        const CanvasMatchResult hinted = place(previous, next, MatchParams(), 400, 260);
+        const CanvasMatchResult misled = place(previous, next, MatchParams(), 60, 260);
+        check(QStringLiteral("hint: correct hint places exactly"),
+              hinted.matched() && hinted.anchor == 400, hinted.detail);
+        check(QStringLiteral("hint: wrong hint still finds the frame"),
+              misled.matched() && misled.anchor == 400, misled.detail);
+    }
+
+    // 15. The picture's signature can be a view over somebody else's buffer (the
+    //     stitch canvas owns it). It has to produce exactly the same verdict as an
+    //     owning signature, or the canvas and the matcher disagree about the
+    //     picture row by row.
+    {
+        const QImage previous = page.copy(0, 1000, W, H);
+        const QImage next = page.copy(0, 1337, W, H);
+        const RowSignature owned = buildSignature(previous, defaults.columns);
+        const RowSignature view = RowSignature::view(owned.data.constData(),
+                                                     owned.columns,
+                                                     owned.height,
+                                                     owned.columns);
+        const CanvasMatchResult viaView = matchFrameToCanvas(next, view);
+        const CanvasMatchResult viaOwned = matchFrameToCanvas(next, owned);
+        check(QStringLiteral("signature view matches the owned signature"),
+              viaView.matched() && viaOwned.matched() &&
+                viaView.anchor == viaOwned.anchor &&
+                viaView.place.appendRows == viaOwned.place.appendRows,
+              QStringLiteral("view=%1/%2 owned=%3/%4")
+                .arg(viaView.anchor)
+                .arg(viaView.place.appendRows)
+                .arg(viaOwned.anchor)
+                .arg(viaOwned.place.appendRows));
     }
 
     return failures;

@@ -230,11 +230,16 @@ void closeResultWindows()
 //
 // Manual mode posts wheel notches the way a user would and stops when the picture
 // has stopped growing; auto mode lets the session post them and treats "paused
-// because nothing is new any more" as the natural end.
+// because nothing is new any more" as the natural end. The pump plan is a parameter
+// so the same driver can play a careful user (one notch a second) and a fast one
+// (a burst every 150 ms, the case that used to leave the matcher behind).
 Outcome driveSession(ScrollSession* session,
                      bool autoMode,
                      quintptr target,
-                     int budgetMs)
+                     int budgetMs,
+                     int pumpMs = 700,
+                     int notches = 3,
+                     int maxPumps = 0)
 {
     Outcome out;
     if (autoMode) {
@@ -293,9 +298,15 @@ Outcome driveSession(ScrollSession* session,
     sinceGrowth.start();
     int lastRows = session->rows();
     if (!autoMode) {
-        pump.setInterval(700);
+        pump.setInterval(pumpMs);
+        int pumps = 0;
         QObject::connect(&pump, &QTimer::timeout, &loop, [&]() {
-            postWheel(target, session->region(), 3);
+            if (maxPumps > 0 && pumps >= maxPumps) {
+                pump.stop();
+                return;
+            }
+            ++pumps;
+            postWheel(target, session->region(), notches);
         });
         pump.start();
         watch.setInterval(250);
@@ -597,12 +608,21 @@ void reportOutcome(Harness& harness, const Outcome& outcome)
                           : outcome.notices.join(QStringLiteral(" | "))));
 }
 
-// Manual scroll with plain content: the basic "does it stitch at all" case.
-void runClean(Harness& harness, const QRect& screen, qreal dpr, bool autoMode)
+// Plain scrolling over plain content: the basic "does it stitch at all" case. The
+// same driver plays the fast variant - the same page scrolled in bursts far quicker
+// than one grab a second - because the only difference is the plan.
+void runPlainScrolling(Harness& harness,
+                       const QRect& screen,
+                       qreal dpr,
+                       const QString& tag,
+                       bool autoMode,
+                       int contentHeight,
+                       int pumpMs,
+                       int notches,
+                       int maxPumps,
+                       int minBands)
 {
-    const QString tag = autoMode ? QStringLiteral("auto / plain page")
-                                 : QStringLiteral("manual / plain page");
-    Rig rig = buildRig(screen, 2000, false, true);
+    Rig rig = buildRig(screen, contentHeight, false, true);
     CaptureRegion region;
     QString error;
     const QRect client =
@@ -644,8 +664,13 @@ void runClean(Harness& harness, const QRect& screen, qreal dpr, bool autoMode)
     const quintptr target = scrollTargetAt(region, false);
     ScrollTrace trace;
     ScrollWatcher watcher(rig.area, &trace);
-    const Outcome outcome =
-      driveSession(session, autoMode, target, autoMode ? 150000 : 90000);
+    const Outcome outcome = driveSession(session,
+                                         autoMode,
+                                         target,
+                                         autoMode ? 150000 : 90000,
+                                         pumpMs,
+                                         notches,
+                                         maxPumps);
     watcher.stop();
     harness.note(QStringLiteral("target scrolled: %1").arg(trace.describe()));
     const int bandPixels = qRound(kBandLogical * dpr);
@@ -683,7 +708,7 @@ void runClean(Harness& harness, const QRect& screen, qreal dpr, bool autoMode)
                     .arg(report.worstDeviation));
     const int covered = report.lastBand - report.firstBand + 1;
     harness.check(tag + QStringLiteral(" covered most of the page"),
-                  report.bands > 0 && covered >= 200,
+                  report.bands > 0 && covered >= minBands,
                   QStringLiteral("bands %1..%2 (%3 of %4)")
                     .arg(report.firstBand)
                     .arg(report.lastBand)
@@ -706,10 +731,10 @@ void runClean(Harness& harness, const QRect& screen, qreal dpr, bool autoMode)
     }
     reportOutcome(harness, outcome);
     if (outcome.finished && !outcome.image.isNull()) {
-        const QString file = QDir::tempPath() +
-                             QStringLiteral("/aishot-scroll-e2e-%1.png")
-                               .arg(autoMode ? QStringLiteral("auto")
-                                             : QStringLiteral("manual"));
+        const QString file =
+          QDir::tempPath() +
+          QStringLiteral("/aishot-scroll-e2e-%1.png").arg(autoMode ? QStringLiteral("auto")
+                                                                   : QStringLiteral("manual"));
         outcome.image.save(file);
         harness.note(QStringLiteral("saved %1").arg(file));
     }
@@ -775,8 +800,9 @@ void runStickyBar(Harness& harness, const QRect& screen, qreal dpr)
     harness.check(tag + QStringLiteral(" band order strictly increasing"),
                   report.orderOk,
                   QStringLiteral("bands=%1 %2").arg(report.bands).arg(report.detail));
-    // The bar lives at the bottom of the *viewport*, so it shows up in the first
-    // frame and must never be appended again at a seam.
+    // The bar sits at the bottom of the *viewport*: it is chrome, not content, so the
+    // long picture must not contain it at all - the first frame's copy is trimmed as
+    // soon as the bar is recognised, and no later seam may carry it.
     const QVector<QPair<int, int>> ranges = barRanges(outcome.image, bandPixels);
     const int barPixels = qRound(kBarLogical * dpr);
     int plausible = 0;
@@ -788,8 +814,8 @@ void runStickyBar(Harness& harness, const QRect& screen, qreal dpr)
         }
         sizes += QStringLiteral("%1..%2(%3) ").arg(range.first).arg(range.second).arg(height);
     }
-    harness.check(tag + QStringLiteral(" bar appears exactly once"),
-                  plausible == 1,
+    harness.check(tag + QStringLiteral(" bar never in the picture"),
+                  plausible == 0,
                   QStringLiteral("runs=%1 sizes=%2").arg(plausible).arg(sizes.isEmpty()
                                                                         ? QStringLiteral("none")
                                                                         : sizes));
@@ -869,11 +895,11 @@ void runNoScroll(Harness& harness, const QRect& screen)
     rig.destroy();
 }
 
-// Scrolling back up: the block is already in the picture, so it must be refused
-// and the result must not change.
-void runBackward(Harness& harness, const QRect& screen)
+// Scrolling back up *inside* what is already captured: every row it shows is in the
+// picture, so nothing may be appended and nothing may be duplicated.
+void runBackIntoCaptured(Harness& harness, const QRect& screen)
 {
-    const QString tag = QStringLiteral("manual / backward scroll");
+    const QString tag = QStringLiteral("manual / scrolling back into the picture");
     Rig rig = buildRig(screen, 2000, false, true);
     CaptureRegion region;
     QString error;
@@ -902,7 +928,7 @@ void runBackward(Harness& harness, const QRect& screen)
     QStringList notices;
     QObject::connect(session, &ScrollSession::noticeChanged, &loop,
                      [&](const QString& text) { notices << text; });
-    // Two scroll steps down, then hold still until they are stitched.
+    // Scroll down a few steps, let them be stitched, then come back up.
     QTimer pump;
     pump.setInterval(650);
     int steps = 0;
@@ -915,25 +941,22 @@ void runBackward(Harness& harness, const QRect& screen)
         pump.stop();
         QTimer::singleShot(1800, &loop, [&]() {
             const int before = session->rows();
-            // Up: the same notches with the opposite sign.
+            // Up: the same notches with the opposite sign, still inside the range
+            // that was captured.
             postWheel(target, region, -6);
             QTimer::singleShot(1800, &loop, [&, before]() {
                 const int after = session->rows();
                 harness.check(tag + QStringLiteral(" result unchanged"),
                               after == before,
                               QStringLiteral("%1 -> %2 rows").arg(before).arg(after));
-                bool refused = false;
                 bool told = false;
                 for (const QString& notice : notices) {
-                    if (notice.contains(QStringLiteral("向上滚动"))) {
-                        refused = true;
-                    }
-                    if (notice.contains(QStringLiteral("已忽略"))) {
+                    if (notice.contains(QStringLiteral("已采集的范围"))) {
                         told = true;
                     }
                 }
-                harness.check(tag + QStringLiteral(" refused and explained"),
-                              refused && told,
+                harness.check(tag + QStringLiteral(" explained, not complained"),
+                              told,
                               notices.isEmpty() ? QStringLiteral("no notices")
                                                 : notices.join(QStringLiteral(" | ")));
                 session->requestCancel();
@@ -946,6 +969,129 @@ void runBackward(Harness& harness, const QRect& screen)
     QTimer::singleShot(45000, &loop, &QEventLoop::quit);
     loop.exec();
     pump.stop();
+    closeResultWindows();
+    rig.destroy();
+}
+
+// Starting in the middle of the page and scrolling *up* past the first capture: the
+// rows above it have to be prepended, in order, exactly once. This is the direction
+// the first version of the feature refused outright.
+void runUpward(Harness& harness, const QRect& screen, qreal dpr)
+{
+    const QString tag = QStringLiteral("manual / scrolling up");
+    Rig rig = buildRig(screen, 3000, false, true);
+    CaptureRegion region;
+    QString error;
+    const QRect client =
+      QRect(rig.window->mapToGlobal(QPoint(0, 0)), rig.window->size())
+        .adjusted(2, 2, -2, -2);
+    if (!resolveRegion(client, &region, &error)) {
+        harness.check(tag + QStringLiteral(" region"), false, error);
+        rig.destroy();
+        return;
+    }
+    // Start below the top of the page, so "up" reveals content that was never
+    // captured instead of immediately hitting the top of the document.
+    const int startPixels = 1500;
+    rig.area->verticalScrollBar()->setValue(startPixels);
+    QApplication::processEvents();
+    settle(400);
+    reportRegion(harness, region);
+
+    ScrollSession::Startup startup;
+    startup.logicalRect = region.logical;
+    startup.firstFrame = grabRegion(region);
+    startup.origin = QStringLiteral("e2e");
+    ScrollSession* session = ScrollSession::start(startup);
+    if (session == nullptr) {
+        harness.check(tag + QStringLiteral(" start"), false,
+                      QStringLiteral("session refused the region"));
+        rig.destroy();
+        return;
+    }
+    const int startRows = session->rows();
+    const quintptr target = scrollTargetAt(region, false);
+
+    QEventLoop loop;
+    QStringList notices;
+    QObject::connect(session, &ScrollSession::noticeChanged, &loop,
+                     [&](const QString& text) { notices << text; });
+    QTimer pump;
+    pump.setInterval(600);
+    int steps = 0;
+    bool prependSeen = false;
+    QObject::connect(session, &ScrollSession::contentGrown, &loop,
+                     [&](const QImage&, int rows) {
+                         if (rows > startRows) {
+                             prependSeen = true;
+                         }
+                     });
+    QObject::connect(&pump, &QTimer::timeout, &loop, [&]() {
+        // Five bursts of three notches up: 900 logical pixels, comfortably more
+        // than the first frame (476) but still well inside the page.
+        if (steps < 5) {
+            postWheel(target, region, -3);
+            ++steps;
+            return;
+        }
+        pump.stop();
+        QTimer::singleShot(1500, &loop, [&]() { session->requestFinish(); });
+    });
+    pump.start();
+    QTimer::singleShot(60000, &loop, &QEventLoop::quit);
+    bool finished = false;
+    QImage image;
+    QObject::connect(session, &ScrollSession::finished, &loop,
+                     [&](const QImage& result) {
+                         image = result;
+                         finished = true;
+                         loop.quit();
+                     });
+    QObject::connect(session, &ScrollSession::cancelled, &loop, [&]() {
+        loop.quit();
+    });
+    loop.exec();
+    pump.stop();
+
+    const int bandPixels = qRound(kBandLogical * dpr);
+    const StitchReport report = analyse(image, bandPixels, maxBandOf(rig));
+    const int startBand = startPixels / kBandLogical;
+    harness.check(tag + QStringLiteral(" finished"), finished,
+                  QStringLiteral("rows=%1").arg(image.height()));
+    harness.check(tag + QStringLiteral(" picture grew upwards"),
+                  !image.isNull() && image.height() > startRows + 200,
+                  QStringLiteral("%1 rows, first frame was %2")
+                    .arg(image.height())
+                    .arg(startRows));
+    harness.check(tag + QStringLiteral(" bands above the first frame are there"),
+                  report.firstBand >= 0 && report.firstBand <= startBand - 40,
+                  QStringLiteral("first band %1, started at %2")
+                    .arg(report.firstBand)
+                    .arg(startBand));
+    harness.check(tag + QStringLiteral(" nothing lost, nothing duplicated"),
+                  report.orderOk && report.repeats == 0 && report.lengthOk,
+                  QStringLiteral("bands=%1 repeats=%2 worstDeviation=%3 %4")
+                    .arg(report.bands)
+                    .arg(report.repeats)
+                    .arg(report.worstDeviation)
+                    .arg(report.detail));
+    harness.check(tag + QStringLiteral(" the original first frame is still inside"),
+                  report.lastBand >= startBand,
+                  QStringLiteral("last band %1, started at %2")
+                    .arg(report.lastBand)
+                    .arg(startBand));
+    harness.check(tag + QStringLiteral(" announced growth"), prependSeen,
+                  notices.isEmpty() ? QStringLiteral("no notices")
+                                    : notices.join(QStringLiteral(" | ")));
+    harness.note(QStringLiteral("notices: %1")
+                   .arg(notices.isEmpty() ? QStringLiteral("(none)")
+                                          : notices.join(QStringLiteral(" | "))));
+    if (!image.isNull()) {
+        const QString file =
+          QDir::tempPath() + QStringLiteral("/aishot-scroll-e2e-upward.png");
+        image.save(file);
+        harness.note(QStringLiteral("saved %1").arg(file));
+    }
     closeResultWindows();
     rig.destroy();
 }
@@ -1048,10 +1194,25 @@ int runScrollE2E()
     };
     QApplication::setQuitOnLastWindowClosed(false);
     if (wanted("manual")) {
-        runClean(harness, screen->geometry(), dpr, false);
+        runPlainScrolling(harness, screen->geometry(), dpr,
+                          QStringLiteral("manual / plain page"), false, 2000, 700, 3,
+                          0, 200);
     }
     if (wanted("auto")) {
-        runClean(harness, screen->geometry(), dpr, true);
+        runPlainScrolling(harness, screen->geometry(), dpr,
+                          QStringLiteral("auto / plain page"), true, 2000, 700, 3, 0,
+                          200);
+    }
+    if (wanted("fast")) {
+        // A burst every 120 ms without pausing until the page ends: about two
+        // viewports a second, and - unlike the careful case - the picture never has a
+        // chance to settle. This is the shape the first version could not follow at
+        // all (it only sampled after two still frames, so the first sample after a
+        // continuous scroll was a whole screen away from its baseline). Nothing may
+        // be lost between two bursts.
+        runPlainScrolling(harness, screen->geometry(), dpr,
+                          QStringLiteral("manual / fast scrolling"), false, 4000, 120,
+                          2, 30, 400);
     }
     if (wanted("sticky")) {
         runStickyBar(harness, screen->geometry(), dpr);
@@ -1059,8 +1220,11 @@ int runScrollE2E()
     if (wanted("noscroll")) {
         runNoScroll(harness, screen->geometry());
     }
+    if (wanted("upward")) {
+        runUpward(harness, screen->geometry(), dpr);
+    }
     if (wanted("backward")) {
-        runBackward(harness, screen->geometry());
+        runBackIntoCaptured(harness, screen->geometry());
     }
     if (wanted("cancel")) {
         runCancel(harness, screen->geometry());

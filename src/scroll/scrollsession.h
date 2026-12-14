@@ -10,16 +10,25 @@
 // small control bar next to the region and then keeps grabbing the same region
 // while the content moves, appending only the rows it can prove are new.
 //
-// The three hard rules it enforces:
+// Every grab is placed inside the picture as it is *now*, not against the grab
+// before it. That single decision is what makes the session keep up with fast
+// scrolling (a step of three screens is still placeable) and what makes scrolling
+// back up work at all (the new rows go above the picture instead of being refused).
+// Frames are cut while the content moves, so the picture grows as the user scrolls
+// instead of after he stops.
+//
+// The hard rules it enforces:
 //   * one pixel scale - frames are always region.physical pixels, the stitched
 //     image is never scaled, the preview is a separate downscaled copy;
-//   * never append without evidence - a match that is not confident keeps the
-//     current result and says why;
+//   * never keep a row without evidence - a frame that cannot be placed leaves the
+//     picture untouched and says why;
 //   * never leave anything running - finish and cancel both stop the timers, drop
 //     queued jobs by generation and delete the windows.
 
 #include "scroll/scrollcapturer.h"
+#include "scroll/scrollmatcher.h"
 
+#include <QElapsedTimer>
 #include <QImage>
 #include <QObject>
 #include <QRect>
@@ -33,8 +42,6 @@ namespace scroll {
 class ScrollRegionRing;
 class ScrollWindow;
 class StitchCanvas;
-struct MatchParams;
-struct MatchResult;
 
 class ScrollSession : public QObject
 {
@@ -80,13 +87,14 @@ public:
     const QString& lastNotice() const { return m_notice; }
 
     // Pixel budget for the stitched image (default 320 MB): reaching it ends the
-    // session with everything captured so far instead of failing.
+    // session with everything captured so far instead of failing. Effective at the
+    // start of a session; the canvas is sized once.
     void setMemoryBudget(qint64 bytes);
 
     // Internal: the matcher thread reports back through a queued invocation on
     // this object, carrying the generation it started with.
     void handleMatchResult(quint64 generation,
-                           const MatchResult& result,
+                           const CanvasMatchResult& result,
                            const QImage& frame);
 
 public slots:
@@ -95,7 +103,7 @@ public slots:
     void requestFinish();
     void requestCancel();
     // Rows the user declared as fixed chrome, in region pixels. Applied to the
-    // matcher and to what gets appended.
+    // matcher and to what gets kept.
     void setIgnoreBands(int top, int bottom);
 
 signals:
@@ -118,14 +126,18 @@ private:
     void setState(State state);
     void setNotice(const QString& text);
     void stopTimers();
-    void adoptFirstMatchBands(const MatchResult& result);
+    void armTick();
+    // Reads the fixed bars out of the pair of grabs that surround the frame being
+    // placed: the only pair in which "identical at the same screen position while
+    // the content moved" means something.
+    void adoptBands(const QImage& frame);
     MatchParams matcherParams() const;
-    bool appendFrame(const QImage& frame, int dy, int* appendedRows);
     void scheduleAutoScroll(int delayMs);
     void postScrollStep();
     void maybeFinishOnLimit();
     void tearDown(bool keepResult);
     void ensureWindow();
+    void failAndMaybeFallBack(const QString& reason);
 
     CaptureRegion m_region;
     ScrollWindow* m_window{ nullptr };
@@ -139,10 +151,11 @@ private:
     Mode m_mode{ Mode::Manual };
     QString m_notice;
 
-    QImage m_firstFrame;    // the first capture of the region
-    QImage m_lastRaw;       // last grab, for the stability test
-    QImage m_lastCompared;  // frame the matcher last accepted
-    int m_stableTicks{ 0 };
+    QElapsedTimer m_tickClock; // trace only: how far apart the grabs really are
+    QImage m_previousGrab; // last grab taken; "has the screen changed" is asked of it
+    QImage m_reference;    // the grab before the one being placed: band evidence
+    bool m_hasAnchor{ false };
+    int m_lastAnchor{ 0 }; // picture row of the last placed frame, for the hint
     bool m_jobBusy{ false };
     quint64 m_generation{ 0 };
     quint64 m_jobGeneration{ 0 };
@@ -150,16 +163,15 @@ private:
     int m_ignoreTop{ 0 };
     int m_ignoreBottom{ 0 };
     bool m_bandsDetected{ false };
-    int m_totalRows{ 0 };
+    int m_appendsDone{ 0 };
+    int m_bandAttempts{ 0 };
+    int m_idleTicks{ 0 };
     qint64 m_memoryBudget{ 320LL * 1024 * 1024 };
 
     // Auto scrolling bookkeeping, all of it to tell "reached the bottom" apart
     // from "this window never received our input".
     quintptr m_targetChild{ 0 };
     quintptr m_targetRoot{ 0 };
-    // Auto scrolling bookkeeping: one "step" is one wheel post, and whether the
-    // previous one produced a single new row is the only honest way to tell "the
-    // content ended" from "this window never received the input".
     int m_idleSteps{ 0 };
     int m_rowsAfterPost{ -1 };
     int m_movesEverSeen{ 0 };

@@ -53,7 +53,7 @@ CaptureTool::Type ScrollTool::type() const
 
 QString ScrollTool::description() const
 {
-    return tr("固定这块选区并向下滚动，自动拼成一张长图");
+    return tr("固定这块选区，往上往下滚都能自动拼成一张长图");
 }
 
 CaptureTool* ScrollTool::copy(QObject* parent)

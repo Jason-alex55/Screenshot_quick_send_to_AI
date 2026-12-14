@@ -3,21 +3,27 @@
 
 #pragma once
 
-// Vertical overlap estimation for scroll capture.
+// Where a frame belongs in the picture being stitched.
 //
-// The capture loop grabs the same screen region over and over while the user (or
-// the automatic scroller) moves the content. Between two grabs the content has
-// moved up by `dy` pixels, so the frames share everything below the newly
-// revealed strip. This file answers exactly one question, in one pixel space:
+// Scroll capture grabs the same screen region over and over while the content
+// moves. Every frame has the same size and the same pixel scale; the only unknown
+// is *which part of the picture it shows*. This file answers exactly one question,
+// in one pixel space:
 //
-//     "how many rows did the content move, and can I trust that number?"
+//     "which row of the stitched picture is row 0 of this frame,
+//      and which of its rows are new?"
 //
-// It is deliberately free of Qt widgets, timers and Win32 calls: it takes two
-// QImages of identical size (a frame in *physical* pixels of the captured region,
-// never a preview, never a scaled copy) and returns a verdict with the evidence
-// that produced it. That makes the interesting cases - repeated textures, blank
-// areas, a jump larger than the overlap, reverse scrolling, a frozen frame -
-// testable without a desktop (see scrollMatcherSelfTest()).
+// Asking it of the *picture* instead of the previous frame is what makes fast
+// scrolling work: two consecutive frames can only share one screen of content,
+// while the picture keeps everything captured so far - so a step of three screens
+// is still placeable. It also makes the direction fall out of the answer instead of
+// being a special case: a frame that lands above the top of the picture extends it
+// upwards, one that lands below extends it downwards, one that lands inside adds
+// nothing (the user scrolled back over what is already captured).
+//
+// It is deliberately free of Qt widgets, timers and Win32 calls, so the interesting
+// cases - large steps, reverse scrolling, repeated textures, blank areas, fixed
+// toolbars - are testable without a desktop (see scrollMatcherSelfTest()).
 
 #include <QImage>
 #include <QString>
@@ -25,30 +31,55 @@
 
 namespace scroll {
 
-// Row samples shared by every comparison on the same frame pair: `columns`
-// evenly spaced pixels per row, one byte each. Grayscale on purpose - scroll
-// matching needs structure, not colour, and one byte per sample keeps the search
-// cheap enough to run inside a capture tick.
+// Grey row samples: `columns` evenly spaced pixels per row, one byte each. Grey on
+// purpose - scroll matching needs structure, not colour, and one byte per sample
+// keeps the search cheap enough to run between two capture ticks.
+//
+// A signature can either own its bytes (a frame, built by buildSignature) or point
+// at somebody else's buffer through `external`/`stride`. The picture's signature
+// lives in the stitch canvas and is grown strip by strip; copying twenty thousand
+// rows for every frame would cost more than the match it feeds.
 struct RowSignature
 {
     int width{ 0 };
     int height{ 0 };
     int columns{ 0 };
-    QVector<quint8> data; // height * columns
+    QVector<quint8> data;      // height * columns, when this owns its rows
+    const quint8* external{ nullptr };
+    int stride{ 0 };
 
-    bool isValid() const { return columns > 0 && height > 0; }
+    bool isValid() const { return columns > 0 && height > 0 && row(0) != nullptr; }
     const quint8* row(int y) const
     {
-        return data.constData() + qsizetype(y) * columns;
+        return external != nullptr
+                 ? external + qsizetype(y) * stride
+                 : data.constData() + qsizetype(y) * columns;
+    }
+
+    // Non-owning view. `stride` is the distance between two rows in bytes.
+    static RowSignature view(const quint8* rows, int stride, int height, int columns)
+    {
+        RowSignature signature;
+        signature.width = columns;
+        signature.height = height;
+        signature.columns = columns;
+        signature.external = rows;
+        signature.stride = stride;
+        return signature;
     }
 };
 
 // Builds the signature of `image`. `columns` is clamped to the image width.
 RowSignature buildSignature(const QImage& image, int columns);
 
-// Mean absolute difference (0..255) between the two signatures at row offset
-// `dy`: signature `a` row y+dy against signature `b` row y. Zero means the two
-// frames agree exactly there.
+// Samples one row of `image` into `out` (exactly `columns` bytes), using the same x
+// positions as buildSignature. Appending a strip of the picture must produce the
+// same bytes a full rebuild would, or the picture and its signature drift apart and
+// every later match is against the wrong rows.
+void sampleRowSignature(const QImage& image, int y, int columns, quint8* out);
+
+// Mean absolute difference (0..255) between the two signatures at row offset `dy`:
+// signature `a` row y+dy against signature `b` row y.
 qreal signatureDifference(const RowSignature& a,
                           const RowSignature& b,
                           int dy,
@@ -58,31 +89,37 @@ qreal signatureDifference(const RowSignature& a,
 struct MatchParams
 {
     // Sampling used for the search. 64 columns is enough to lock onto text and
-    // still cheap: a 1200-row region costs ~77k byte comparisons per candidate.
+    // still cheap: a probe row costs 32 byte comparisons per picture row.
     int columns{ 64 };
-    // A match must keep at least this much of the previous frame, in rows. Below
-    // this the scroll step was too large for the overlap to mean anything.
+    // A match must keep at least this much of the frame, in rows. Below this the
+    // step was too large for the overlap to mean anything.
     int minOverlapPx{ 40 };
-    // ... and at least this share of the frame, so a short region is not judged
-    // by a handful of rows.
-    qreal minOverlapRatio{ 0.10 };
-    // Largest shift searched; 0 = derived from the frame height and the minimum
-    // overlap. A region is never assumed to have scrolled by more than its own
-    // height.
-    int maxShiftPx{ 0 };
-    // Rows at the top and bottom of the region that are ignored while matching:
-    // a fixed header/footer does not move with the content and would otherwise
+    // ... and at least this share of the frame, so a short region is not judged by
+    // a handful of rows. A tenth was enough while every frame had to overlap the
+    // frame before it; now that frames are placed against the picture, the share can
+    // be raised, and it buys the one thing that mattered: a coincidence between a
+    // small slice of two pages can no longer pass as a placement (measured: 69 rows
+    // of a synthetic page lined up by accident, and eleven per cent let it through).
+    // A fifth caps one step at four fifths of the region - at the capture cadence
+    // that is more than a wheel can move.
+    qreal minOverlapRatio{ 0.20 };
+    // Rows at the top and bottom of the region that are ignored while matching: a
+    // fixed header/footer does not move with the content and would otherwise
     // dominate the score. Adjustable from the capture bar (see FixedBands).
     int ignoreTop{ 0 };
     int ignoreBottom{ 0 };
+    // A probe row is considered "found" in a picture row below this mean
+    // difference. Real scrolling content is pixel identical, so this only has to
+    // absorb compositing noise.
+    qreal probeTolerance{ 14.0 };
     // Mean absolute difference above this is not a match, whatever the ranking
     // says: two different pages can still produce a "best" offset.
     qreal maxResidual{ 34.0 };
     // Share of the overlapping rows that has to agree almost exactly
-    // (rowResidual <= rowTolerance). A real scroll makes *every* overlapping row
-    // identical - only a caret, an animation or a lazily loaded image differ.
-    // A coincidental alignment of a repetitive page matches a few rows well and
-    // the rest badly, which the mean alone happily averages away.
+    // (per-row difference <= rowTolerance). A real scroll makes *every* overlapping
+    // row identical - only a caret, an animation or a lazily loaded image differ.
+    // A coincidental alignment of a repetitive page matches a few rows well and the
+    // rest badly, which the mean alone happily averages away.
     qreal minRowMatchRatio{ 0.85 };
     // Same test, relaxed for the case where *all* the disagreement sits in a run
     // touching the top or the bottom of the overlap. That is a fixed toolbar or a
@@ -96,21 +133,20 @@ struct MatchParams
     // neatly it lines up the edges.
     qreal chromeResidualLimit{ 8.0 };
     qreal rowTolerance{ 10.0 };
-    // The best offset must beat the best *unrelated* offset by this factor. This
-    // is what rejects repeated textures (rows of identical icons, tiled
-    // backgrounds), where several offsets score equally well.
+    // The best offset must beat the best *unrelated* offset by this factor. This is
+    // what rejects repeated textures (rows of identical icons, tiled backgrounds),
+    // where several offsets score equally well.
     qreal minConfidence{ 1.22 };
-    // Offsets closer than this to the winner are not counted as the runner-up:
-    // they are the same peak, seen one pixel off.
+    // Offsets closer than this to the winner are not counted as the runner-up: they
+    // are the same peak, seen one pixel off.
     int peakExclusionPx{ 12 };
-    // Frames whose mean difference is below this are considered identical, so the
-    // capture loop does not append anything (and does not mistake a frozen frame
-    // for a very small scroll).
-    qreal identicalTolerance{ 1.2 };
+    // Two rows of consecutive grabs whose mean colour difference stays below this
+    // are "identical at the same screen position" - the definition of chrome.
+    qreal identicalRowTolerance{ 3.0 };
 };
 
-// Rows at the top and bottom of a frame that did not move when the content did:
-// a fixed toolbar, an input box, a sticky footer.
+// Rows at the top and bottom of a frame that did not move when the content did: a
+// fixed toolbar, an input box, a sticky footer.
 struct FixedBands
 {
     int top{ 0 };
@@ -118,60 +154,86 @@ struct FixedBands
     bool any() const { return top > 0 || bottom > 0; }
 };
 
-struct MatchResult
+// What a frame adds to a picture of `canvasRows` rows once it is placed at `anchor`
+// (the picture row that frame row 0 lands on). Pure arithmetic, exposed because the
+// caller has to run it a second time when it adopts the bands that the same match
+// just revealed.
+struct PlaceResult
+{
+    int prependFrom{ 0 };   // first frame row to prepend
+    int prependRows{ 0 };
+    int appendFrom{ 0 };    // first frame row to append
+    int appendRows{ 0 };
+    int newRows() const { return prependRows + appendRows; }
+};
+
+PlaceResult placeFrame(int anchor,
+                       int frameHeight,
+                       int canvasRows,
+                       int topBand,
+                       int bottomBand);
+
+struct CanvasMatchResult
 {
     enum Status
     {
-        // dy > 0 and the evidence was strong enough to append rows.
+        // Placed, and it extends the picture at the top and/or the bottom.
         Matched,
-        // The two frames are the same picture: nothing to append.
+        // Placed, but every row it shows is already in the picture: the user
+        // scrolled back over captured content. Nothing to append, nothing wrong.
         NoChange,
-        // The previous frame was found inside the new one, but *lower*: the
-        // content moved down, i.e. the user scrolled up. Appending would produce
-        // a duplicated block, so it is reported and refused.
-        Backward,
-        // Best offset leaves less overlap than minOverlapPx: the scroll step was
-        // too large to stitch reliably.
-        NoOverlap,
-        // Something scored best, but not clearly enough (or the residual is too
-        // high) - repeated textures, animation, a different page.
-        NotConfident,
-        // Frames could not be compared at all (size mismatch, empty frame).
+        // No position in the picture explains this frame - a different page, a
+        // modal, or a step so large that no row of it is in the picture any more.
+        CannotPlace,
+        // The frame has no recognisable detail (a solid colour, a blank page), so
+        // there is nothing to line it up with. Refusing is the honest answer.
+        NoStructure,
+        // Frames could not be compared at all (empty frame, empty picture).
         Invalid,
     };
 
     Status status{ Invalid };
-    int dy{ 0 };         // rows the content moved up (positive = scrolled down)
-    int overlap{ 0 };    // rows of the previous frame confirmed in the new one
-    qreal residual{ 0 }; // mean absolute difference over that overlap
-    qreal rowMatchRatio{ 0 }; // share of overlap rows that agree (see params)
-    qreal contentResidual{ 0 }; // difference between the fixed bands, if any
-    qreal confidence{ 0 }; // runner-up residual / winner residual
-    // Bands that did not move while the content did. Filled in only for a
-    // confident match, and computed from the two frames the match actually used:
-    // asking the session to recompute them later cannot work, because by then the
-    // "previous frame" is the new one and every row looks fixed.
-    FixedBands fixedBands;
-    QString detail;      // human-readable reason, safe to show in the capture bar
+    int anchor{ 0 };            // picture row of frame row 0; may be negative
+    PlaceResult place;
+    int overlap{ 0 };           // rows of the frame confirmed against the picture
+    qreal residual{ 0 };        // mean difference over that overlap
+    qreal rowMatchRatio{ 0 };   // share of overlap rows that agree (see params)
+    qreal contentResidual{ 0 }; // difference between the fixed edge runs, if any
+    qreal confidence{ 0 };      // runner-up residual / winner residual
+    // Edge runs of the winning offset: rows at the top of the frame that disagree
+    // with everything, i.e. a bar that does not scroll. Reported so the caller can
+    // stop them from being prepended again at every seam.
+    int edgeTop{ 0 };
+    int edgeBottom{ 0 };
+    QString detail;             // human-readable reason, safe to show in the bar
 
-    bool matched() const { return status == Matched && dy > 0; }
+    bool matched() const { return status == Matched; }
     QString statusName() const;
 };
 
-// Estimates the vertical movement between two same-sized frames of one region.
-// Never throws, never blocks on anything but arithmetic.
-MatchResult matchVertical(const QImage& previous,
-                          const QImage& next,
-                          const MatchParams& params = MatchParams());
+// Places `frame` inside `picture`.
+//
+// `hintAnchor`/`hintRadius` restrict the first attempt to the neighbourhood of the
+// last known position: on a twenty thousand row picture that is the difference
+// between a millisecond and ten. When that window yields nothing the whole picture
+// is searched before the frame is refused, so the hint can never lose a match.
+CanvasMatchResult matchFrameToCanvas(const QImage& frame,
+                                     const RowSignature& picture,
+                                     const MatchParams& params = MatchParams(),
+                                     int hintAnchor = 0,
+                                     int hintRadius = 0);
 
-// Rows at the top/bottom of the region that stayed identical at the same screen
-// position while the content between them moved: a fixed header or footer. Only
-// meaningful for a pair of frames that really scrolled (call it with the dy of a
-// successful match); the bands are reported so the caller can stop them from
-// being appended again and again at every seam.
+// Rows at the top and bottom of consecutive grabs that are pixel identical *at the
+// same screen position* while the content between them moved: a fixed toolbar, an
+// input box, a chat footer. Measured in colour, not grey, because a grey bar can
+// hide behind a grey page - and guarded against blank margins, which are identical
+// for the same reason a bar is but must never be dropped from the picture.
+FixedBands detectFixedBands(const QImage& previous,
+                            const QImage& current,
+                            const MatchParams& params = MatchParams());
+
 // Mean absolute difference between two frames of the same size, sampled. Used by
-// the capture loop to decide that the picture has stopped moving (animation or an
-// in-flight scroll finished) before it spends a match on it.
+// the capture loop to skip a grab in which nothing on screen changed.
 qreal frameDifference(const QImage& a, const QImage& b, int sampleStride = 2);
 
 // Deterministic sample set with known offsets, run by `AIShot.exe --scroll-test`.

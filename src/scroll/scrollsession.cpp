@@ -4,10 +4,11 @@
 #include "scrollsession.h"
 
 #include "ai/ailogging.h"
-#include "scroll/scrollmatcher.h"
+#include "scroll/scrollcanvas.h"
 #include "scroll/scrollwindow.h"
 
 #include <QCoreApplication>
+#include <QElapsedTimer>
 #include <QDir>
 #include <QGuiApplication>
 #include <QMessageBox>
@@ -22,14 +23,19 @@ namespace scroll {
 
 namespace {
 
-// Capture cadence. 120 ms is fast enough to feel live and slow enough that a
-// 1200x1200 grab (5.8 MB) plus a match never turns into a busy loop.
-constexpr int kTickMs = 120;
-// Two consecutive identical grabs = the picture has settled. One is not enough:
-// a scroll animation has frames that happen to repeat.
-constexpr int kStableTicks = 2;
-// A frame has to differ by more than this from the last one we already accepted
-// before it is worth a match.
+// Capture cadence. Two grabs a tick apart must be far enough for the whole pipeline
+// (grab, place, copy the new strip) to finish, and close enough that a fast scroll
+// cannot move the content further than the picture can reach. 70 ms holds both: a
+// burst of wheel notches moves a few hundred rows, the picture keeps everything.
+constexpr int kTickMs = 70;
+// When the screen has not changed for a while there is nothing to place, and a grab
+// costs real time (a few milliseconds, or tens of them on a desktop without a GPU).
+// Backing off keeps an idle session quiet without making the next scroll late: half a
+// second of not looking still leaves the picture able to bridge the first step.
+constexpr int kIdleTickMs = 150;
+constexpr int kIdleTicksBeforeBackoff = 8;
+// A frame that differs by less than this from the grab before it has nothing to
+// add: nothing on screen moved (a still page, an animation that stopped, a caret).
 constexpr qreal kNewContentDelta = 1.2;
 constexpr int kAutoStepMs = 700;
 constexpr int kAutoNotches = 3;
@@ -38,6 +44,12 @@ constexpr int kPreviewMs = 250;
 // window that never received our input. The two are told apart by whether the
 // picture ever moved at all.
 constexpr int kIdleStepsBeforePause = 3;
+// How many consecutive grabs are inspected for fixed bars before the question is
+// closed. A pair taken mid-scroll can hide a bar behind a half painted frame, so
+// one look is not enough - but a page without bars must not be inspected forever.
+constexpr int kBandAttempts = 8;
+// Signature sampling width. The matcher works on this, the canvas stores it.
+constexpr int kSignatureColumns = 64;
 
 QString humanRows(int rows)
 {
@@ -47,137 +59,58 @@ QString humanRows(int rows)
 } // namespace
 
 // ---------------------------------------------------------------------------
-// StitchCanvas - the accumulated picture.
+// AnchorJob - one placement on a worker thread.
 //
-// Rows are written straight into a preallocated buffer that grows by doubling, so
-// appending a 300-row strip never touches the 20,000 rows above it. The image is
-// never rescaled: what the user gets is exactly the pixels that came off the
-// screen, in the order they appeared.
-// ---------------------------------------------------------------------------
-class StitchCanvas
-{
-public:
-    void reset(int width, const QImage& firstFrame, qint64 budget)
-    {
-        m_width = width;
-        m_budget = budget;
-        m_used = 0;
-        m_capacity = 0;
-        m_buffer = QImage();
-        const int maxRows = maximumRows();
-        const int initial = qBound(1, firstFrame.height() * 2, qMax(1, maxRows));
-        allocate(initial);
-        append(firstFrame, 0, firstFrame.height(), &m_used);
-    }
-
-    void allocate(int capacity)
-    {
-        capacity = qMax(1, capacity);
-        QImage buffer(m_width, capacity, QImage::Format_RGB32);
-        if (!m_buffer.isNull() && m_used > 0) {
-            const int bytes = m_width * 4;
-            for (int y = 0; y < m_used; ++y) {
-                memcpy(buffer.scanLine(y), m_buffer.constScanLine(y), bytes);
-            }
-        }
-        m_buffer = buffer;
-        m_capacity = capacity;
-    }
-
-    int maximumRows() const
-    {
-        return int(std::max<qint64>(1, m_budget / (qint64(m_width) * 4)));
-    }
-
-    // Copies `rows` rows of `frame` starting at `startRow` into the canvas.
-    // Returns how many rows actually fit; fewer than asked means the budget is
-    // exhausted (the caller keeps what it has and finishes).
-    int append(const QImage& frame, int startRow, int rows, int* writtenAt)
-    {
-        const int available = maximumRows() - m_used;
-        const int take = qMin(rows, available);
-        if (take <= 0) {
-            return 0;
-        }
-        if (m_used + take > m_capacity) {
-            int grow = qMax(m_capacity * 2, m_used + take);
-            grow = qMin(grow, maximumRows());
-            allocate(grow);
-        }
-        const int bytes = m_width * 4;
-        const QImage source = frame.format() == QImage::Format_RGB32
-                                ? frame
-                                : frame.convertToFormat(QImage::Format_RGB32);
-        for (int i = 0; i < take; ++i) {
-            memcpy(m_buffer.scanLine(m_used + i),
-                   source.constScanLine(startRow + i),
-                   bytes);
-        }
-        if (writtenAt != nullptr) {
-            *writtenAt = m_used;
-        }
-        m_used += take;
-        return take;
-    }
-
-    // Shallow view of what has been captured. Callers that outlive the next
-    // append must copy() it first - that is what finish does, once.
-    QImage view() const
-    {
-        if (m_buffer.isNull() || m_used <= 0) {
-            return QImage();
-        }
-        return QImage(m_buffer.constBits(),
-                      m_width,
-                      m_used,
-                      m_buffer.bytesPerLine(),
-                      QImage::Format_RGB32);
-    }
-
-    int rows() const { return m_used; }
-    int width() const { return m_width; }
-    bool atLimit() const { return m_used >= maximumRows(); }
-
-private:
-    QImage m_buffer;
-    int m_width{ 0 };
-    int m_used{ 0 };
-    int m_capacity{ 0 };
-    qint64 m_budget{ 0 };
-};
-
-// ---------------------------------------------------------------------------
-// MatchJob - one estimation on a worker thread.
-//
-// The images are implicitly shared, so handing them over costs nothing; the result
+// The frame and the picture's signature are handed over as images; the signature is
+// an independent copy, so the session can keep appending while this runs. The result
 // comes back through a queued invocation on the GUI thread and carries the
-// generation it was started with, which is how a cancelled session ignores work
-// that was already in flight.
+// generation it started with, which is how a cancelled session ignores work that was
+// already in flight.
 // ---------------------------------------------------------------------------
-class MatchJob : public QRunnable
+class AnchorJob : public QRunnable
 {
 public:
-    MatchJob(QImage previous,
-             QImage next,
-             MatchParams params,
-             quint64 generation,
-             ScrollSession* owner)
-      : m_previous(std::move(previous))
-      , m_next(std::move(next))
+    AnchorJob(QImage frame,
+              QImage signature,
+              MatchParams params,
+              bool hasHint,
+              int hint,
+              int hintRadius,
+              quint64 generation,
+              ScrollSession* owner)
+      : m_frame(std::move(frame))
+      , m_signature(std::move(signature))
       , m_params(params)
+      , m_hasHint(hasHint)
+      , m_hint(hint)
+      , m_hintRadius(hintRadius)
       , m_generation(generation)
       , m_owner(owner)
     {}
 
     void run() override
     {
-        const MatchResult result = matchVertical(m_previous, m_next, m_params);
+        QElapsedTimer clock;
+        clock.start();
+        const RowSignature picture = RowSignature::view(m_signature.constBits(),
+                                                        m_signature.bytesPerLine(),
+                                                        m_signature.height(),
+                                                        m_signature.width());
+        const CanvasMatchResult result =
+          m_hasHint ? matchFrameToCanvas(m_frame, picture, m_params, m_hint,
+                                         m_hintRadius)
+                    : matchFrameToCanvas(m_frame, picture, m_params);
         ScrollSession* owner = m_owner;
         if (owner == nullptr) {
             return;
         }
+        if (qEnvironmentVariableIsSet("AISHOT_SCROLL_TRACE")) {
+            AiLog::info(QStringLiteral("scroll: job took %1 ms (picture %2 rows)")
+                          .arg(clock.elapsed())
+                          .arg(m_signature.height()));
+        }
         const quint64 generation = m_generation;
-        QImage frame = m_next;
+        QImage frame = m_frame;
         QMetaObject::invokeMethod(
           owner,
           [owner, result, frame, generation]() {
@@ -187,9 +120,12 @@ public:
     }
 
 private:
-    QImage m_previous;
-    QImage m_next;
+    QImage m_frame;
+    QImage m_signature;
     MatchParams m_params;
+    bool m_hasHint{ false };
+    int m_hint{ 0 };
+    int m_hintRadius{ 0 };
     quint64 m_generation{ 0 };
     ScrollSession* m_owner{ nullptr };
 };
@@ -200,7 +136,8 @@ ScrollSession::ScrollSession(QObject* parent)
   : QObject(parent)
 {
     m_tickTimer = new QTimer(this);
-    m_tickTimer->setInterval(kTickMs);
+    m_tickTimer->setSingleShot(true);
+    m_tickTimer->setTimerType(Qt::PreciseTimer);
     connect(m_tickTimer, &QTimer::timeout, this, &ScrollSession::onTick);
 
     m_autoTimer = new QTimer(this);
@@ -273,26 +210,28 @@ bool ScrollSession::begin(const Startup& startup)
         return false;
     }
 
-    m_canvas = new StitchCanvas();
-    m_canvas->reset(first.width(), first, m_memoryBudget);
-    m_totalRows = m_canvas->rows();
-    m_firstFrame = first;
-    m_lastRaw = first;
-    m_lastCompared = first;
+    m_canvas = new StitchCanvas(first.width(), kSignatureColumns, m_memoryBudget);
+    m_canvas->reset(first);
+    m_previousGrab = first;
+    m_reference = QImage();
     m_targetChild = scrollTargetAt(m_region, false);
     m_targetRoot = scrollTargetAt(m_region, true);
 
     ensureWindow();
     setState(State::Running);
-    setNotice(QObject::tr("在选区里向上滚动，软件会自动拼接；也可切到自动滚动"));
+    setNotice(QObject::tr("滚动选区里的内容即可：往上滚、往下滚都能拼，滚到哪儿"
+                          "拼到哪儿"));
     m_previewTimer->start();
     // Give the overlay time to be really gone before the first live grab.
     QTimer::singleShot(350, this, [this]() {
         if (m_state == State::Running) {
-            m_tickTimer->start();
+            m_tickClock.invalidate();
+            armTick();
         }
     });
-    AiLog::info(QStringLiteral("scroll: session started, target child=%1 root=%2")
+    AiLog::info(QStringLiteral("scroll: session started, %1x%2, target child=%3 root=%4")
+                  .arg(first.width())
+                  .arg(first.height())
                   .arg(m_targetChild)
                   .arg(m_targetRoot));
     return true;
@@ -336,6 +275,23 @@ void ScrollSession::setNotice(const QString& text)
     if (m_window != nullptr) {
         m_window->setStatus(text);
     }
+}
+
+// Cadence, not interval. A repeating 70 ms timer does not compensate for the grab
+// that runs inside it: on a slow desktop one grab takes as long as the interval, the
+// next tick arrives 140 ms later, and the content has moved twice as far as the
+// picture can bridge. Arming the next tick from the end of the last one keeps the
+// period at the intended 70 ms however long the work took - and degrades to "as fast
+// as this machine can" instead of halving the sampling rate.
+void ScrollSession::armTick()
+{
+    if (m_state != State::Running || m_tickTimer == nullptr) {
+        return;
+    }
+    const int interval =
+      m_idleTicks >= kIdleTicksBeforeBackoff ? kIdleTickMs : kTickMs;
+    const qint64 spent = m_tickClock.isValid() ? m_tickClock.elapsed() : interval;
+    m_tickTimer->start(int(std::clamp<qint64>(interval - spent, 0, interval)));
 }
 
 void ScrollSession::stopTimers()
@@ -410,12 +366,14 @@ void ScrollSession::setMode(Mode mode)
         m_window->setState(m_state, m_mode);
     }
     if (mode == Mode::Auto) {
-        setNotice(QObject::tr("自动滚动中：每步 %1 格，等画面稳定后再走下一步")
+        setNotice(QObject::tr("自动滚动中：每步 %1 格，有新内容就继续")
                     .arg(kAutoNotches));
+        m_idleSteps = 0;
+        m_rowsAfterPost = -1;
         scheduleAutoScroll(300);
     } else {
         m_autoTimer->stop();
-        setNotice(QObject::tr("手动滚动：在选区里滚轮，软件自动识别并拼接"));
+        setNotice(QObject::tr("手动滚动：在选区里滚轮，往上往下都能拼"));
     }
 }
 
@@ -427,7 +385,8 @@ void ScrollSession::togglePause()
         setNotice(QObject::tr("已暂停：画面保持不变，可继续或完成"));
     } else if (m_state == State::Paused) {
         setState(State::Running);
-        m_tickTimer->start();
+        m_tickClock.invalidate();
+        armTick();
         m_previewTimer->start();
         if (m_mode == Mode::Auto) {
             m_idleSteps = 0;
@@ -445,6 +404,9 @@ void ScrollSession::setIgnoreBands(int top, int bottom)
     m_ignoreTop = qBound(0, top, maxTop);
     m_ignoreBottom = qBound(0, bottom, maxBottom);
     m_bandsDetected = true; // a manual range wins over the automatic guess
+    if (m_ignoreBottom > 0 && m_appendsDone == 0 && m_canvas != nullptr) {
+        m_canvas->trimBottom(m_ignoreBottom);
+    }
     AiLog::info(QStringLiteral("scroll: ignore top=%1 bottom=%2")
                   .arg(m_ignoreTop)
                   .arg(m_ignoreBottom));
@@ -456,6 +418,7 @@ void ScrollSession::setIgnoreBands(int top, int bottom)
 MatchParams ScrollSession::matcherParams() const
 {
     MatchParams params;
+    params.columns = kSignatureColumns;
     params.ignoreTop = m_ignoreTop;
     params.ignoreBottom = m_ignoreBottom;
     params.minOverlapPx = qMax(40, m_region.physical.height() / 16);
@@ -464,236 +427,238 @@ MatchParams ScrollSession::matcherParams() const
 
 void ScrollSession::onTick()
 {
-    if (m_state != State::Running || m_jobBusy) {
+    if (m_state != State::Running || m_canvas == nullptr) {
         return;
     }
-    QImage frame = grabRegion(m_region);
+    if (m_jobBusy) {
+        // The worker is still placing the last frame; look again shortly. The grab
+        // is what costs, so there is nothing to gain by grabbing now and dropping it.
+        m_tickTimer->start(15);
+        return;
+    }
+    m_tickClock.start();
+    QElapsedTimer timer;
+    timer.start();
+    const QImage frame = grabRegion(m_region);
     if (frame.isNull()) {
         setNotice(QObject::tr("采集失败：选区可能被移出桌面或被锁定"));
         setState(State::Paused);
         return;
     }
-    if (m_lastRaw.isNull()) {
-        m_lastRaw = frame;
+    armTick();
+    if (frame.width() != m_canvas->width()) {
+        // The region changed scale or shape under us (a monitor was switched, the
+        // window was moved): one session is one pixel scale, so this one is over.
+        setNotice(QObject::tr("选区大小发生了变化，采集已停止"));
+        setState(State::Paused);
         return;
     }
-    const qreal delta = frameDifference(m_lastRaw, frame);
-    m_lastRaw = frame;
-    if (delta > kNewContentDelta) {
-        // Still moving (or animating): never sample here. Sampling mid-scroll is
-        // what produces half-drawn rows at the seam.
-        m_stableTicks = 0;
-        setNotice(QObject::tr("画面正在滚动…"));
+    if (!m_previousGrab.isNull() &&
+        frameDifference(m_previousGrab, frame) < kNewContentDelta) {
+        // Nothing on screen moved since the last grab: there is nothing to place,
+        // and asking the matcher would only produce "no change" at this cadence.
+        m_previousGrab = frame;
+        ++m_idleTicks;
         return;
     }
-    if (++m_stableTicks < kStableTicks) {
+    m_idleTicks = 0;
+    m_reference = m_previousGrab;
+    m_previousGrab = frame;
+
+    const QImage signature = m_canvas->signatureForJob();
+    if (signature.isNull()) {
         return;
     }
-    if (m_lastCompared.isNull()) {
-        m_lastCompared = frame;
-        return;
-    }
-    if (frameDifference(m_lastCompared, frame) < kNewContentDelta) {
-        // Settled, but no new content since the last accepted frame. Nothing to
-        // match, nothing to append; the auto loop counts this as a step when it
-        // comes around again.
-        maybeFinishOnLimit();
-        return;
+    if (qEnvironmentVariableIsSet("AISHOT_SCROLL_TRACE")) {
+        AiLog::info(QStringLiteral("scroll: tick grab=%1ms picture=%2")
+                      .arg(timer.elapsed())
+                      .arg(m_canvas->rows()));
     }
     m_jobBusy = true;
     m_jobGeneration = m_generation;
     QThreadPool::globalInstance()->start(
-      new MatchJob(m_lastCompared, frame, matcherParams(), m_generation, this));
+      new AnchorJob(frame,
+                    signature,
+                    matcherParams(),
+                    m_hasAnchor,
+                    m_lastAnchor,
+                    m_region.physical.height(),
+                    m_generation,
+                    this));
+}
+
+void ScrollSession::adoptBands(const QImage& frame)
+{
+    if (m_bandsDetected || m_reference.isNull()) {
+        return;
+    }
+    if (m_appendsDone > 0) {
+        // Too late to be useful: the first frame's bar is already inside the picture,
+        // and trimming the bottom now would delete real content instead.
+        m_bandsDetected = true;
+        return;
+    }
+    if (++m_bandAttempts > kBandAttempts) {
+        m_bandsDetected = true; // stop looking; nothing sticky in this page
+        return;
+    }
+    const FixedBands bands = detectFixedBands(m_reference, frame, matcherParams());
+    if (!bands.any()) {
+        // A pair taken mid-scroll can hide a bar behind a half painted frame, so
+        // "nothing found" is not a verdict - the next pair may be clean.
+        return;
+    }
+    m_bandsDetected = true;
+    m_ignoreTop = qBound(0, bands.top, m_region.physical.height() / 3);
+    m_ignoreBottom = qBound(0, bands.bottom, m_region.physical.height() / 3);
+    // The first frame was grabbed before anybody knew there was a bar in it, so its
+    // bar rows sit at the bottom of the picture pretending to be content. Every seam
+    // after this one is placed against the picture's *content* height - leave them in
+    // and the whole stitched image is out by one bar height from the first seam on.
+    if (m_ignoreBottom > 0 && m_appendsDone == 0 && m_canvas != nullptr) {
+        const int dropped = m_canvas->trimBottom(m_ignoreBottom);
+        AiLog::info(QStringLiteral("scroll: first frame trimmed by %1 rows")
+                      .arg(dropped));
+    }
+    if (m_window != nullptr) {
+        m_window->setIgnoreBands(m_ignoreTop, m_ignoreBottom);
+    }
+    setNotice(QObject::tr("检测到固定顶栏 %1 行、底栏 %2 行，拼接时已跳过；"
+                          "可在控制条上调整")
+                .arg(m_ignoreTop)
+                .arg(m_ignoreBottom));
+    AiLog::info(QStringLiteral("scroll: sticky bands top=%1 bottom=%2")
+                  .arg(m_ignoreTop)
+                  .arg(m_ignoreBottom));
+}
+
+void ScrollSession::failAndMaybeFallBack(const QString& reason)
+{
+    const bool wasAuto = (m_mode == Mode::Auto);
+    if (wasAuto) {
+        // Auto only knows how to go one way for ever; a frame it cannot place means
+        // the content under it changed (a modal, a new page) and the user has to
+        // decide. The reason is set afterwards so it survives the mode's own text.
+        setMode(Mode::Manual);
+    }
+    setNotice(wasAuto ? reason + QObject::tr("（自动滚动已停止）") : reason);
 }
 
 void ScrollSession::handleMatchResult(quint64 generation,
-                                      const MatchResult& result,
+                                      const CanvasMatchResult& result,
                                       const QImage& frame)
 {
-    if (generation != m_generation || m_state != State::Running) {
+    if (generation != m_generation || m_state != State::Running ||
+        m_canvas == nullptr) {
         return; // cancelled, finished or restarted while the job was running
     }
     m_jobBusy = false;
-    AiLog::info(QStringLiteral("scroll: match %1 dy=%2 rows(ratio)=%3 residual=%4 "
-                              "content=%5 bands=%6/%7 canvas=%8")
-                  .arg(result.statusName())
-                  .arg(result.dy)
-                  .arg(result.rowMatchRatio, 0, 'f', 3)
-                  .arg(result.residual, 0, 'f', 2)
-                  .arg(result.contentResidual, 0, 'f', 2)
-                  .arg(result.fixedBands.top)
-                  .arg(result.fixedBands.bottom)
-                  .arg(m_canvas != nullptr ? m_canvas->rows() : 0));
 
-    // Set AISHOT_SCROLL_DUMP to keep the two frames of a refused match: the only
+    // Set AISHOT_SCROLL_DUMP to keep the two grabs of a refused placement: the only
     // way to answer "what did the matcher actually see" without guessing.
-    if (!result.matched() && result.status != MatchResult::NoChange &&
+    if (result.status == CanvasMatchResult::CannotPlace &&
         qEnvironmentVariableIsSet("AISHOT_SCROLL_DUMP") && m_dumpsLeft > 0) {
         --m_dumpsLeft;
         const int index = 4 - m_dumpsLeft;
-        m_lastCompared.save(QDir::tempPath() +
-                            QStringLiteral("/aishot-scroll-prev-%1.png").arg(index));
+        m_reference.save(QDir::tempPath() +
+                         QStringLiteral("/aishot-scroll-prev-%1.png").arg(index));
         frame.save(QDir::tempPath() +
                    QStringLiteral("/aishot-scroll-next-%1.png").arg(index));
     }
 
+    const bool trace = qEnvironmentVariableIsSet("AISHOT_SCROLL_TRACE");
+    if (trace || result.status != CanvasMatchResult::Matched) {
+        AiLog::info(QStringLiteral("scroll: %1 anchor=%2 prepend=%3 append=%4 "
+                                  "rows=%5 residual=%6 match=%7 confidence=%8 "
+                                  "picture=%9 :: %10")
+                      .arg(result.statusName())
+                      .arg(result.anchor)
+                      .arg(result.place.prependRows)
+                      .arg(result.place.appendRows)
+                      .arg(result.overlap)
+                      .arg(result.residual, 0, 'f', 2)
+                      .arg(result.rowMatchRatio, 0, 'f', 3)
+                      .arg(result.confidence, 0, 'f', 2)
+                      .arg(m_canvas->rows())
+                      .arg(result.detail));
+    }
+
     switch (result.status) {
-        case MatchResult::Matched: {
-            // Bands first, append second: the very first step is the one that
-            // would otherwise append the fixed bar along with the new rows, and a
-            // single duplicated bar in the middle of the picture is exactly what
-            // the seam rules are supposed to prevent.
-            adoptFirstMatchBands(result);
+        case CanvasMatchResult::Matched: {
+            // Bands first, placement second: the frame that revealed the bars is the
+            // same frame that must be cut without them, or the first seam already
+            // carries a second copy of the toolbar.
+            adoptBands(frame);
+            const PlaceResult place = placeFrame(result.anchor,
+                                                 frame.height(),
+                                                 m_canvas->rows(),
+                                                 m_ignoreTop,
+                                                 m_ignoreBottom);
+            int prepended = 0;
             int appended = 0;
-            if (!appendFrame(frame, result.dy, &appended)) {
-                return; // budget reached; requestFinish already ran
+            if (place.prependRows > 0) {
+                prepended = m_canvas->prependTop(frame, place.prependFrom,
+                                                 place.prependRows);
+                if (prepended < place.prependRows) {
+                    setNotice(QObject::tr("已达到长图上限，已保留现有内容"));
+                    requestFinish();
+                    return;
+                }
             }
-            // The frame that was just consumed is the baseline for the next
-            // comparison. Without this the same frame is matched again on the next
-            // tick, found to be "one step further" than a baseline that never
-            // moves, and appended a second time - a long screenshot that repeats
-            // the same block until it hits the memory limit.
-            m_lastCompared = frame;
+            if (place.appendRows > 0) {
+                appended = m_canvas->appendBottom(frame, place.appendFrom,
+                                                  place.appendRows);
+                if (appended < place.appendRows) {
+                    setNotice(QObject::tr("已达到长图上限，已保留现有内容"));
+                    requestFinish();
+                    return;
+                }
+            }
+            // The hint for the next frame, in the coordinates of the picture as it is
+            // now: the prepended rows pushed everything below them down.
+            m_lastAnchor = result.anchor + prepended;
+            m_hasAnchor = true;
+            ++m_appendsDone;
             ++m_movesEverSeen;
             m_postedWithoutEffect = 0;
             m_inputFallbackUsed = false;
             m_reachedBottomNotified = false;
-            // Fresh rows: the next auto step is not an idle one.
             m_idleSteps = 0;
             m_rowsAfterPost = -1;
             setNotice(QObject::tr("已拼接 %1，共 %2")
-                        .arg(humanRows(appended), humanRows(m_canvas->rows())));
+                        .arg(humanRows(prepended + appended),
+                             humanRows(m_canvas->rows())));
             emit contentGrown(m_canvas->view(), m_canvas->rows());
             maybeFinishOnLimit();
-            if (m_mode == Mode::Auto) {
-                scheduleAutoScroll(kAutoStepMs);
-            }
             break;
         }
-        case MatchResult::NoChange: {
-            m_lastCompared = frame;
-            if (m_mode == Mode::Auto) {
-                // The verdict belongs to onAutoScroll: it knows whether a step was
-                // actually attempted and whether it produced anything, whereas
-                // "no change" here can also just mean the animation is still
-                // settling.
-                scheduleAutoScroll(kAutoStepMs);
-            } else {
-                maybeFinishOnLimit();
-            }
+        case CanvasMatchResult::NoChange:
+            // Placed, and it is all in the picture already: the user scrolled back
+            // over what he captured. Nothing to append, nothing to complain about.
+            m_lastAnchor = result.anchor;
+            m_hasAnchor = true;
+            setNotice(QObject::tr("这一帧已经在已采集的范围里（共 %1），继续往新"
+                                  "内容的方向滚")
+                        .arg(humanRows(m_canvas->rows())));
             break;
-        }
-        case MatchResult::Backward:
-            // Never append a block that is already in the picture: that is how a
-            // long screenshot grows a duplicate. The stitched result is kept as it
-            // is and the user is told what to do.
-            if (m_mode == Mode::Auto) {
-                m_autoTimer->stop();
-                setMode(Mode::Manual);
-            }
-            setNotice(QObject::tr("检测到向上滚动（%1）：已忽略这次画面，请继续"
-                                  "向下滚动")
-                        .arg(result.detail));
-            AiLog::warn(QStringLiteral("scroll: backward scroll refused: %1")
-                          .arg(result.detail));
+        case CanvasMatchResult::NoStructure:
+            // The reason itself ("no recognisable detail") is in the log; the bar says
+            // what the user can do about it.
+            failAndMaybeFallBack(
+              QObject::tr("画面缺少可识别的细节（纯色或整片空白），判断不了滚动方"
+                          "向：已保留现有内容，换一块有文字的选区再试"));
             break;
-        case MatchResult::NoOverlap:
-            setNotice(QObject::tr("滚动幅度过大，重叠不足：请小幅度滚动，本次画面"
-                                  "已忽略"));
-            AiLog::warn(QStringLiteral("scroll: overlap too small: %1")
-                          .arg(result.detail));
-            if (m_mode == Mode::Auto) {
-                m_autoTimer->stop();
-                setMode(Mode::Manual);
-            }
+        case CanvasMatchResult::CannotPlace:
+            failAndMaybeFallBack(
+              QObject::tr("这一帧和已采集的内容对不上，没法确定位置：已保留现有内"
+                          "容，请滚小一点或稍后再试"));
             break;
-        case MatchResult::NotConfident:
-            setNotice(QObject::tr("画面无法可靠匹配（%1）：已保留已有内容，请稍后"
-                                  "重试")
-                        .arg(result.detail));
-            AiLog::warn(QStringLiteral("scroll: match refused: %1")
-                          .arg(result.detail));
-            if (m_mode == Mode::Auto) {
-                m_autoTimer->stop();
-                setMode(Mode::Manual);
-            }
-            break;
-        case MatchResult::Invalid:
+        case CanvasMatchResult::Invalid:
         default:
             setNotice(QObject::tr("采集异常（%1），已暂停").arg(result.detail));
             setState(State::Paused);
             break;
     }
-}
-
-void ScrollSession::adoptFirstMatchBands(const MatchResult& result)
-{
-    if (m_bandsDetected || !result.matched()) {
-        return;
-    }
-    // The bands arrive with the match: the matcher had both frames and the offset
-    // it had just proved, which is the only moment the question "which rows did
-    // not move" can be answered. Asking for it here would compare the new frame
-    // with itself.
-    const FixedBands bands = result.fixedBands;
-    if (!bands.any()) {
-        m_bandsDetected = true; // nothing sticky here; stop looking
-        return;
-    }
-    m_bandsDetected = true;
-    m_ignoreTop = bands.top;
-    m_ignoreBottom = bands.bottom;
-    if (m_window != nullptr) {
-        m_window->setIgnoreBands(bands.top, bands.bottom);
-    }
-    setNotice(QObject::tr("检测到固定顶栏 %1 行、底栏 %2 行，拼接时已跳过；"
-                          "可在控制条上调整")
-                .arg(bands.top)
-                .arg(bands.bottom));
-    AiLog::info(QStringLiteral("scroll: sticky bands top=%1 bottom=%2")
-                  .arg(bands.top)
-                  .arg(bands.bottom));
-}
-
-bool ScrollSession::appendFrame(const QImage& frame, int dy, int* appendedRows)
-{
-    if (appendedRows != nullptr) {
-        *appendedRows = 0;
-    }
-    if (m_canvas == nullptr || frame.isNull() || dy <= 0) {
-        return false;
-    }
-    const int height = frame.height();
-    // The frame is cut into three parts: the overlap with the picture so far, the
-    // new rows, and the fixed bottom bar.
-    //
-    //   [0, height - bar - dy)   already in the picture
-    //   [height - bar - dy,      new: exactly dy rows
-    //    height - bar)
-    //   [height - bar, height)   the bar, the same pixels every frame
-    //
-    // The bar has to be subtracted from the *start* of the new rows, not from
-    // their count: subtracting it from the count drops a bar's worth of real
-    // content at every seam (measured: seven bands missing between every pair of
-    // strips, a visible gap of 84 rows).
-    const int bar = qBound(0, m_ignoreBottom, height / 2);
-    const int to = height - bar;
-    const int from = qBound(0, to - dy, to);
-    const int rowsToAppend = to - from;
-    if (rowsToAppend <= 0) {
-        return true; // nothing new that we are willing to keep
-    }
-    int writtenAt = 0;
-    const int written = m_canvas->append(frame, from, rowsToAppend, &writtenAt);
-    if (written < rowsToAppend) {
-        setNotice(QObject::tr("已达到长图上限，已保留现有内容"));
-        requestFinish();
-        return false;
-    }
-    if (appendedRows != nullptr) {
-        *appendedRows = written;
-    }
-    return true;
 }
 
 void ScrollSession::maybeFinishOnLimit()
@@ -723,17 +688,9 @@ void ScrollSession::onAutoScroll()
         setState(State::Paused);
         return;
     }
-    if (m_jobBusy) {
-        // A match is still running: give it time instead of counting a step the
-        // content had no chance to react to.
-        scheduleAutoScroll(kAutoStepMs / 2);
-        return;
-    }
-    // Did the previous step produce anything? Asking the canvas rather than the
-    // frame comparison matters: with nothing new there is no difference to match,
-    // so no match result would ever arrive to report "no change". That is exactly
-    // how the first version of this loop could scroll a page to its end and then
-    // keep posting notches forever.
+    // Did the previous step produce anything? Asking the canvas rather than a frame
+    // comparison matters: with nothing new there is no difference to place, so no
+    // result would ever arrive to report "no change".
     const int rows = m_canvas != nullptr ? m_canvas->rows() : 0;
     if (rows == m_rowsAfterPost) {
         ++m_idleSteps;
@@ -746,8 +703,6 @@ void ScrollSession::onAutoScroll()
         if (m_movesEverSeen == 0) {
             // Nothing has ever moved: the target is not taking our input at all
             // (a canvas app, a game, an admin window, or nothing scrollable here).
-            // The mode switch has its own generic message, so the reason is set
-            // *after* it: "fell back" is only useful together with "because".
             setMode(Mode::Manual);
             setNotice(QObject::tr("目标窗口没有响应滚动输入，已切到手动模式：请手动"
                                   "滚动，或点完成"));
@@ -755,14 +710,14 @@ void ScrollSession::onAutoScroll()
             m_reachedBottomNotified = true;
             setState(State::Paused);
             setNotice(QObject::tr("连续 %1 次没有新内容，可能已到达底部：可点完成，"
-                                  "或向上滚回一些再继续")
+                                  "或滚动到别的方向再继续")
                         .arg(kIdleStepsBeforePause));
         }
         return;
     }
     // Posting the message is not proof that the target scrolled; the tick loop
-    // measures the picture instead. SendInput is only tried once posting has
-    // twice produced nothing, because it moves the pointer.
+    // measures the picture instead. SendInput is only tried once posting has twice
+    // produced nothing, because it moves the pointer.
     const bool posted = postWheel(m_targetChild != 0 ? m_targetChild : m_targetRoot,
                                  m_region,
                                  kAutoNotches);
@@ -847,9 +802,8 @@ void ScrollSession::tearDown(bool keepResult)
         delete m_canvas;
         m_canvas = nullptr;
     }
-    m_lastRaw = QImage();
-    m_lastCompared = QImage();
-    m_firstFrame = QImage();
+    m_previousGrab = QImage();
+    m_reference = QImage();
 }
 
 } // namespace scroll
