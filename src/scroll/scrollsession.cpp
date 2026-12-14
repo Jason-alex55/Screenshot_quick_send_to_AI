@@ -149,6 +149,19 @@ ScrollSession::ScrollSession(QObject* parent)
     m_previewTimer = new QTimer(this);
     m_previewTimer->setInterval(kPreviewMs);
     connect(m_previewTimer, &QTimer::timeout, this, &ScrollSession::onPreviewTick);
+
+    // While running, the capture tick already polls Esc. Paused sessions stop every
+    // timer, so a slow watch of its own keeps Esc working - and "paused" is exactly the
+    // state in which a user is most likely to decide the picture is finished.
+    m_escapeTimer = new QTimer(this);
+    m_escapeTimer->setInterval(200);
+    connect(m_escapeTimer, &QTimer::timeout, this, [this]() {
+        if (m_state != State::Paused || !escapePressed()) {
+            return;
+        }
+        setNotice(QObject::tr("Esc：结束采集，正在生成长图"));
+        requestFinish();
+    });
 }
 
 ScrollSession::~ScrollSession()
@@ -175,6 +188,11 @@ ScrollSession* ScrollSession::start(const Startup& startup)
 
 bool ScrollSession::begin(const Startup& startup)
 {
+    // Swallow the Esc state as it is right now: a key that was already down when the
+    // session started (from closing a dialog with Esc, say) is not a request to finish
+    // a capture that has not begun yet.
+    escapePressed();
+
     QString error;
     if (!resolveRegion(startup.logicalRect, &m_region, &error)) {
         QMessageBox::warning(nullptr, QObject::tr("长截图"), error);
@@ -264,6 +282,13 @@ void ScrollSession::setState(State state)
     emit stateChanged(state);
     if (m_window != nullptr) {
         m_window->setState(state, m_mode);
+    }
+    if (m_escapeTimer != nullptr) {
+        if (state == State::Paused) {
+            m_escapeTimer->start();
+        } else {
+            m_escapeTimer->stop();
+        }
     }
 }
 
@@ -445,6 +470,14 @@ MatchParams ScrollSession::matcherParams() const
 void ScrollSession::onTick()
 {
     if (m_state != State::Running || m_canvas == nullptr) {
+        return;
+    }
+    if (escapePressed()) {
+        // Esc ends the capture and keeps what has been stitched. Polled rather than
+        // hooked: our windows never take activation, so the key would otherwise go to
+        // the window being captured and this process would never see it.
+        setNotice(QObject::tr("Esc：结束采集，正在生成长图"));
+        requestFinish();
         return;
     }
     if (m_jobBusy) {

@@ -10,5 +10,9 @@ target_sources(
           scrollsession.cpp
           scrollwindow.h
           scrollwindow.cpp
+          scrolltheme.h
+          scrolltheme.cpp
+          scrollzoomview.h
+          scrollzoomview.cpp
           scrolle2e.h
           scrolle2e.cpp)

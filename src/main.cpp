@@ -25,6 +25,10 @@
 #include "tools/scroll/scrolltool.h"
 #include "widgets/capture/capturetoolbutton.h"
 #include "scroll/scrollmatcher.h"
+#include "scroll/scrollcapturer.h"
+#include "scroll/scrolltheme.h"
+#include "scroll/scrollwindow.h"
+#include "scroll/scrollzoomview.h"
 #include "tools/pin/pinwidget.h"
 #include "utils/valuehandler.h"
 #include "widgets/capture/capturetoolbutton.h"
@@ -532,6 +536,161 @@ static int runScrollUiTest()
           tool != nullptr
             ? QStringLiteral("%1 / %2").arg(tool->name(), tool->description())
             : QStringLiteral("no tool"));
+
+    // The finished-capture window: it has to be readable, which for a 600 x 12,000
+    // picture means zoom and pan, not one scaled pixmap. These run on an off-screen
+    // widget - no screen, no mouse - because everything the view does is arithmetic on
+    // the visible rectangle.
+    {
+        QImage tall(600, 6000, QImage::Format_RGB32);
+        tall.fill(Qt::white);
+        scroll::ZoomView view;
+        view.resize(400, 300);
+        view.setImage(tall);
+        const qreal fit = view.zoom();
+        const QRectF fitted = view.visibleImageRect();
+        check(QStringLiteral("result view fits the whole capture"),
+              view.fitted() && fitted.height() >= 5990 && fit < 0.06,
+              QStringLiteral("zoom %1, visible %2 x %3 of %4 x %5 at 400x300")
+                .arg(fit, 0, 'f', 4)
+                .arg(qRound(fitted.width()))
+                .arg(qRound(fitted.height()))
+                .arg(tall.width())
+                .arg(tall.height()));
+
+        // Zooming must keep the pixel under the anchor: the middle one, here.
+        const QPointF centreBefore = view.visibleImageRect().center();
+        view.zoomBy(3.0);
+        const QPointF centreAfter = view.visibleImageRect().center();
+        const QRectF zoomed = view.visibleImageRect();
+        check(QStringLiteral("zoom keeps the centre on the same pixel"),
+              !view.fitted() && qAbs(centreBefore.y() - centreAfter.y()) < 8 &&
+                zoomed.height() < 2100,
+              QStringLiteral("centre %1 -> %2, visible height %3")
+                .arg(qRound(centreBefore.y()))
+                .arg(qRound(centreAfter.y()))
+                .arg(qRound(zoomed.height())));
+
+        // Panning is clamped: a 20,000 pixel drag must not leave the window looking at
+        // background.
+        view.panBy(QPointF(0, 20000));
+        const QRectF panned = view.visibleImageRect();
+        check(QStringLiteral("dragging cannot push the picture out of view"),
+              panned.bottom() <= tall.height() + 1 && panned.top() >= -1 &&
+                panned.height() < 2100,
+              QStringLiteral("visible rows %1..%2 of %3")
+                .arg(qRound(panned.top()))
+                .arg(qRound(panned.bottom()))
+                .arg(tall.height()));
+
+        view.showBadge(QStringLiteral("已复制到剪贴板"), 5000);
+        auto* badge = view.findChild<QLabel*>(QStringLiteral("scrollBadge"));
+        check(QStringLiteral("copying is confirmed on screen"),
+              badge != nullptr && badge->isVisibleTo(&view) && !badge->text().isEmpty(),
+              badge != nullptr ? badge->text() : QStringLiteral("no badge"));
+    }
+
+    // The preview: the shape of the capture, not a crop of its last screenful.
+    {
+        const QSize box(228, 288);
+        const QSize shot = scroll::fittedSize(QSize(600, 300), box);
+        const QSize longShot = scroll::fittedSize(QSize(600, 12000), box);
+        check(QStringLiteral("preview of a short capture keeps the box width"),
+              shot == QSize(228, 114),
+              QStringLiteral("%1x%2").arg(shot.width()).arg(shot.height()));
+        check(QStringLiteral("preview of a long capture becomes a thin strip"),
+              longShot.height() == box.height() && longShot.width() < 20,
+              QStringLiteral("%1x%2 (box %3x%4)")
+                .arg(longShot.width())
+                .arg(longShot.height())
+                .arg(box.width())
+                .arg(box.height()));
+    }
+
+    // Both windows, rendered to files: the only way to see that the theme actually
+    // reached them (the colours come from the user's settings, not from this file).
+    {
+        scroll::CaptureRegion region;
+        region.logical = QRect(120, 120, 420, 300);
+        region.physical = region.logical;
+        region.dpr = 1.0;
+        scroll::ScrollWindow bar(region);
+        QImage content(420, 5200, QImage::Format_RGB32);
+        content.fill(QColor(250, 250, 252));
+        {
+            QPainter painter(&content);
+            painter.setPen(QColor(40, 44, 52));
+            for (int y = 20; y < content.height(); y += 46) {
+                painter.drawText(QRect(16, y, 380, 24), Qt::AlignLeft,
+                                 QStringLiteral("line %1 — the page being captured")
+                                   .arg(y / 46));
+            }
+        }
+        bar.setPreview(content, content.height());
+        bar.show();
+        QApplication::processEvents();
+        const QPixmap barShot = bar.grab();
+        const QString barFile =
+          QDir::tempPath() + QStringLiteral("/aishot-scroll-bar.png");
+        barShot.save(barFile);
+        auto* preview = bar.findChild<QLabel*>(QStringLiteral("scrollPreviewFrame"));
+        check(QStringLiteral("control bar renders with the configured theme"),
+              !barShot.isNull() && preview != nullptr &&
+                barShot.width() ==
+                  qRound(bar.width() * bar.devicePixelRatioF()),
+              QStringLiteral("%1x%2, preview box %3x%4, saved to %5")
+                .arg(barShot.width())
+                .arg(barShot.height())
+                .arg(preview != nullptr ? preview->width() : -1)
+                .arg(preview != nullptr ? preview->height() : -1)
+                .arg(barFile));
+        bar.close();
+
+        QImage result(596, 2600, QImage::Format_RGB32);
+        result.fill(Qt::white);
+        {
+            QPainter painter(&result);
+            painter.fillRect(QRect(0, 0, 596, 64), QColor(0, 127, 224));
+            painter.fillRect(QRect(0, 2536, 596, 64), QColor(0, 127, 224));
+            painter.setPen(QColor(30, 34, 40));
+            for (int y = 90; y < 2500; y += 40) {
+                painter.drawText(QRect(20, y, 540, 20), Qt::AlignLeft,
+                                 QStringLiteral("content row %1").arg(y));
+            }
+        }
+        scroll::showScrollResult(result);
+        QApplication::processEvents();
+        QWidget* shown = nullptr;
+        for (QWidget* widget : QApplication::topLevelWidgets()) {
+            if (widget->windowTitle() == QStringLiteral("长截图结果")) {
+                shown = widget;
+            }
+        }
+        const QString resultFile =
+          QDir::tempPath() + QStringLiteral("/aishot-scroll-result.png");
+        QString detail = QStringLiteral("no window");
+        bool ok = false;
+        if (shown != nullptr) {
+            QApplication::processEvents();
+            const QPixmap shot = shown->grab();
+            shot.save(resultFile);
+            auto* view = shown->findChild<scroll::ZoomView*>();
+            ok = !shot.isNull() && view != nullptr && view->hasImage() &&
+                 view->imageSize() == result.size();
+            detail = QStringLiteral("%1x%2 window, view %3x%4, image %5x%6, "
+                                    "saved to %7")
+                       .arg(shot.width())
+                       .arg(shot.height())
+                       .arg(view != nullptr ? view->width() : -1)
+                       .arg(view != nullptr ? view->height() : -1)
+                       .arg(view != nullptr ? view->imageSize().width() : -1)
+                       .arg(view != nullptr ? view->imageSize().height() : -1)
+                       .arg(resultFile);
+            shown->close();
+        }
+        check(QStringLiteral("result window shows the full-resolution picture"), ok,
+              detail);
+    }
 
     const QString text = lines.join(QLatin1Char('\n'));
     qInfo().noquote() << text;

@@ -65,6 +65,18 @@ bool postWheel(quintptr window, const CaptureRegion& region, int notches);
 // back. Temporary by construction - it never grabs or blocks anything.
 bool sendWheelWithInput(const CaptureRegion& region, int notches);
 
+// Is Esc down right now? Polled, not hooked, and that is on purpose: the control bar
+// and the region frame are created without activation so the wheel keeps going to the
+// window being captured, which also means no key event ever reaches this process. A
+// low level keyboard hook would answer the same question at the price of a global hook
+// that can stall the whole desktop if this process hiccups; a poll on the capture
+// timer costs one call per frame and is wrong for at most one tick.
+//
+// Rising edge only: the caller finishes its capture on the first true, and a key held
+// down (or a session started while it is held) must not finish the next one too. Call
+// it once at session start to swallow a key that was already down.
+bool escapePressed();
+
 // Keeps a window out of screen captures (Windows 10 2004+). Used for the control
 // bar, the preview and the region frame so they can never appear in the stitched
 // picture even when they have to sit on top of the region.

@@ -6,6 +6,7 @@
 #include "ai/ailogging.h"
 #include "scroll/scrollcapturer.h"
 #include "scroll/scrollsession.h"
+#include "scroll/scrolltheme.h"
 
 #include <QApplication>
 #include <QDir>
@@ -27,6 +28,11 @@
 #include <QVBoxLayout>
 #include <QVector>
 #include <QWidget>
+
+#ifdef Q_OS_WIN
+#define NOMINMAX
+#include <windows.h>
+#endif
 
 #include <algorithm>
 
@@ -730,10 +736,22 @@ void runPlainScrolling(Harness& harness,
                     .arg(report.lastBand)
                     .arg(covered)
                     .arg(rig.contentHeight / kBandLogical));
+    // The frame around the region is the user's accent colour, which is whatever their
+    // theme says - so the sentinel is read from the same place the frame is painted
+    // from, not hardcoded. (If the accent happens to be the fixture's own ink the
+    // check cannot tell them apart; that is reported instead of pretended.)
+    const QColor ring = ringColor();
+    const int ringPixels = countExactColor(outcome.image, ring);
+    const bool ringAmbiguous = ring.red() > 245 && ring.green() > 245 &&
+                               ring.blue() > 245;
     harness.check(tag + QStringLiteral(" no window leaked into the picture"),
-                  countExactColor(outcome.image, QColor(64, 150, 255)) == 0,
-                  QStringLiteral("ring-blue pixels=%1")
-                    .arg(countExactColor(outcome.image, QColor(64, 150, 255))));
+                  ringPixels == 0 || ringAmbiguous,
+                  QStringLiteral("accent %1: %2 pixels in the picture%3")
+                    .arg(ring.name())
+                    .arg(ringPixels)
+                    .arg(ringAmbiguous ? QStringLiteral(" (accent is white, "
+                                                        "inconclusive)")
+                                       : QString()));
     if (autoMode) {
         // Reaching the bottom has to be reported as the bottom, not as a silent
         // stop and not as "the target ignored us".
@@ -1016,6 +1034,105 @@ void runStickyTopBar(Harness& harness, const QRect& screen, qreal dpr)
 
 
 // taking the input" instead of pretending it reached the bottom.
+// Esc ends the capture and keeps what has been stitched.
+//
+// A real key press, not a method call: the session's windows are created without
+// activation (so the wheel keeps reaching the window being captured), which means no
+// key event ever arrives as a Qt event - the key is polled with GetAsyncKeyState
+// instead. If that polling were wrong, or the state machine ignored it, the session
+// would simply keep running until the guard timer fired and this would fail.
+void runEscape(Harness& harness, const QRect& screen)
+{
+    const QString tag = QStringLiteral("manual / escape finishes");
+    Rig rig = buildRig(screen, 2000, false, true);
+    CaptureRegion region;
+    QString error;
+    const QRect client =
+      QRect(rig.window->mapToGlobal(QPoint(0, 0)), rig.window->size())
+        .adjusted(2, 2, -2, -2);
+    if (!resolveRegion(client, &region, &error)) {
+        harness.check(tag + QStringLiteral(" region"), false, error);
+        rig.destroy();
+        return;
+    }
+    settle(300);
+    ScrollSession::Startup startup;
+    startup.logicalRect = region.logical;
+    startup.firstFrame = grabRegion(region);
+    startup.origin = QStringLiteral("e2e");
+    ScrollSession* session = ScrollSession::start(startup);
+    if (session == nullptr) {
+        harness.check(tag + QStringLiteral(" start"), false,
+                      QStringLiteral("session refused the region"));
+        rig.destroy();
+        return;
+    }
+    const quintptr target = scrollTargetAt(region, false);
+
+    QEventLoop loop;
+    QStringList notices;
+    QObject::connect(session, &ScrollSession::noticeChanged, &loop,
+                     [&](const QString& text) { notices << text; });
+    QTimer pump;
+    pump.setInterval(600);
+    int steps = 0;
+    QObject::connect(&pump, &QTimer::timeout, &loop, [&]() {
+        if (steps < 3) {
+            postWheel(target, region, 3);
+            ++steps;
+            return;
+        }
+        pump.stop();
+        // Let the last step land, then press the key the way a user would.
+        QTimer::singleShot(700, &loop, []() {
+#ifdef Q_OS_WIN
+            keybd_event(VK_ESCAPE, 0, 0, 0);
+            QTimer::singleShot(150, []() {
+                keybd_event(VK_ESCAPE, 0, KEYEVENTF_KEYUP, 0);
+            });
+#endif
+        });
+    });
+    pump.start();
+    // Safety net: with a broken Esc poll the session would run for ever.
+    QTimer::singleShot(30000, &loop, &QEventLoop::quit);
+
+    bool finished = false;
+    bool cancelled = false;
+    QImage image;
+    QObject::connect(session, &ScrollSession::finished, &loop,
+                     [&](const QImage& result) {
+                         image = result;
+                         finished = true;
+                         loop.quit();
+                     });
+    QObject::connect(session, &ScrollSession::cancelled, &loop, [&]() {
+        cancelled = true;
+        loop.quit();
+    });
+    loop.exec();
+    pump.stop();
+
+    harness.check(tag + QStringLiteral(" finished, not cancelled"),
+                  finished && !cancelled,
+                  QStringLiteral("finished=%1 cancelled=%2")
+                    .arg(finished)
+                    .arg(cancelled));
+    harness.check(tag + QStringLiteral(" kept what was captured"),
+                  !image.isNull() &&
+                    image.height() > region.physical.height() + 200,
+                  QStringLiteral("%1 rows, viewport %2")
+                    .arg(image.height())
+                    .arg(region.physical.height()));
+    harness.check(tag + QStringLiteral(" said why it stopped"),
+                  notices.join(QStringLiteral(" | ")).contains(QStringLiteral("Esc")),
+                  notices.isEmpty() ? QStringLiteral("no notices")
+                                    : notices.mid(qMax(0, notices.size() - 2))
+                                        .join(QStringLiteral(" | ")));
+    closeResultWindows();
+    rig.destroy();
+}
+
 void runNoScroll(Harness& harness, const QRect& screen)
 {
     const QString tag = QStringLiteral("auto / unscrollable target");
@@ -1412,6 +1529,9 @@ int runScrollE2E()
     }
     if (wanted("cancel")) {
         runCancel(harness, screen->geometry());
+    }
+    if (wanted("escape")) {
+        runEscape(harness, screen->geometry());
     }
 
     harness.log << QStringLiteral("== %1 failure(s)").arg(harness.failures);

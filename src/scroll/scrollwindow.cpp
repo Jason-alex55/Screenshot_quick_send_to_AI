@@ -5,6 +5,8 @@
 
 #include "ai/ailogging.h"
 #include "core/flameshotdaemon.h"
+#include "scrolltheme.h"
+#include "scrollzoomview.h"
 
 #include <QApplication>
 #include <QCloseEvent>
@@ -16,6 +18,7 @@
 #include <QPainter>
 #include <QPushButton>
 #include <QScreen>
+#include <QShortcut>
 #include <QSpinBox>
 #include <QStandardPaths>
 #include <QTimer>
@@ -26,30 +29,13 @@ namespace scroll {
 
 namespace {
 
+// The preview box: the whole picture, scaled into this rectangle. Fixed size on
+// purpose - the bar must not grow an inch every time the capture does, and the shape
+// inside is what tells the user how long the thing is getting.
 constexpr int kPreviewWidth = 240;
-constexpr int kPreviewMaxHeight = 300;
+constexpr int kPreviewBoxHeight = 240;
 constexpr int kBarWidth = 268;
 constexpr int kGap = 10;
-
-QString stylesheet()
-{
-    return QStringLiteral(
-      "QWidget#scrollBar { background: rgba(28, 30, 34, 238); border-radius: 10px; }"
-      "QLabel { color: #e8eaee; font-size: 12px; }"
-      "QLabel#scrollTitle { font-weight: 600; font-size: 13px; color: #ffffff; }"
-      "QLabel#scrollStatus { color: #b8bdc7; }"
-      "QLabel#scrollCaption { color: #8f95a1; font-size: 11px; }"
-      "QPushButton { color: #e8eaee; background: rgba(255, 255, 255, 26);"
-      "  border: 1px solid rgba(255, 255, 255, 40); border-radius: 5px;"
-      "  padding: 4px 10px; font-size: 12px; }"
-      "QPushButton:hover { background: rgba(255, 255, 255, 48); }"
-      "QPushButton:checked { background: rgba(64, 150, 255, 170);"
-      "  border-color: rgba(64, 150, 255, 220); }"
-      "QSpinBox { color: #e8eaee; background: rgba(0, 0, 0, 90);"
-      "  border: 1px solid rgba(255, 255, 255, 40); border-radius: 4px;"
-      "  padding: 1px 2px; font-size: 11px; }"
-      "QLabel#scrollPreviewFrame { background: #16181c; border-radius: 6px; }");
-}
 
 } // namespace
 
@@ -150,14 +136,15 @@ void ScrollWindow::buildUi()
 
     auto* previewFrame = new QLabel(bar);
     previewFrame->setObjectName(QStringLiteral("scrollPreviewFrame"));
-    previewFrame->setMinimumSize(kPreviewWidth, 120);
-    previewFrame->setMaximumHeight(kPreviewMaxHeight);
+    previewFrame->setFixedSize(kPreviewWidth, kPreviewBoxHeight);
     previewFrame->setAlignment(Qt::AlignCenter);
     auto* previewLayout = new QVBoxLayout(previewFrame);
     previewLayout->setContentsMargins(6, 6, 6, 6);
     m_preview = new QLabel(previewFrame);
     m_preview->setAlignment(Qt::AlignCenter);
-    m_preview->setMinimumSize(1, 1);
+    // Fixed, so the pixmap inside is centred instead of dragging the bar around while
+    // the picture grows.
+    m_preview->setFixedSize(kPreviewWidth - 12, kPreviewBoxHeight - 12);
     previewLayout->addWidget(m_preview);
     layout->addWidget(previewFrame);
 
@@ -166,7 +153,7 @@ void ScrollWindow::buildUi()
     layout->addWidget(m_previewCaption);
 
     setFixedWidth(kBarWidth);
-    setStyleSheet(stylesheet());
+    setStyleSheet(barStylesheet());
 
     connect(m_manualButton, &QPushButton::clicked, this, [this]() {
         emit modeRequested(0);
@@ -346,25 +333,27 @@ void ScrollWindow::setPreview(const QImage& longImage, int totalRows)
         m_previewCaption->setText(tr("尚无内容"));
         return;
     }
-    // The preview is a *separate downscaled copy*; the stitched image is never
-    // touched by it. Fast transformation on purpose: this runs four times a
-    // second on an image that can be 20,000 rows tall.
-    const QImage scaled = longImage.scaledToWidth(
-      kPreviewWidth - 12, Qt::FastTransformation);
-    QImage shown = scaled;
-    if (scaled.height() > kPreviewMaxHeight - 12) {
-        // Show the most recent part: that is what the user is watching grow.
-        shown = scaled.copy(0,
-                            scaled.height() - (kPreviewMaxHeight - 12),
-                            scaled.width(),
-                            kPreviewMaxHeight - 12);
-    }
+    // The *whole* picture, scaled to fit the box - not the last screenful cropped out
+    // of it. A crop always looks the same, so the preview said nothing about how far
+    // the capture had gone; fitted, a short shot fills the box and a 20,000 row one
+    // becomes a thin strip while the box keeps its height. That is the growth curve,
+    // at a glance, for the price of one nearest-neighbour resample of the output.
+    const QSize box(kPreviewWidth - 12, kPreviewBoxHeight - 12);
+    const QSize target = fittedSize(longImage.size(), box);
+    const QImage shown =
+      longImage.scaled(target, Qt::IgnoreAspectRatio, Qt::FastTransformation);
     m_preview->setPixmap(QPixmap::fromImage(shown));
-    m_previewCaption->setText(
-      tr("已拼接 %1 行 · %2 × %3 px")
-        .arg(totalRows)
-        .arg(longImage.width())
-        .arg(totalRows));
+
+    const qreal width = qMax(1, longImage.width());
+    const qreal height = qMax(1, longImage.height());
+    const QString shape = height >= width
+                            ? tr("高:宽 1:%1").arg(height / width, 0, 'f', 1)
+                            : tr("宽:高 1:%1").arg(width / height, 0, 'f', 1);
+    m_previewCaption->setText(tr("已拼接 %1 行 · %2 × %3 px · %4")
+                                .arg(totalRows)
+                                .arg(longImage.width())
+                                .arg(totalRows)
+                                .arg(shape));
 }
 
 void ScrollWindow::setIgnoreBands(int top, int bottom)
@@ -423,7 +412,11 @@ void ScrollRegionRing::paintEvent(QPaintEvent* event)
     Q_UNUSED(event)
     QPainter painter(this);
     painter.setRenderHint(QPainter::Antialiasing, false);
-    painter.fillRect(rect(), QColor(64, 150, 255, 200));
+    // The user's accent colour, so the frame around the region matches the rest of the
+    // interface instead of being a private blue.
+    QColor ring = ringColor();
+    ring.setAlpha(200);
+    painter.fillRect(rect(), ring);
     painter.end();
 }
 
@@ -436,22 +429,6 @@ void showScrollResult(const QImage& longImage)
     if (longImage.isNull()) {
         return;
     }
-    auto* window = new QWidget(nullptr,
-                               Qt::Window | Qt::WindowTitleHint |
-                                 Qt::WindowCloseButtonHint);
-    window->setAttribute(Qt::WA_DeleteOnClose);
-    window->setWindowTitle(QObject::tr("长截图结果"));
-    window->setStyleSheet(QStringLiteral(
-      "QWidget { background: #1c1e22; color: #e8eaee; }"
-      "QPushButton { color: #e8eaee; background: rgba(255, 255, 255, 26);"
-      "  border: 1px solid rgba(255, 255, 255, 40); border-radius: 5px;"
-      "  padding: 5px 12px; }"
-      "QPushButton:hover { background: rgba(255, 255, 255, 48); }"));
-
-    auto* layout = new QVBoxLayout(window);
-    layout->setContentsMargins(12, 12, 12, 12);
-    layout->setSpacing(8);
-
     QScreen* screen = QGuiApplication::screenAt(QCursor::pos());
     if (screen == nullptr) {
         screen = QGuiApplication::primaryScreen();
@@ -459,22 +436,53 @@ void showScrollResult(const QImage& longImage)
     const QRect area =
       screen != nullptr ? screen->availableGeometry() : QRect(0, 0, 1280, 720);
 
-    auto* view = new QLabel(window);
-    view->setAlignment(Qt::AlignCenter);
-    view->setMinimumSize(320, 240);
-    const QImage shown = longImage.scaled(
-      QSize(int(area.width() * 0.55), int(area.height() * 0.62)),
-      Qt::KeepAspectRatio,
-      Qt::SmoothTransformation);
-    view->setPixmap(QPixmap::fromImage(shown));
+    auto* window = new QWidget(nullptr,
+                               Qt::Window | Qt::WindowTitleHint |
+                                 Qt::WindowCloseButtonHint);
+    window->setObjectName(QStringLiteral("scrollResult"));
+    window->setAttribute(Qt::WA_DeleteOnClose);
+    window->setWindowTitle(QObject::tr("长截图结果"));
+    window->setStyleSheet(resultStylesheet());
+
+    auto* layout = new QVBoxLayout(window);
+    layout->setContentsMargins(12, 12, 12, 12);
+    layout->setSpacing(8);
+
+    // The picture itself: full resolution, zoomable, draggable. A 600 x 12,000 shot
+    // shown as one scaled pixmap (what this window used to do) cannot be read at all.
+    auto* view = new ZoomView(window);
+    view->setImage(longImage);
     layout->addWidget(view, 1);
 
-    auto* caption = new QLabel(
-      QObject::tr("长图 %1 × %2 px")
-        .arg(longImage.width())
-        .arg(longImage.height()),
-      window);
-    layout->addWidget(caption);
+    auto* tools = new QHBoxLayout();
+    tools->setContentsMargins(0, 0, 0, 0);
+    tools->setSpacing(6);
+    auto* fitButton = new QPushButton(QObject::tr("适应窗口"), window);
+    auto* oneButton = new QPushButton(QObject::tr("1:1"), window);
+    auto* outButton = new QPushButton(QObject::tr("－"), window);
+    auto* inButton = new QPushButton(QObject::tr("＋"), window);
+    outButton->setFixedWidth(34);
+    inButton->setFixedWidth(34);
+    fitButton->setToolTip(QObject::tr("整张长图装进窗口（双击图片也行）"));
+    oneButton->setToolTip(QObject::tr("按原始像素显示，按住图片拖动查看"));
+    outButton->setToolTip(QObject::tr("缩小（滚轮也行）"));
+    inButton->setToolTip(QObject::tr("放大（滚轮也行）"));
+    auto* zoomLabel = new QLabel(window);
+    zoomLabel->setObjectName(QStringLiteral("scrollCaption"));
+    auto* sizeLabel =
+      new QLabel(QObject::tr("长图 %1 × %2 px")
+                   .arg(longImage.width())
+                   .arg(longImage.height()),
+                 window);
+    sizeLabel->setObjectName(QStringLiteral("scrollCaption"));
+    tools->addWidget(fitButton);
+    tools->addWidget(oneButton);
+    tools->addWidget(outButton);
+    tools->addWidget(inButton);
+    tools->addWidget(zoomLabel);
+    tools->addStretch(1);
+    tools->addWidget(sizeLabel);
+    layout->addLayout(tools);
 
     auto* buttons = new QHBoxLayout();
     buttons->setContentsMargins(0, 0, 0, 0);
@@ -487,10 +495,31 @@ void showScrollResult(const QImage& longImage)
     buttons->addWidget(closeButton);
     layout->addLayout(buttons);
 
-    QObject::connect(copyButton, &QPushButton::clicked, window, [longImage]() {
-        FlameshotDaemon::copyToClipboard(QPixmap::fromImage(longImage));
-        AiLog::info(QStringLiteral("scroll: result copied to clipboard"));
-    });
+    const auto refreshZoom = [view, zoomLabel, fitButton]() {
+        zoomLabel->setText(QObject::tr("%1%").arg(qRound(view->zoom() * 100.0)));
+        fitButton->setEnabled(!view->fitted());
+    };
+    QObject::connect(view,
+                     &ZoomView::zoomChanged,
+                     window,
+                     [refreshZoom](qreal, bool) { refreshZoom(); });
+    QObject::connect(fitButton, &QPushButton::clicked, view, &ZoomView::fitToWindow);
+    QObject::connect(oneButton, &QPushButton::clicked, view, &ZoomView::actualSize);
+    QObject::connect(outButton, &QPushButton::clicked, view, &ZoomView::zoomOut);
+    QObject::connect(inButton, &QPushButton::clicked, view, &ZoomView::zoomIn);
+
+    QObject::connect(copyButton,
+                     &QPushButton::clicked,
+                     window,
+                     [longImage, view]() {
+                         FlameshotDaemon::copyToClipboard(QPixmap::fromImage(longImage));
+                         AiLog::info(QStringLiteral("scroll: result copied to clipboard"));
+                         // Copying is silent by nature - the clipboard has no visible
+                         // effect, so without this the button looks broken.
+                         view->showBadge(QObject::tr("已复制到剪贴板  %1 × %2 px")
+                                           .arg(longImage.width())
+                                           .arg(longImage.height()));
+                     });
     QObject::connect(saveButton, &QPushButton::clicked, window, [longImage, window]() {
         const QString pictures =
           QStandardPaths::writableLocation(QStandardPaths::PicturesLocation);
@@ -510,14 +539,28 @@ void showScrollResult(const QImage& longImage)
         }
     });
     QObject::connect(closeButton, &QPushButton::clicked, window, &QWidget::close);
+    // Escape closes the result, like every other window in the application.
+    auto* escape = new QShortcut(QKeySequence(Qt::Key_Escape), window);
+    QObject::connect(escape, &QShortcut::activated, window, &QWidget::close);
 
-    window->resize(shown.width() + 24, shown.height() + 96);
-    if (screen != nullptr) {
-        window->move(area.center() - QPoint(window->width() / 2,
-                                            window->height() / 2));
-    }
+    // Start at a size that shows a normal screenshot at 1:1 and a very long one at a
+    // readable fraction; fitToWindow() (queued, after the layout has run) decides the
+    // rest.
+    const QSize wanted = longImage.size().scaled(
+      QSize(int(area.width() * 0.70), int(area.height() * 0.66)),
+      Qt::KeepAspectRatio);
+    // Narrow on purpose for very tall captures: the picture is fitted, so a wide window
+    // would only add empty background on both sides of a thin strip.
+    window->resize(qBound(360, wanted.width() + 24, qMax(360, area.width() - 40)),
+                   qBound(340, wanted.height() + 128, qMax(340, area.height() - 40)));
+    window->move(area.center() - QPoint(window->width() / 2, window->height() / 2));
     window->show();
     window->raise();
+    window->activateWindow();
+    QTimer::singleShot(0, view, [view, refreshZoom]() {
+        view->fitToWindow();
+        refreshZoom();
+    });
 }
 
 } // namespace scroll

@@ -358,6 +358,27 @@ bool postWheel(quintptr window, const CaptureRegion& region, int notches)
 #endif
 }
 
+bool escapePressed()
+{
+#ifdef Q_OS_WIN
+    static bool wasDown = false;
+    const SHORT state = ::GetAsyncKeyState(VK_ESCAPE);
+    const bool down = (state & 0x8000) != 0;
+    // The low bit is "pressed after the previous call" - and that, not the current
+    // state, is what makes this reliable. GetAsyncKeyState is a snapshot: a tap of
+    // 120 ms is invisible to a poll that happens to be skipped because the GUI thread
+    // was busy composing a 20,000 row result. Measured here: the e2e missed the key in
+    // 2 of 3 full runs with the snapshot alone. The low bit latches the press until it
+    // is read, so it survives the stall.
+    const bool pressedSince = (state & 0x0001) != 0;
+    const bool rising = pressedSince || (down && !wasDown);
+    wasDown = down;
+    return rising;
+#else
+    return false;
+#endif
+}
+
 bool sendWheelWithInput(const CaptureRegion& region, int notches)
 {
 #ifdef Q_OS_WIN

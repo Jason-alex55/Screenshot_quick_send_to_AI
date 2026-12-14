@@ -157,6 +157,7 @@ private:
     QTimer* m_tickTimer{ nullptr };
     QTimer* m_autoTimer{ nullptr };
     QTimer* m_previewTimer{ nullptr };
+    QTimer* m_escapeTimer{ nullptr };
 
     State m_state{ State::Idle };
     Mode m_mode{ Mode::Manual };
