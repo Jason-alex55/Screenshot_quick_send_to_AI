@@ -355,7 +355,8 @@ struct Rig
 Rig buildRig(const QRect& screenLogical,
              int contentHeight,
              bool stickyBar,
-             bool useScrollBar)
+             bool useScrollBar,
+             bool barAtTop = false)
 {
     Rig rig;
     rig.contentHeight = contentHeight;
@@ -398,9 +399,24 @@ Rig buildRig(const QRect& screenLogical,
         palette.setColor(QPalette::Window, kBarColor);
         bar->setPalette(palette);
         bar->setGeometry(0,
-                         area->viewport()->height() - kBarLogical,
+                         barAtTop ? 0 : area->viewport()->height() - kBarLogical,
                          area->viewport()->width(),
                          kBarLogical);
+        // A bar holds something. Without a mark inside it, the bar is a uniform strip
+        // and is indistinguishable from a blank margin of page background - which the
+        // detector must not cut. So the fixture gets a title-like block, kept on the
+        // left third: the middle column has to stay pure bar colour, because that is
+        // where the result is inspected for bar pixels.
+        auto* title = new QWidget(bar);
+        title->setAutoFillBackground(true);
+        QPalette titlePalette = title->palette();
+        titlePalette.setColor(QPalette::Window, Qt::white);
+        title->setPalette(titlePalette);
+        title->setGeometry(12,
+                           kBarLogical / 3,
+                           qMax(24, area->viewport()->width() / 4),
+                           kBarLogical / 4);
+        title->show();
         bar->raise();
         bar->show();
         rig.bar = bar;
@@ -833,7 +849,159 @@ void runStickyBar(Harness& harness, const QRect& screen, qreal dpr)
     rig.destroy();
 }
 
-// A target that cannot scroll at all: auto mode must say "the target is not
+// A target that cannot scroll at all: auto mode must say "the target is not// A fixed bar at the top of the viewport, scrolled down and then back up.
+//
+// This is the shape that broke: appends never touch a top bar (it sits in the
+// overlap), so the picture simply kept the first frame's copy of it at its top. As
+// soon as an upward step prepended content above that copy, the toolbar was no longer
+// at the edge - it sat in the middle of the long picture, with the rows it had been
+// covering missing underneath it. The bar has to be cut out of the picture the moment
+// it is recognised, the placement's anchor corrected by the same amount, and every
+// later frame skipped by the same number of rows at the top.
+void runStickyTopBar(Harness& harness, const QRect& screen, qreal dpr)
+{
+    const QString tag = QStringLiteral("manual / fixed top bar");
+    Rig rig = buildRig(screen, 3000, true, true, true);
+    CaptureRegion region;
+    QString error;
+    const QRect client =
+      QRect(rig.window->mapToGlobal(QPoint(0, 0)), rig.window->size())
+        .adjusted(2, 2, -2, -2);
+    if (!resolveRegion(client, &region, &error)) {
+        harness.check(tag + QStringLiteral(" region"), false, error);
+        rig.destroy();
+        return;
+    }
+    // Start in the middle of the page: the picture has to grow in both directions,
+    // which is the only way to see where the bar ended up.
+    const int startPixels = 1200;
+    rig.area->verticalScrollBar()->setValue(startPixels);
+    QApplication::processEvents();
+    settle(400);
+    reportRegion(harness, region);
+    const quintptr onTop = scrollTargetAt(region, false);
+    const quintptr ours = static_cast<quintptr>(rig.window->winId());
+    if (onTop != ours) {
+        harness.check(tag + QStringLiteral(" target is on screen"), false,
+                      QStringLiteral("the region is covered by another window "
+                                     "(hwnd %1, ours %2)")
+                        .arg(onTop)
+                        .arg(ours));
+        rig.destroy();
+        return;
+    }
+
+    ScrollSession::Startup startup;
+    startup.logicalRect = region.logical;
+    startup.firstFrame = grabRegion(region);
+    startup.origin = QStringLiteral("e2e");
+    ScrollSession* session = ScrollSession::start(startup);
+    if (session == nullptr) {
+        harness.check(tag + QStringLiteral(" start"), false,
+                      QStringLiteral("session refused the region"));
+        rig.destroy();
+        return;
+    }
+    const int startRows = session->rows();
+    const quintptr target = scrollTargetAt(region, false);
+
+    QEventLoop loop;
+    QStringList notices;
+    QObject::connect(session, &ScrollSession::noticeChanged, &loop,
+                     [&](const QString& text) { notices << text; });
+    QTimer pump;
+    pump.setInterval(600);
+    int steps = 0;
+    const int downSteps = 4;
+    const int upSteps = 8;
+    QObject::connect(&pump, &QTimer::timeout, &loop, [&]() {
+        if (steps < downSteps) {
+            postWheel(target, region, 3);
+            ++steps;
+            return;
+        }
+        if (steps < downSteps + upSteps) {
+            postWheel(target, region, -3);
+            ++steps;
+            return;
+        }
+        pump.stop();
+        QTimer::singleShot(1500, &loop, [&]() { session->requestFinish(); });
+    });
+    pump.start();
+    QTimer::singleShot(90000, &loop, &QEventLoop::quit);
+    bool finished = false;
+    QImage image;
+    QObject::connect(session, &ScrollSession::finished, &loop,
+                     [&](const QImage& result) {
+                         image = result;
+                         finished = true;
+                         loop.quit();
+                     });
+    QObject::connect(session, &ScrollSession::cancelled, &loop, [&]() {
+        loop.quit();
+    });
+    loop.exec();
+    pump.stop();
+
+    const int bandPixels = qRound(kBandLogical * dpr);
+    const int barPixels = qRound(kBarLogical * dpr);
+    const StitchReport report = analyse(image, bandPixels, maxBandOf(rig));
+    const int startBand = startPixels / kBandLogical;
+    const int barPixelsInImage =
+      countExactColor(image, QColor(kBarColor.red(), kBarColor.green(),
+                                    kBarColor.blue()));
+
+    harness.check(tag + QStringLiteral(" finished"), finished,
+                  QStringLiteral("rows=%1").arg(image.height()));
+    harness.check(tag + QStringLiteral(" bar never in the picture"),
+                  !image.isNull() && barPixelsInImage == 0,
+                  QStringLiteral("bar pixels=%1 ranges=%2")
+                    .arg(barPixelsInImage)
+                    .arg(barRanges(image, bandPixels).size()));
+    // The order test is what catches the missing rows: it walks the band indices of
+    // one column and allows unknown rows (a bar, a caret, a seam) but not a jump. A
+    // toolbar spliced in where it does not belong shows up as either bar pixels (the
+    // copy is still there) or a jump in the indices (the rows under it were lost).
+    harness.check(tag + QStringLiteral(" nothing lost, nothing duplicated"),
+                  report.orderOk && report.repeats == 0 && report.lengthOk,
+                  QStringLiteral("bands=%1 repeats=%2 worstDeviation=%3 %4")
+                    .arg(report.bands)
+                    .arg(report.repeats)
+                    .arg(report.worstDeviation)
+                    .arg(report.detail));
+    harness.check(tag + QStringLiteral(" grew downwards"),
+                  report.lastBand >= startBand + 40,
+                  QStringLiteral("last band %1, started at %2")
+                    .arg(report.lastBand)
+                    .arg(startBand));
+    harness.check(tag + QStringLiteral(" grew upwards past the first frame"),
+                  report.firstBand >= 0 && report.firstBand <= startBand - 40,
+                  QStringLiteral("first band %1, started at %2")
+                    .arg(report.firstBand)
+                    .arg(startBand));
+    harness.check(tag + QStringLiteral(" the bar was reported, not silently cut"),
+                  notices.join(QStringLiteral(" | ")).contains(QStringLiteral("顶栏")),
+                  notices.isEmpty() ? QStringLiteral("no notices")
+                                    : notices.join(QStringLiteral(" | ")));
+    harness.note(QStringLiteral("first frame was %1 rows, result %2; notices: %3")
+                   .arg(startRows)
+                   .arg(image.height())
+                   .arg(notices.isEmpty()
+                          ? QStringLiteral("(none)")
+                          : notices.mid(qMax(0, notices.size() - 3))
+                              .join(QStringLiteral(" | "))));
+    if (!image.isNull()) {
+        const QString file =
+          QDir::tempPath() + QStringLiteral("/aishot-scroll-e2e-topbar.png");
+        image.save(file);
+        harness.note(QStringLiteral("saved %1").arg(file));
+    }
+    closeResultWindows();
+    rig.destroy();
+}
+
+
 // taking the input" instead of pretending it reached the bottom.
 void runNoScroll(Harness& harness, const QRect& screen)
 {
@@ -1216,6 +1384,9 @@ int runScrollE2E()
     }
     if (wanted("sticky")) {
         runStickyBar(harness, screen->geometry(), dpr);
+    }
+    if (wanted("topbar")) {
+        runStickyTopBar(harness, screen->geometry(), dpr);
     }
     if (wanted("noscroll")) {
         runNoScroll(harness, screen->geometry());

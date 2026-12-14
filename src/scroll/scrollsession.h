@@ -129,8 +129,10 @@ private:
     void armTick();
     // Reads the fixed bars out of the pair of grabs that surround the frame being
     // placed: the only pair in which "identical at the same screen position while
-    // the content moved" means something.
-    void adoptBands(const QImage& frame);
+    // the content moved" means something. Returns how many rows it cut from the top
+    // of the picture, which the caller has to subtract from the anchor it is about
+    // to use - the placement was computed against the picture as it was.
+    int adoptBands(const QImage& frame);
     MatchParams matcherParams() const;
     void scheduleAutoScroll(int delayMs);
     void postScrollStep();
@@ -164,6 +166,7 @@ private:
     int m_ignoreBottom{ 0 };
     bool m_bandsDetected{ false };
     int m_appendsDone{ 0 };
+    int m_prependsDone{ 0 };
     int m_bandAttempts{ 0 };
     int m_idleTicks{ 0 };
     qint64 m_memoryBudget{ 320LL * 1024 * 1024 };

@@ -404,8 +404,17 @@ void ScrollSession::setIgnoreBands(int top, int bottom)
     m_ignoreTop = qBound(0, top, maxTop);
     m_ignoreBottom = qBound(0, bottom, maxBottom);
     m_bandsDetected = true; // a manual range wins over the automatic guess
-    if (m_ignoreBottom > 0 && m_appendsDone == 0 && m_canvas != nullptr) {
-        m_canvas->trimBottom(m_ignoreBottom);
+    if (m_canvas != nullptr) {
+        // Same two rules as the automatic path: a bar can only be cut out of the
+        // picture while the picture has nothing above/below it that came from a
+        // frame which already had the bar skipped.
+        if (m_ignoreTop > 0 && m_prependsDone == 0) {
+            m_canvas->trimTop(m_ignoreTop);
+            m_hasAnchor = false; // the hint is in the coordinates of the old picture
+        }
+        if (m_ignoreBottom > 0 && m_appendsDone == 0) {
+            m_canvas->trimBottom(m_ignoreBottom);
+        }
     }
     AiLog::info(QStringLiteral("scroll: ignore top=%1 bottom=%2")
                   .arg(m_ignoreTop)
@@ -487,49 +496,79 @@ void ScrollSession::onTick()
                     this));
 }
 
-void ScrollSession::adoptBands(const QImage& frame)
+int ScrollSession::adoptBands(const QImage& frame)
 {
     if (m_bandsDetected || m_reference.isNull()) {
-        return;
-    }
-    if (m_appendsDone > 0) {
-        // Too late to be useful: the first frame's bar is already inside the picture,
-        // and trimming the bottom now would delete real content instead.
-        m_bandsDetected = true;
-        return;
+        return 0;
     }
     if (++m_bandAttempts > kBandAttempts) {
         m_bandsDetected = true; // stop looking; nothing sticky in this page
-        return;
+        return 0;
     }
     const FixedBands bands = detectFixedBands(m_reference, frame, matcherParams());
     if (!bands.any()) {
         // A pair taken mid-scroll can hide a bar behind a half painted frame, so
         // "nothing found" is not a verdict - the next pair may be clean.
-        return;
+        return 0;
     }
     m_bandsDetected = true;
-    m_ignoreTop = qBound(0, bands.top, m_region.physical.height() / 3);
-    m_ignoreBottom = qBound(0, bands.bottom, m_region.physical.height() / 3);
-    // The first frame was grabbed before anybody knew there was a bar in it, so its
-    // bar rows sit at the bottom of the picture pretending to be content. Every seam
-    // after this one is placed against the picture's *content* height - leave them in
-    // and the whole stitched image is out by one bar height from the first seam on.
-    if (m_ignoreBottom > 0 && m_appendsDone == 0 && m_canvas != nullptr) {
+    const int top = qBound(0, bands.top, m_region.physical.height() / 3);
+    const int bottom = qBound(0, bands.bottom, m_region.physical.height() / 3);
+
+    // Both bars are cut out of the *first* frame, and both cuts are only legitimate
+    // while nothing has been added in that direction: once a frame has been appended
+    // with its own bottom bar skipped, the rows in the picture below the seam belong
+    // to the content and cutting them would delete content instead.
+    // AISHOT_SCROLL_KEEP_BAR keeps the bars in the picture on purpose: it is the
+    // control for "does the test actually bite", and the quickest way to tell a
+    // detection problem from a trimming one when a real page misbehaves.
+    const bool keepBars = qEnvironmentVariableIsSet("AISHOT_SCROLL_KEEP_BAR");
+    int trimmedTop = 0;
+    if (top > 0) {
+        m_ignoreTop = top;
+        if (m_prependsDone == 0 && m_canvas != nullptr && !keepBars) {
+            trimmedTop = m_canvas->trimTop(top);
+            AiLog::info(QStringLiteral("scroll: first frame trimmed %1 rows at the "
+                                      "top")
+                          .arg(trimmedTop));
+        } else if (!keepBars) {
+            // Still worth having: the bar is not in the picture's first frame any
+            // more, but every upward step would otherwise prepend a copy of it.
+            AiLog::info(QStringLiteral("scroll: top bar %1 rows adopted late (not "
+                                      "cut from the picture)")
+                          .arg(top));
+        }
+    }
+    if (bottom > 0 && m_appendsDone == 0 && m_canvas != nullptr && !keepBars) {
+        m_ignoreBottom = bottom;
+        // The first frame was grabbed before anybody knew there was a bar in it, so
+        // its bar rows sit at the bottom of the picture pretending to be content.
+        // Every seam after this one is placed against the picture's *content* height
+        // - leave them in and the whole stitched image is out by one bar height from
+        // the first seam on.
         const int dropped = m_canvas->trimBottom(m_ignoreBottom);
         AiLog::info(QStringLiteral("scroll: first frame trimmed by %1 rows")
                       .arg(dropped));
+    } else if (bottom > 0) {
+        // Too late to be useful, and adopting it now would put a hole of exactly
+        // that height into the picture.
+        AiLog::info(QStringLiteral("scroll: bottom bar %1 rows seen too late to cut")
+                      .arg(bottom));
     }
+
     if (m_window != nullptr) {
         m_window->setIgnoreBands(m_ignoreTop, m_ignoreBottom);
     }
-    setNotice(QObject::tr("检测到固定顶栏 %1 行、底栏 %2 行，拼接时已跳过；"
-                          "可在控制条上调整")
-                .arg(m_ignoreTop)
-                .arg(m_ignoreBottom));
+    if (m_ignoreTop > 0 || m_ignoreBottom > 0) {
+        setNotice(QObject::tr("检测到固定顶栏 %1 行、底栏 %2 行，已从长图里剔除；"
+                              "可在控制条上调整")
+                    .arg(m_ignoreTop)
+                    .arg(m_ignoreBottom));
+    }
     AiLog::info(QStringLiteral("scroll: sticky bands top=%1 bottom=%2")
                   .arg(m_ignoreTop)
                   .arg(m_ignoreBottom));
+    return trimmedTop;
 }
 
 void ScrollSession::failAndMaybeFallBack(const QString& reason)
@@ -588,8 +627,12 @@ void ScrollSession::handleMatchResult(quint64 generation,
             // Bands first, placement second: the frame that revealed the bars is the
             // same frame that must be cut without them, or the first seam already
             // carries a second copy of the toolbar.
-            adoptBands(frame);
-            const PlaceResult place = placeFrame(result.anchor,
+            const int trimmedTop = adoptBands(frame);
+            // The match was computed against the picture as it was before that
+            // trim, and cutting rows off the top moves every row index up by that
+            // much. Miss this and the first seam is placed one bar too high.
+            const int anchor = result.anchor - trimmedTop;
+            const PlaceResult place = placeFrame(anchor,
                                                  frame.height(),
                                                  m_canvas->rows(),
                                                  m_ignoreTop,
@@ -616,9 +659,14 @@ void ScrollSession::handleMatchResult(quint64 generation,
             }
             // The hint for the next frame, in the coordinates of the picture as it is
             // now: the prepended rows pushed everything below them down.
-            m_lastAnchor = result.anchor + prepended;
+            m_lastAnchor = anchor + prepended;
             m_hasAnchor = true;
-            ++m_appendsDone;
+            if (prepended > 0) {
+                ++m_prependsDone;
+            }
+            if (appended > 0) {
+                ++m_appendsDone;
+            }
             ++m_movesEverSeen;
             m_postedWithoutEffect = 0;
             m_inputFallbackUsed = false;

@@ -821,15 +821,51 @@ FixedBands detectFixedBands(const QImage& previous,
         meanB[y] = qreal(mb) / columns;
     }
 
+    // How much detail a row holds, as the mean distance of its samples from its own
+    // mean. This is what tells a toolbar apart from a blank strip of page
+    // background: both stay identical between two grabs while the content moves, but
+    // only the toolbar has anything *inside* it. Measured within the row on purpose -
+    // a row's mean colour barely moves when a title covers a tenth of the width, so
+    // a band-level colour test misses exactly the bars that matter.
+    auto rowDetail = [&](int y) {
+        const auto* row = reinterpret_cast<const QRgb*>(b.constScanLine(y));
+        qreal sum = 0;
+        for (int c = 0; c < columns; ++c) {
+            const int x = sampleX(c, columns, W);
+            const QRgb p = row[x];
+            sum += qAbs(qRed(p) - meanR[y]) + qAbs(qGreen(p) - meanG[y]) +
+                   qAbs(qBlue(p) - meanB[y]);
+        }
+        return sum / (3.0 * columns);
+    };
+
+    // The stationary run at one edge of the frame.
+    //
+    // Not "stop at the first row that moved": a toolbar can hold something live - a
+    // clock, a spinner, a caret - and one unstable row inside it would cut the bar in
+    // half, leaving the lower half of it in the picture. Short holes are therefore
+    // bridged. The run still refuses to *end* on a hole, so no moving content row is
+    // ever counted as chrome.
     const qreal tolerance = params.identicalRowTolerance;
-    int topRun = 0;
-    while (topRun < H && difference[topRun] <= tolerance) {
-        ++topRun;
-    }
-    int bottomRun = 0;
-    while (bottomRun < H && difference[H - 1 - bottomRun] <= tolerance) {
-        ++bottomRun;
-    }
+    constexpr int kHoleRows = 6;
+    auto edgeRun = [&](bool fromTop) {
+        int run = 0;
+        int hole = 0;
+        for (int i = 0; i < H; ++i) {
+            const int y = fromTop ? i : H - 1 - i;
+            if (difference[y] <= tolerance) {
+                run = i + 1;
+                hole = 0;
+                continue;
+            }
+            if (++hole > kHoleRows) {
+                break;
+            }
+        }
+        return run;
+    };
+    const int topRun = edgeRun(true);
+    const int bottomRun = edgeRun(false);
     if (topRun + bottomRun >= H) {
         // Nothing moved in this pair (or the runs meet in the middle): there is no
         // "chrome that stayed put while the content moved" to report.
@@ -837,38 +873,31 @@ FixedBands detectFixedBands(const QImage& previous,
     }
 
     const int minimum = qMax(4, H / 100);
-    const int cap = qMax(8, H / 8);
+    // A third, not an eighth. Browser chrome on a 200% display is about 160 physical
+    // rows, and an eighth of a 950 row region is 119 - the very case this is for would
+    // have been refused. Blank areas are kept out by requiring detail inside the band
+    // (see below), so the cap no longer has to do that job, and a third is also the
+    // most that can be cut without the content left too thin to place the next frame.
+    const int cap = qMax(8, H / 3);
     auto chromeLike = [&](int lo, int hi) {
         const int run = hi - lo;
         if (run < minimum || run > cap || run * 3 > H) {
             return false;
         }
-        qreal mr = 0;
-        qreal mg = 0;
-        qreal mb = 0;
+        // A bar holds something - a title, a button, a rounded input box, a shadow.
+        // That is the only thing that separates it from a blank strip of page
+        // background, and the two are otherwise indistinguishable: both are
+        // *identical at the same screen position* while the content moves, and both
+        // have a hard edge against whatever the page paints next to them. Deciding by
+        // the edge (which this used to do, and which at the top of the region was
+        // even taken as a perfect edge because there was nothing above it to compare
+        // with) would cut a page's own blank margin out of the picture - silently
+        // deleting content rows, and, worse, skipping that many rows of every frame.
+        qreal detail = 0;
         for (int y = lo; y < hi; ++y) {
-            mr += meanR[y];
-            mg += meanG[y];
-            mb += meanB[y];
+            detail = qMax(detail, rowDetail(y));
         }
-        mr /= run;
-        mg /= run;
-        mb /= run;
-        // A bar holds something (a title, a button, an input box) or sits on a hard
-        // edge against the page. A blank margin does neither, and dropping a blank
-        // margin from the picture would silently delete content rows.
-        qreal spread = 0;
-        for (int y = lo; y < hi; ++y) {
-            const qreal deviation = qAbs(meanR[y] - mr) + qAbs(meanG[y] - mg) +
-                                    qAbs(meanB[y] - mb);
-            spread = qMax(spread, deviation);
-        }
-        qreal edge = 255.0;
-        if (lo > 0) {
-            edge = qAbs(meanR[lo - 1] - mr) + qAbs(meanG[lo - 1] - mg) +
-                   qAbs(meanB[lo - 1] - mb);
-        }
-        return spread > 12.0 || edge > 16.0;
+        return detail > 6.0;
     };
 
     if (chromeLike(0, topRun)) {
@@ -1156,6 +1185,51 @@ int scrollMatcherSelfTest(QStringList* report)
                 .arg(declared.anchor)
                 .arg(declared.rowMatchRatio, 0, 'f', 3)
                 .arg(declared.residual, 0, 'f', 2));
+    }
+
+    // 9b. Browser chrome is tall: at 200% scaling a tab strip plus an address bar is
+    //     most of a sixth of a 950 row region, and an eighth-of-the-frame cap refused
+    //     exactly the case this feature exists for.
+    {
+        QImage previous = page.copy(0, 900, W, H);
+        QImage next = page.copy(0, 1200, W, H);
+        const int chrome = 160; // well past H/8 = 75
+        for (QImage* frame : { &previous, &next }) {
+            QPainter painter(frame);
+            painter.fillRect(QRect(0, 0, W, chrome), QColor(28, 34, 44));
+            painter.fillRect(QRect(10, 20, 120, 10), Qt::gray);
+            painter.fillRect(QRect(10, 80, 300, 22), QColor(64, 68, 76));
+            painter.end();
+        }
+        const FixedBands bands = detectFixedBands(previous, next);
+        check(QStringLiteral("tall browser chrome is a bar"),
+              qAbs(bands.top - chrome) <= 6,
+              QStringLiteral("top=%1 want=%2").arg(bands.top).arg(chrome));
+    }
+
+    // 9c. A bar is allowed to hold something live - a clock, a spinner, a caret. One
+    //     unstable line inside the bar must not cut it in half: the lower half would
+    //     stay in the picture, which is the whole failure this path exists to avoid.
+    {
+        QImage previous = page.copy(0, 900, W, H);
+        QImage next = page.copy(0, 1200, W, H);
+        const int stickyTop = 72;
+        for (QImage* frame : { &previous, &next }) {
+            QPainter painter(frame);
+            painter.fillRect(QRect(0, 0, W, stickyTop), QColor(32, 60, 96));
+            painter.fillRect(QRect(12, stickyTop / 2 - 4, 140, 8), Qt::white);
+            painter.end();
+        }
+        QPainter one(&previous); // the live element, in a different state per frame
+        one.fillRect(QRect(220, 30, 260, 6), QColor(250, 250, 250));
+        one.end();
+        QPainter two(&next);
+        two.fillRect(QRect(220, 30, 260, 6), QColor(20, 20, 20));
+        two.end();
+        const FixedBands bands = detectFixedBands(previous, next);
+        check(QStringLiteral("a live element does not split a bar"),
+              qAbs(bands.top - stickyTop) <= 1,
+              QStringLiteral("top=%1 want=%2").arg(bands.top).arg(stickyTop));
     }
 
     // 10. What the capture loop asks every tick: "has anything on screen changed?"

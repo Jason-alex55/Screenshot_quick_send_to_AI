@@ -58,6 +58,13 @@ public:
     // later seam out by the height of the bar.
     int trimBottom(int rows);
 
+    // Same at the top. Also only for a first frame, and it matters more here: a top
+    // bar left in the picture is not merely one extra copy - it sits *between* the
+    // first frame and everything an upward scroll later prepends above it, so the
+    // toolbar ends up in the middle of the long picture, with the rows it was
+    // covering missing underneath it.
+    int trimTop(int rows);
+
     // Shallow view of what has been captured, in capture order. Callers that keep
     // it across an append must copy it first - finish() does, once.
     QImage view() const;

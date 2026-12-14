@@ -167,6 +167,17 @@ int StitchCanvas::trimBottom(int rows)
     return dropped;
 }
 
+int StitchCanvas::trimTop(int rows)
+{
+    // Moving the start pointer is the whole operation: the signature lives in the
+    // same buffer at the same offsets, so it follows without being touched, and the
+    // rows above stay allocated for the next prepend.
+    const int dropped = qBound(0, rows, m_rows - 1);
+    m_start += dropped;
+    m_rows -= dropped;
+    return dropped;
+}
+
 QImage StitchCanvas::view() const
 {
     if (m_pixels.isNull() || m_rows <= 0) {
