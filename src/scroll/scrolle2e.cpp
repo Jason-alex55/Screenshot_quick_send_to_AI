@@ -816,25 +816,27 @@ void runStickyBar(Harness& harness, const QRect& screen, qreal dpr)
     harness.check(tag + QStringLiteral(" band order strictly increasing"),
                   report.orderOk,
                   QStringLiteral("bands=%1 %2").arg(report.bands).arg(report.detail));
-    // The bar sits at the bottom of the *viewport*: it is chrome, not content, so the
-    // long picture must not contain it at all - the first frame's copy is trimmed as
-    // soon as the bar is recognised, and no later seam may carry it.
+    // The bar sits at the bottom of the *viewport*. It is chrome, so it must not be
+    // stitched into the scrolling area - but it is also part of the window the user
+    // asked for a picture of, so the result carries exactly one copy of it, at the
+    // very bottom. Anything else means either a bar per seam (left in the stitching)
+    // or a bar thrown away (the previous behaviour, which is not what a long
+    // screenshot of a window looks like).
     const QVector<QPair<int, int>> ranges = barRanges(outcome.image, bandPixels);
     const int barPixels = qRound(kBarLogical * dpr);
-    int plausible = 0;
     QString sizes;
     for (const auto& range : ranges) {
-        const int height = range.second - range.first + 1;
-        if (height >= barPixels / 2) {
-            ++plausible;
-        }
-        sizes += QStringLiteral("%1..%2(%3) ").arg(range.first).arg(range.second).arg(height);
+        sizes += QStringLiteral("%1..%2(%3) ").arg(range.first).arg(range.second)
+                   .arg(range.second - range.first + 1);
     }
-    harness.check(tag + QStringLiteral(" bar never in the picture"),
-                  plausible == 0,
-                  QStringLiteral("runs=%1 sizes=%2").arg(plausible).arg(sizes.isEmpty()
-                                                                        ? QStringLiteral("none")
-                                                                        : sizes));
+    const bool onceAtBottom =
+      ranges.size() == 1 && !outcome.image.isNull() &&
+      ranges.first().second == outcome.image.height() - 1 &&
+      ranges.first().second - ranges.first().first + 1 >= barPixels / 2;
+    harness.check(tag + QStringLiteral(" bar kept exactly once, at the bottom"),
+                  onceAtBottom,
+                  QStringLiteral("runs=%1 sizes=%2").arg(ranges.size()).arg(
+                    sizes.isEmpty() ? QStringLiteral("none") : sizes));
     harness.check(tag + QStringLiteral(" content still advances below the bar"),
                   report.bands > 0 && report.lastBand > 150,
                   QStringLiteral("last band %1").arg(report.lastBand));
@@ -855,9 +857,14 @@ void runStickyBar(Harness& harness, const QRect& screen, qreal dpr)
 // overlap), so the picture simply kept the first frame's copy of it at its top. As
 // soon as an upward step prepended content above that copy, the toolbar was no longer
 // at the edge - it sat in the middle of the long picture, with the rows it had been
-// covering missing underneath it. The bar has to be cut out of the picture the moment
-// it is recognised, the placement's anchor corrected by the same amount, and every
-// later frame skipped by the same number of rows at the top.
+// covering missing underneath it.
+//
+// The fix is to lift the bar out while stitching - the picture holds the scrolling
+// area only, the anchor is corrected by the same number of rows, every later frame is
+// skipped by that many rows at the top - and then put the bar back **once**, at the
+// top of the result. The result is the window with its scrolling area made taller:
+// bar on top, all the content, and (when the page has one) the bottom bar at the very
+// bottom.
 void runStickyTopBar(Harness& harness, const QRect& screen, qreal dpr)
 {
     const QString tag = QStringLiteral("manual / fixed top bar");
@@ -948,17 +955,23 @@ void runStickyTopBar(Harness& harness, const QRect& screen, qreal dpr)
     const int barPixels = qRound(kBarLogical * dpr);
     const StitchReport report = analyse(image, bandPixels, maxBandOf(rig));
     const int startBand = startPixels / kBandLogical;
-    const int barPixelsInImage =
-      countExactColor(image, QColor(kBarColor.red(), kBarColor.green(),
-                                    kBarColor.blue()));
+    const QVector<QPair<int, int>> ranges = barRanges(image, bandPixels);
+    QString sizes;
+    for (const auto& range : ranges) {
+        sizes += QStringLiteral("%1..%2(%3) ").arg(range.first).arg(range.second)
+                   .arg(range.second - range.first + 1);
+    }
+    const bool onceAtTop = ranges.size() == 1 && !image.isNull() &&
+                           ranges.first().first == 0 &&
+                           ranges.first().second - ranges.first().first + 1 >=
+                             barPixels / 2;
 
     harness.check(tag + QStringLiteral(" finished"), finished,
                   QStringLiteral("rows=%1").arg(image.height()));
-    harness.check(tag + QStringLiteral(" bar never in the picture"),
-                  !image.isNull() && barPixelsInImage == 0,
-                  QStringLiteral("bar pixels=%1 ranges=%2")
-                    .arg(barPixelsInImage)
-                    .arg(barRanges(image, bandPixels).size()));
+    harness.check(tag + QStringLiteral(" bar kept once, at the top"),
+                  onceAtTop,
+                  QStringLiteral("runs=%1 sizes=%2").arg(ranges.size()).arg(
+                    sizes.isEmpty() ? QStringLiteral("none") : sizes));
     // The order test is what catches the missing rows: it walks the band indices of
     // one column and allows unknown rows (a bar, a caret, a seam) but not a jump. A
     // toolbar spliced in where it does not belong shows up as either bar pixels (the

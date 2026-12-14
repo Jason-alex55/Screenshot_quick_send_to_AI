@@ -9,6 +9,8 @@
 
 #include <QCoreApplication>
 #include <QElapsedTimer>
+
+#include <cstring>
 #include <QDir>
 #include <QGuiApplication>
 #include <QMessageBox>
@@ -404,6 +406,12 @@ void ScrollSession::setIgnoreBands(int top, int bottom)
     m_ignoreTop = qBound(0, top, maxTop);
     m_ignoreBottom = qBound(0, bottom, maxBottom);
     m_bandsDetected = true; // a manual range wins over the automatic guess
+    if (m_state != State::Finished && m_state != State::Cancelled) {
+        // The bars are still on screen (they are the one thing that never moves), so
+        // the strips the result needs can be taken now, with the numbers the user
+        // just typed.
+        captureBars(grabRegion(m_region));
+    }
     if (m_canvas != nullptr) {
         // Same two rules as the automatic path: a bar can only be cut out of the
         // picture while the picture has nothing above/below it that came from a
@@ -419,7 +427,7 @@ void ScrollSession::setIgnoreBands(int top, int bottom)
     AiLog::info(QStringLiteral("scroll: ignore top=%1 bottom=%2")
                   .arg(m_ignoreTop)
                   .arg(m_ignoreBottom));
-    setNotice(QObject::tr("已忽略顶部 %1 行、底部 %2 行")
+    setNotice(QObject::tr("顶栏 %1 行、底栏 %2 行不参与拼接，成图里各保留一次")
                 .arg(m_ignoreTop)
                 .arg(m_ignoreBottom));
 }
@@ -496,6 +504,61 @@ void ScrollSession::onTick()
                     this));
 }
 
+void ScrollSession::captureBars(const QImage& frame)
+{
+    m_topBar = QImage();
+    m_bottomBar = QImage();
+    if (frame.isNull()) {
+        return;
+    }
+    const int height = frame.height();
+    const int top = qBound(0, m_ignoreTop, height / 3);
+    const int bottom = qBound(0, m_ignoreBottom, height / 3);
+    if (top > 0) {
+        m_topBar = frame.copy(0, 0, frame.width(), top);
+    }
+    if (bottom > 0) {
+        m_bottomBar = frame.copy(0, height - bottom, frame.width(), bottom);
+    }
+}
+
+QImage ScrollSession::withBars(const QImage& content) const
+{
+    const int top = m_topBar.isNull() ? 0 : m_topBar.height();
+    const int bottom = m_bottomBar.isNull() ? 0 : m_bottomBar.height();
+    if (content.isNull() || (top == 0 && bottom == 0)) {
+        return content;
+    }
+    const QImage head =
+      top > 0 ? m_topBar.convertToFormat(QImage::Format_RGB32) : QImage();
+    const QImage tail =
+      bottom > 0 ? m_bottomBar.convertToFormat(QImage::Format_RGB32) : QImage();
+    QImage result(content.width(), top + content.height() + bottom,
+                  QImage::Format_RGB32);
+    if (result.isNull()) {
+        return content;
+    }
+    const int bytes = content.width() * 4;
+    int row = 0;
+    auto blit = [&](const QImage& strip) {
+        if (strip.isNull() || strip.width() != content.width()) {
+            return;
+        }
+        for (int i = 0; i < strip.height(); ++i) {
+            std::memcpy(result.scanLine(row++), strip.constScanLine(i), bytes);
+        }
+    };
+    blit(head);
+    const QImage body = content.format() == QImage::Format_RGB32
+                          ? content
+                          : content.convertToFormat(QImage::Format_RGB32);
+    for (int i = 0; i < body.height(); ++i) {
+        std::memcpy(result.scanLine(row++), body.constScanLine(i), bytes);
+    }
+    blit(tail);
+    return result;
+}
+
 int ScrollSession::adoptBands(const QImage& frame)
 {
     if (m_bandsDetected || m_reference.isNull()) {
@@ -556,12 +619,13 @@ int ScrollSession::adoptBands(const QImage& frame)
                       .arg(bottom));
     }
 
+    captureBars(frame);
     if (m_window != nullptr) {
         m_window->setIgnoreBands(m_ignoreTop, m_ignoreBottom);
     }
     if (m_ignoreTop > 0 || m_ignoreBottom > 0) {
-        setNotice(QObject::tr("检测到固定顶栏 %1 行、底栏 %2 行，已从长图里剔除；"
-                              "可在控制条上调整")
+        setNotice(QObject::tr("检测到固定顶栏 %1 行、底栏 %2 行：成图上下各保留一次，"
+                              "中间只拼滚动区域；可在控制条上调整")
                     .arg(m_ignoreTop)
                     .arg(m_ignoreBottom));
     }
@@ -797,7 +861,7 @@ void ScrollSession::requestFinish()
     ++m_generation; // ignore anything the worker still has in flight
     m_jobBusy = false;
     const QImage result =
-      m_canvas != nullptr ? m_canvas->view().copy() : QImage();
+      m_canvas != nullptr ? withBars(m_canvas->view().copy()) : QImage();
     setState(State::Finished);
     tearDown(true);
     if (result.isNull() || result.height() <= 0) {

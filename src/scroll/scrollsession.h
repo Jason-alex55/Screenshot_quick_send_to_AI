@@ -133,6 +133,15 @@ private:
     // of the picture, which the caller has to subtract from the anchor it is about
     // to use - the placement was computed against the picture as it was.
     int adoptBands(const QImage& frame);
+    // Keeps the bars themselves, taken from one grab, so the result can carry them
+    // once at each end. They are chrome the user expects to see, not something to
+    // drop: the long picture is "this window, with its scrolling area made taller".
+    void captureBars(const QImage& frame);
+    // [top bar][content][bottom bar]. The picture itself never contains a bar - it is
+    // the scrolling area only - because a bar left inside it would be duplicated at
+    // every seam. Adding them back at the ends is what makes the result read like the
+    // window instead of like a strip of page.
+    QImage withBars(const QImage& content) const;
     MatchParams matcherParams() const;
     void scheduleAutoScroll(int delayMs);
     void postScrollStep();
@@ -164,6 +173,8 @@ private:
 
     int m_ignoreTop{ 0 };
     int m_ignoreBottom{ 0 };
+    QImage m_topBar;    // rows of the fixed bar at the top, kept for the result
+    QImage m_bottomBar; // same at the bottom
     bool m_bandsDetected{ false };
     int m_appendsDone{ 0 };
     int m_prependsDone{ 0 };

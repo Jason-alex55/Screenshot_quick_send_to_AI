@@ -121,18 +121,26 @@ void ScrollWindow::buildUi()
     auto* bands = new QHBoxLayout();
     bands->setContentsMargins(0, 0, 0, 0);
     bands->setSpacing(4);
-    auto* topCaption = new QLabel(tr("忽略顶"), bar);
+    // "Fixed bar", not "ignore": these rows are not stitched, but they are kept once
+    // in the result. The name matters - the old "忽略顶" read like they were dropped.
+    const QString bandHint =
+      tr("不跟着滚动的那几行（工具栏 / 输入框）。拼接时不算它们，成图里保留一次。");
+    auto* topCaption = new QLabel(tr("顶栏"), bar);
     topCaption->setObjectName(QStringLiteral("scrollCaption"));
+    topCaption->setToolTip(bandHint);
     m_topBand = new QSpinBox(bar);
     m_topBand->setRange(0, 2000);
     m_topBand->setSuffix(tr(" 行"));
     m_topBand->setFixedWidth(76);
-    auto* bottomCaption = new QLabel(tr("底"), bar);
+    m_topBand->setToolTip(bandHint);
+    auto* bottomCaption = new QLabel(tr("底栏"), bar);
     bottomCaption->setObjectName(QStringLiteral("scrollCaption"));
+    bottomCaption->setToolTip(bandHint);
     m_bottomBand = new QSpinBox(bar);
     m_bottomBand->setRange(0, 2000);
     m_bottomBand->setSuffix(tr(" 行"));
     m_bottomBand->setFixedWidth(76);
+    m_bottomBand->setToolTip(bandHint);
     bands->addWidget(topCaption);
     bands->addWidget(m_topBand);
     bands->addWidget(bottomCaption);
