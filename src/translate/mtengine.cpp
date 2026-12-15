@@ -3,6 +3,8 @@
 
 #include "mtengine.h"
 
+#include "textanalysis.h"
+
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
@@ -239,36 +241,56 @@ MtResult MtEngine::translate(const QString& direction,
     result.modelWasLoaded = alreadyLoaded;
     try {
         const Impl::Model& model = *d->model;
-        std::vector<std::vector<std::string>> batch;
-        batch.reserve(size_t(texts.size()));
-        for (const QString& text : texts) {
+        struct Job
+        {
+            int textIndex;
+            int sentenceIndex;
+        };
+        struct Pending
+        {
+            QStringList sentences;
+            QVector<QString> translated;
+        };
+        QVector<Pending> pending(texts.size());
+        std::vector<Job> jobs;
+        std::vector<std::vector<std::string>> input;
+        auto encodeSentence = [&](const QString& sentence) {
             std::vector<std::string> pieces;
-            model.source->Encode(text.toStdString(), &pieces);
-            // Multi-target Marian models (en->zh) need the target-language
-            // token at the front of the source; without it short inputs make
-            // the decoder loop on itself and longer ones drift in meaning.
-            if (!model.sourcePrefix.isEmpty()) {
-                pieces.insert(pieces.begin(), model.sourcePrefix.toStdString());
-            }
-            // Raw sentencepiece does not add the end-of-sentence token the
-            // model was trained to see at the end of a source segment. Without
-            // it the decoder runs on and repeats itself ("Hello hello, world
-            // world!"). CTranslate2's OPUS-MT guide explicitly appends "</s>".
+            model.source->Encode(sentence.toStdString(), &pieces);
             if (!pieces.empty()) {
+                // Multi-target Marian models (en->zh) need the target-language
+                // token at the front of the source; without it short inputs
+                // make the decoder loop on itself and longer ones drift.
+                if (!model.sourcePrefix.isEmpty()) {
+                    pieces.insert(pieces.begin(), model.sourcePrefix.toStdString());
+                }
+                // Raw sentencepiece does not add the end-of-sentence token the
+                // model was trained to see at the end of a source segment.
+                // Without it the decoder runs on and repeats itself.
                 pieces.push_back("</s>");
             }
-            // An empty line has no tokens; CTranslate2 refuses empty inputs, so
-            // it is answered here and never enters the batch.
-            batch.push_back(std::move(pieces));
-        }
-        std::vector<size_t> active; // batch indices with at least one token
-        std::vector<std::vector<std::string>> input;
-        active.reserve(batch.size());
-        input.reserve(batch.size());
-        for (size_t i = 0; i < batch.size(); ++i) {
-            if (!batch[i].empty()) {
-                active.push_back(i);
-                input.push_back(batch[i]);
+            return pieces;
+        };
+        for (int ti = 0; ti < texts.size(); ++ti) {
+            const QString trimmed = texts.at(ti).trimmed();
+            if (trimmed.isEmpty()) {
+                continue; // empty line: answered as empty below, never sent
+            }
+            QStringList sentences = splitSentences(trimmed);
+            if (sentences.isEmpty()) {
+                sentences.append(trimmed);
+            }
+            Pending p;
+            p.sentences = sentences;
+            p.translated.resize(sentences.size());
+            pending[ti] = p;
+            for (int si = 0; si < sentences.size(); ++si) {
+                std::vector<std::string> pieces = encodeSentence(sentences.at(si));
+                if (pieces.empty()) {
+                    continue;
+                }
+                jobs.push_back({ ti, si });
+                input.push_back(std::move(pieces));
             }
         }
         result.translations = QStringList();
@@ -296,9 +318,44 @@ MtResult MtEngine::translate(const QString& direction,
                 return result;
             }
             for (size_t k = 0; k < outputs.size(); ++k) {
-                result.translations[int(active[k])] =
+                const Job& job = jobs[k];
+                pending[job.textIndex].translated[job.sentenceIndex] =
                   d->detokenize(*model.target, outputs[k].output());
             }
+        }
+        // Put the translated sentences back together in reading order. A
+        // sentence that came back empty falls back to its source so no line is
+        // ever silently erased.
+        const Language target = targetLanguage(directionFromId(direction));
+        const bool targetCjk = target == Language::Chinese ||
+                               target == Language::Japanese;
+        auto isLatinWordChar = [](QChar c) {
+            return c.unicode() < 128 && c.isLetterOrNumber();
+        };
+        for (int ti = 0; ti < pending.size(); ++ti) {
+            const Pending& p = pending.at(ti);
+            if (p.sentences.isEmpty()) {
+                continue;
+            }
+            QString joined;
+            for (int si = 0; si < p.sentences.size(); ++si) {
+                QString piece = p.translated.value(si).trimmed();
+                if (piece.isEmpty()) {
+                    piece = p.sentences.at(si);
+                }
+                if (!joined.isEmpty()) {
+                    bool space = !targetCjk;
+                    if (targetCjk && isLatinWordChar(joined.back()) &&
+                        isLatinWordChar(piece.front())) {
+                        space = true;
+                    }
+                    if (space) {
+                        joined += QLatin1Char(' ');
+                    }
+                }
+                joined += piece;
+            }
+            result.translations[ti] = joined;
         }
         result.ok = true;
     } catch (const std::exception& e) {

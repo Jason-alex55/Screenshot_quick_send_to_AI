@@ -3,6 +3,8 @@
 
 #include "textanalysis.h"
 
+#include <QSet>
+
 #include <algorithm>
 #include <cmath>
 
@@ -457,6 +459,170 @@ void appendWrappedLine(QString* source, const QString& next, Language language)
 }
 
 } // namespace
+
+namespace {
+
+bool isCjkSentenceEnd(QChar c)
+{
+    const ushort u = c.unicode();
+    return u == 0x3002 || u == 0xFF01 || u == 0xFF1F || u == 0x2026 ||
+           u == 0xFF61 || u == 0x203C;
+}
+
+bool isClosingPunct(QChar c)
+{
+    static const QString closers =
+      QStringLiteral("\"')]}\u201d\u2019\u300d\u300f\u300b\u3011\uff09\uff3d");
+    return closers.contains(c);
+}
+
+bool isOpeningQuote(QChar c)
+{
+    static const QString openers =
+      QStringLiteral("\"'([{\u201c\u2018\u300c\u300e\u300a\u3010\uff08\uff3b");
+    return openers.contains(c);
+}
+
+bool isCjkTextChar(QChar c)
+{
+    const ushort u = c.unicode();
+    return (u >= 0x3040 && u <= 0x30FF) || (u >= 0x4E00 && u <= 0x9FFF) ||
+           (u >= 0x3400 && u <= 0x4DBF);
+}
+
+bool isAbbreviationToken(const QString& raw)
+{
+    const QString word = raw.trimmed().toLower();
+    if (word.isEmpty()) {
+        return false;
+    }
+    static const QSet<QString> known = {
+        QStringLiteral("mr"),  QStringLiteral("mrs"), QStringLiteral("ms"),
+        QStringLiteral("dr"),  QStringLiteral("prof"), QStringLiteral("sr"),
+        QStringLiteral("jr"),  QStringLiteral("st"),  QStringLiteral("vs"),
+        QStringLiteral("etc"), QStringLiteral("inc"), QStringLiteral("ltd"),
+        QStringLiteral("co"),  QStringLiteral("corp"), QStringLiteral("dept"),
+        QStringLiteral("fig"), QStringLiteral("no"),  QStringLiteral("vol"),
+        QStringLiteral("pp"),  QStringLiteral("approx"), QStringLiteral("e.g"),
+        QStringLiteral("i.e"), QStringLiteral("a.m"), QStringLiteral("p.m"),
+        QStringLiteral("u.s"), QStringLiteral("u.k"), QStringLiteral("ph.d")
+    };
+    if (known.contains(word)) {
+        return true;
+    }
+    QString letters = word;
+    letters.remove(QLatin1Char('.'));
+    if (letters.size() == 1 && letters.at(0).isLetter()) {
+        return true; // an initial: "J."
+    }
+    if (word.contains(QLatin1Char('.'))) {
+        bool allSingle = true;
+        for (const QString& part : word.split(QLatin1Char('.'), Qt::SkipEmptyParts)) {
+            if (part.size() != 1 || !part.at(0).isLetter()) {
+                allSingle = false;
+                break;
+            }
+        }
+        if (allSingle) {
+            return true; // dotted initials: "U.S", "e.g", "a.m"
+        }
+    }
+    return false;
+}
+
+} // namespace
+
+QStringList splitSentences(const QString& text)
+{
+    QStringList result;
+    const QString source = text.trimmed();
+    const int n = source.size();
+    if (n == 0) {
+        return result;
+    }
+    auto pushRange = [&](int from, int to) {
+        while (from < to && source.at(from).isSpace()) {
+            ++from;
+        }
+        while (to > from && source.at(to - 1).isSpace()) {
+            --to;
+        }
+        if (to > from) {
+            result.append(source.mid(from, to - from));
+        }
+    };
+    int start = 0;
+    int i = 0;
+    while (i < n) {
+        const QChar c = source.at(i);
+        if (isCjkSentenceEnd(c)) {
+            int end = i + 1;
+            while (end < n &&
+                   (isCjkSentenceEnd(source.at(end)) || isClosingPunct(source.at(end)))) {
+                ++end;
+            }
+            pushRange(start, end);
+            start = end;
+            i = end;
+            continue;
+        }
+        if (c == QLatin1Char('.') || c == QLatin1Char('!') || c == QLatin1Char('?')) {
+            int end = i;
+            while (end < n && (source.at(end) == QLatin1Char('.') ||
+                               source.at(end) == QLatin1Char('!') ||
+                               source.at(end) == QLatin1Char('?'))) {
+                ++end;
+            }
+            int afterClosers = end;
+            while (afterClosers < n && isClosingPunct(source.at(afterClosers))) {
+                ++afterClosers;
+            }
+            // A boundary needs whitespace (or CJK / end of text) after the
+            // terminator and any closing quote; "3.14" and "Hello.World" stay
+            // in one sentence.
+            bool boundary = afterClosers >= n || source.at(afterClosers).isSpace() ||
+                            isCjkSentenceEnd(source.at(afterClosers)) ||
+                            isCjkTextChar(source.at(afterClosers));
+            const bool singlePeriod = c == QLatin1Char('.') && end == i + 1;
+            if (boundary && singlePeriod) {
+                int tokenStart = i;
+                while (tokenStart > start &&
+                       (source.at(tokenStart - 1).isLetter() ||
+                        source.at(tokenStart - 1) == QLatin1Char('.'))) {
+                    --tokenStart;
+                }
+                if (isAbbreviationToken(source.mid(tokenStart, i - tokenStart))) {
+                    boundary = false;
+                }
+            }
+            if (boundary && singlePeriod && afterClosers < n) {
+                int k = afterClosers;
+                while (k < n && source.at(k).isSpace()) {
+                    ++k;
+                }
+                if (k < n && source.at(k).isLower()) {
+                    boundary = false; // "e.g. something", "etc. and"
+                } else if (k < n && !source.at(k).isLetterOrNumber() &&
+                           !isOpeningQuote(source.at(k)) && !isCjkTextChar(source.at(k)) &&
+                           !isCjkSentenceEnd(source.at(k))) {
+                    boundary = false; // ". . ." or "? --" kept with next? rare
+                }
+            }
+            if (boundary) {
+                // Closing quotes belong to the sentence that just ended.
+                pushRange(start, afterClosers);
+                start = afterClosers;
+                i = afterClosers;
+                continue;
+            }
+            i = end;
+            continue;
+        }
+        ++i;
+    }
+    pushRange(start, n);
+    return result;
+}
 
 QVector<TranslateItem> planTranslation(const QVector<OcrLine>& lines,
                                        Direction direction,

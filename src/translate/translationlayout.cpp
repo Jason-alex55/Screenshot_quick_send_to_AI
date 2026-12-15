@@ -622,10 +622,16 @@ QHash<int, QString> applyGroupTranslations(RenderModel* model,
         }
         for (int i = 0; i < group.size(); ++i) {
             const QString piece = i < pieces.size() ? pieces.at(i).trimmed() : QString();
-            group.at(i)->translation = piece;
-            group.at(i)->hasTranslation = true;
-            group.at(i)->translatePending = false;
-            byLine.insert(group.at(i)->lineId, piece);
+            RenderLine* line = group.at(i);
+            line->translation = piece;
+            // Never clear a line without replacement text: if the split has no
+            // words left for it, leave the original line visible instead of
+            // turning the patch into an empty hole.
+            line->hasTranslation = !piece.isEmpty();
+            line->translatePending = false;
+            if (line->hasTranslation) {
+                byLine.insert(line->lineId, piece);
+            }
         }
     }
     int translatedCount = 0;

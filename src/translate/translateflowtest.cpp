@@ -1077,6 +1077,34 @@ int runTranslateE2ETest(QStringList* reportOut)
                   fit.detail.trimmed().left(260));
     }
 
+    // 9b. multi-sentence paragraph: the model drops later sentences when they
+    //     are sent in one block, so each sentence is translated and joined.
+    if (e2e.wanted(QStringLiteral("sentences"))) {
+        const QImage image = whitePage(
+          QSize(760, 190), Qt::white, QColor(22, 22, 26),
+          { { QStringLiteral("I mean, you know. Do you mind being"), QPoint(50, 46) },
+            { QStringLiteral("called a bad student? As long as I"), QPoint(50, 82) },
+            { QStringLiteral("get somewhere."), QPoint(50, 118) } },
+          24.0);
+        const RunOutcome out = runInlineFlow(image, QStringLiteral("en-zh"), QStringLiteral("sentences"));
+        QStringList texts;
+        e2e.checkRun(QStringLiteral("multi-sentence paragraph"), out, image, 3, &texts);
+        const QString joined = texts.join(QStringLiteral(" | "));
+        bool allFilled = true;
+        for (const RenderLine& line : out.model.lines) {
+          allFilled = allFilled && line.hasTranslation &&
+                      !line.translation.trimmed().isEmpty();
+        }
+        log.check(QStringLiteral("multi-sentence paragraph: no sentence is dropped"),
+                  out.model.translated == 3 && allFilled &&
+                    joined.contains(QStringLiteral("坏学生")) &&
+                    (joined.contains(QStringLiteral("我是说")) ||
+                     joined.contains(QStringLiteral("你知道"))) &&
+                    joined.contains(QStringLiteral("地方")),
+                  QStringLiteral("translated=%1 lines=%2: %3")
+                    .arg(out.model.translated).arg(out.model.lines.size()).arg(joined));
+    }
+
     // 10. long translation: shrinks and keeps the original line width
     if (e2e.wanted(QStringLiteral("long"))) {
         const QImage image = whitePage(

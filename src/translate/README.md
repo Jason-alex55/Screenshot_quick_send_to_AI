@@ -45,6 +45,7 @@
    - 垂直方向：用 `QFontMetricsF::tightBoundingRect` 量真实字形墨迹（含拉丁下伸部 / 中文底笔画），超出原墨迹框高度就逐像素缩字号，再把墨迹垂直居中；绘制改为按拟合出的 `baseline` 调 `drawText(QPointF, text)`，不再用 `drawText(QRectF, …)`（后者会按矩形裁剪，正是译文底边被切掉一块的原因）。
    - 只画单行矢量文字，永远不写回原图；`FittedText{pixelSize, letterSpacing, bounds, glyphs, baseline, fits}` 供自检直接断言。
 4. 背景补丁仍是字迹外接框各边外扩 2 px，译文裁剪在补丁内；垂直方向已保证字形墨迹落在原墨迹框内。
+5. **按句翻译**（`splitSentences`）：`MtEngine::translate` 在送模型前先把合并好的段落拆成句子（缩写 `Dr.` / `e.g.`、首字母缩写、小数、省略号不切；ASCII 句号/叹号/问号后需有空白或结束，`。！？…` 直接切），同一批 `translate_batch` 逐句翻译后按目标语言拼接（英文加空格、中日文直接相连）。原因是 Helsinki `opus-mt-en-zh` 贪心解码遇到多句输入时常在第一个问号/句号后直接输出 EOS：例如 “Do you mind being called a bad student? I mean, you know. As long as I get somewhere.” 整段送模型只返回「你介意被称作坏学生吗?」，后两句被丢掉；渲染层再按行宽拆分短译文时，后几行分不到字却被 `hasTranslation=true` 清掉原文，看起来就是整句被删除。现在每句都有译文，且空译文回退源句、`applyGroupTranslations` 对没分到文字的行不再清空原文而是保留原行可见。
 
 ## 构建依赖
 
@@ -133,7 +134,7 @@ AIShot.exe --translate-ui-test   -> %TEMP%/aishot-translate-ui-test.txt
 AIShot.exe --translate-e2e-test  -> %TEMP%/aishot-translate-e2e-test.txt
 ```
 
-端到端场景过滤：`AISHOT_TRANSLATE_E2E_ONLY=zh-first,en-preload,ja-auto,zh-ja,dark,short,mixed-zh-en,mixed-zh-ja,paragraph,long,gradient,complex,lowconf,perf,dpi`。
+端到端场景过滤：`AISHOT_TRANSLATE_E2E_ONLY=zh-first,en-preload,ja-auto,zh-ja,dark,short,mixed-zh-en,mixed-zh-ja,paragraph,sentences,long,gradient,complex,lowconf,perf,dpi`。
 DPI 场景用 `QT_SCALE_FACTOR=1.25` / `1.5` 配 `AISHOT_TRANSLATE_E2E_SCREEN=1`、`AISHOT_EXPECT_DPR=1.25` 运行（Qt 6 对主屏保持自己的 DPR，缩放因子体现在次屏上）。失败返回码 2；每个场景的 `composed-*`（扁平结果）和 `overlay-*`（在源图上直接叠画层的输出）存到 `%TEMP%/aishot-translate-*.png`。
 
 在参考机（**AMD Ryzen 5 3550H，4 核 8 线程，2019 年低功耗移动 CPU，Windows，Qt 6.9.3 Release**）上：
@@ -141,9 +142,9 @@ DPI 场景用 `QT_SCALE_FACTOR=1.25` / `1.5` 配 `AISHOT_TRANSLATE_E2E_SCREEN=1`
 | 测试 | 结果 |
 | --- | --- |
 | `--ocr-test` | 16/16 |
-| `--translate-test` | 47/47（段落合并、墨迹间距与独立控件、英文断词、CJK / 英文拆分、行宽与垂直适配、英文单词不重复与词义断言） |
+| `--translate-test` | 52/52（新增按句拆分、缩写/小数保护、多句段落每句都有译文、空拆分保留原文断言） |
 | `--translate-ui-test` | 28/28（覆盖层内流程、原图无损、切换恢复、字距撑满、英文自动方向） |
-| `--translate-e2e-test` | 117/117（含 `paragraph` 段落场景与英文独立控件不合并断言） |
+| `--translate-e2e-test` | 124/124（含 `paragraph` 段落场景、`sentences` 多句段落场景与英文独立控件不合并断言） |
 | DPI 125% / 150%（screen 1） | 各 8/8 |
 | 旧功能 `--scroll-test` / `--scroll-ui-test` / `--scroll-e2e-test` / `--pin-dpi-test` | 全部返回 0 |
 
@@ -171,6 +172,7 @@ DPI 场景用 `QT_SCALE_FACTOR=1.25` / `1.5` 配 `AISHOT_TRANSLATE_E2E_SCREEN=1`
 
 - 极长译文落在**单行**短原文上时，字号会缩得很小（最小 4 px）并触及字距上限；这是“行宽不变、单行显示”的必然结果。多行段落会按行宽比例拆分，表现好得多。
 - 段落合并依赖墨迹框间距（≤ 1.1×墨迹行高）；行距非常紧的列表项仍可能与上一行合并，行尾标点/极短尾行靠相邻行墨迹间距判断。
+- 多句段落按句分别翻译后拼接，个别英文句末缺标点时中文句间可能少一个标点（如「我是说,你知道的只要我得到某个地方。」），属于模型输出本身；模型在单句较长时偶尔出现措辞生硬也属模型上限。
 - 中→日与日→中使用的是社区微调模型（`shun89/opus-mt-zh-ja`、`opus-mt-ja-zh`），单词级翻译质量受模型本身限制（用 transformers 跑原始 HF 模型结果相同，例如「截图」→「概略」），属于模型能力上限而非转换或解码问题。
 - 英文墨迹框与中文检测框留白差异较大；若 OCR 换成别的检测模型，段落合并阈值需要重新确认。
 - 渐变背景按主轴线性近似；复杂纹理 / 照片背景会回退为纯色补丁。

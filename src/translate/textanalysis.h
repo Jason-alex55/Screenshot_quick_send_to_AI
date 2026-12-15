@@ -7,6 +7,7 @@
 
 #include <QJsonObject>
 #include <QString>
+#include <QStringList>
 #include <QHash>
 #include <QVector>
 
@@ -90,5 +91,12 @@ QVector<TranslateItem> planTranslation(const QVector<OcrLine>& lines,
                                        Direction direction,
                                        bool kanjiIsJapanese = false,
                                        const QHash<int, QRect>& inkBoxes = {});
+
+// Splits a paragraph into sentences before it reaches the translation
+// model. Some OPUS-MT models (en->zh) stop right after the first sentence of
+// a multi-sentence input and silently drop the rest, so each sentence is
+// translated on its own. Abbreviations ("Dr.", "e.g."), initials, decimals
+// and ellipses do not start a new sentence; CJK terminators (。！？…) always do.
+QStringList splitSentences(const QString& text);
 
 } // namespace translate

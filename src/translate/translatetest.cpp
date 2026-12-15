@@ -254,6 +254,30 @@ int runTranslateSelfTest(QStringList* reportOut)
                 autoDirection(QStringLiteral("Save")) == Direction::EnZh &&
                 autoDirection(QStringLiteral("保存する")) == Direction::JaZh);
 
+    // Sentences are split before the model sees them: en->zh drops later
+    // sentences of a multi-sentence paragraph otherwise.
+    {
+        const QStringList three = splitSentences(QStringLiteral(
+          "Do you mind being called a bad student? I mean, you know. As long as I get somewhere."));
+        log.check(QStringLiteral("sentences: a three-sentence paragraph splits into three"),
+                  three.size() == 3 &&
+                    three.at(0) == QStringLiteral("Do you mind being called a bad student?") &&
+                    three.at(1) == QStringLiteral("I mean, you know.") &&
+                    three.at(2) == QStringLiteral("As long as I get somewhere."),
+                  three.join(QStringLiteral(" | ")));
+        const QStringList shortForms = splitSentences(QStringLiteral("Dr. Smith paid $3.50. He left."));
+        log.check(QStringLiteral("sentences: abbreviations and decimals are not split points"),
+                  shortForms.size() == 2 &&
+                    shortForms.at(0) == QStringLiteral("Dr. Smith paid $3.50.") &&
+                    shortForms.at(1) == QStringLiteral("He left."),
+                  shortForms.join(QStringLiteral(" | ")));
+        const QStringList cjk = splitSentences(QStringLiteral("你好。今天天气很好！我们去公园吧？"));
+        log.check(QStringLiteral("sentences: CJK terminators split too"),
+                  cjk.size() == 3 && cjk.at(0) == QStringLiteral("你好。") &&
+                    cjk.at(2) == QStringLiteral("我们去公园吧？"),
+                  cjk.join(QStringLiteral(" | ")));
+    }
+
     // Mixed content: Chinese lines translate, English labels stay untouched.
     {
         QVector<OcrLine> lines(3);
@@ -686,6 +710,44 @@ int runTranslateSelfTest(QStringList* reportOut)
         canvas.save(QDir::tempPath() + QStringLiteral("/aishot-translate-vertical.png"));
     }
 
+    // ---- a split with no words for a line leaves the original visible ------
+    {
+        RenderModel m;
+        m.imageSize = QSize(400, 160);
+        RenderLine a;
+        a.lineId = 0;
+        a.source = QStringLiteral("第一行");
+        a.box = a.ink = QRect(20, 20, 200, 26);
+        a.patch = a.ink.adjusted(-2, -2, 2, 2);
+        a.fontSizePx = 26.0;
+        RenderLine b = a;
+        b.lineId = 1;
+        b.source = QStringLiteral("第二行");
+        b.box = b.ink = QRect(20, 70, 200, 26);
+        b.patch = b.ink.adjusted(-2, -2, 2, 2);
+        m.lines << a << b;
+        m.byLineId.insert(0, 0);
+        m.byLineId.insert(1, 1);
+        TranslateItem item;
+        item.groupId = 0;
+        item.lineIds = { 0, 1 };
+        item.source = QStringLiteral("第一行第二行");
+        item.language = Language::Chinese;
+        item.translate = true;
+        QHash<int, QString> groupTr;
+        groupTr.insert(0, QStringLiteral("好")); // shorter than the two lines
+        applyGroupTranslations(&m, { item }, groupTr, Language::Chinese);
+        log.check(QStringLiteral("group: a line with no replacement text keeps its original"),
+                  m.translated == 1 && m.lines.at(0).hasTranslation &&
+                    m.lines.at(0).translation == QStringLiteral("好") &&
+                    !m.lines.at(1).hasTranslation && m.lines.at(1).translation.isEmpty(),
+                  QStringLiteral("translated=%1 line0=\"%2\" line1=\"%3\" has1=%4")
+                    .arg(m.translated)
+                    .arg(m.lines.at(0).translation)
+                    .arg(m.lines.at(1).translation)
+                    .arg(int(m.lines.at(1).hasTranslation)));
+    }
+
     // ---- translation engine -------------------------------------------------
     const QString modelsRoot = modelsRootDir();
     const bool modelsInstalled = QFileInfo::exists(
@@ -797,6 +859,21 @@ int runTranslateSelfTest(QStringList* reportOut)
                       single.ok ? single.translations.join(QStringLiteral(" | ")) : single.error);
             log.note(QStringLiteral("en->zh single words: %1")
                        .arg(single.translations.join(QStringLiteral(" | "))));
+        }
+        // The reported case: a textbook paragraph with several sentences. The
+        // model used to stop after the first sentence, so the others never
+        // appeared; now every sentence is translated separately and joined.
+        {
+            const QString paragraph = QStringLiteral(
+              "Do you mind being called a bad student? I mean, you know. As long as I get somewhere.");
+            const MtResult multi = engine.translate(QStringLiteral("en-zh"), modelsRoot, { paragraph });
+            const QString out = multi.translations.value(0);
+            log.check(QStringLiteral("mt en->zh: every sentence of a paragraph is translated"),
+                      multi.ok && out.contains(QStringLiteral("坏学生")) &&
+                        (out.contains(QStringLiteral("我是说")) || out.contains(QStringLiteral("你知道"))) &&
+                        out.contains(QStringLiteral("地方")),
+                      out);
+            log.note(QStringLiteral("en->zh paragraph: %1").arg(out));
         }
         {
             const MtResult zhJa = engine.translate(QStringLiteral("zh-ja"), modelsRoot, { QStringLiteral("今天天气很好"), QStringLiteral("设置") });
