@@ -17,8 +17,9 @@ void ensureTranslationToolbarEntry(QVector<CaptureTool::Type>* buttons);
 
 } // namespace translate
 
-// Toolbar entry for local OCR + in-place translation. Clicking it hand the
-// current selection to TranslationWindow; the capture overlay stays behind.
+// Toolbar entry for local OCR + in-place translation. Clicking it starts OCR
+// and translation for the current selection and draws the translation right
+// on the capture overlay; nothing opens a separate window.
 class TranslateTool : public AbstractActionTool
 {
     Q_OBJECT

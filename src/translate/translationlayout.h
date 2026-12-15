@@ -5,6 +5,7 @@
 
 #include "backgroundfill.h"
 #include "ocrtypes.h"
+#include "textanalysis.h"
 
 #include <QColor>
 #include <QHash>
@@ -55,10 +56,30 @@ RenderModel buildRenderModel(const QImage& original,
                              const OcrResult& ocr,
                              const QHash<int, QString>& translations = {});
 
-// Applies translations to an existing model without redoing the background
-// sampling: the expensive part (ring sampling) depends only on the picture.
+// Applies one-line translations (line id -> text) to an existing model without
+// redoing the background sampling: the expensive part (ring sampling) depends
+// only on the picture.
 void applyTranslations(RenderModel* model,
                        const QHash<int, QString>& translations);
+
+// Splits a paragraph translation back into one piece per rendered line.
+// Tokens are laid out to follow each line's original ink width: Latin text
+// splits at words, CJK text at characters, and closing punctuation never
+// starts a line. Lines left over when the translation is shorter come back
+// empty (the patch is still cleared so no old text shows through).
+QStringList splitTranslationAcrossLines(const QString& translated,
+                                        const QVector<RenderLine>& lines,
+                                        Language targetLanguage);
+
+// Applies paragraph-level translations: `plan` groups consecutive lines of a
+// paragraph, `groupTranslations` maps groupId -> translated paragraph. The
+// paragraph text is split across its lines with splitTranslationAcrossLines
+// and every translated line is laid out to keep its original start/end x.
+// Returns the resulting per-line map (lineId -> text) as well.
+QHash<int, QString> applyGroupTranslations(RenderModel* model,
+                                           const QVector<TranslateItem>& plan,
+                                           const QHash<int, QString>& groupTranslations,
+                                           Language targetLanguage);
 
 // Paints the picture and, when `showTranslation` is true, every translated
 // line: patch background, then vector text (never rasterised into the model).
@@ -85,15 +106,16 @@ QImage composeTranslated(const RenderModel& model, bool showTranslation);
 // Plain text (all translations in reading order, one per line) for copying.
 QString translatedPlainText(const RenderModel& model);
 
-// The font size chosen for a translated line inside `patchTarget` (mapped to
-// device coordinates), shrinking from the estimated original size until the
-// wrapped text fits. Exposed so tests can assert "long translations shrink and
-// still fit" without guessing from pixels.
+// The layout chosen for a translated line: the text keeps the original line's
+// start and end x (the width of the ink box). The font size shrinks when the
+// translation is too wide at the original size, then the letter spacing is
+// adjusted so the line fills the same width as the original text.
 struct FittedText
 {
     int pixelSize{ 0 };
-    QRectF bounds;
-    bool fits{ false };
+    qreal letterSpacing{ 0.0 }; // extra tracking per gap, in target units
+    QRectF bounds;              // where the glyphs end up (target units)
+    bool fits{ false };         // everything stays within the original line width
 };
 FittedText fitTranslationText(const RenderLine& line,
                               const QRectF& patchTarget,

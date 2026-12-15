@@ -20,7 +20,7 @@
 #include "scroll/scrollsession.h"
 #include "tools/scroll/scrolltool.h"
 #include "tools/translate/translatetool.h"
-#include "translate/translationwindow.h"
+#include "translate/inlinetranslator.h"
 #include "tools/copy/copytool.h"
 #include "utils/abstractlogger.h"
 #include "utils/screengrabber.h"
@@ -40,6 +40,7 @@
 #include <QDateTime>
 #include <QFontMetrics>
 #include <QHash>
+#include <QLabel>
 #include <QMessageBox>
 #include <QPaintEvent>
 #include <QCursor>
@@ -351,6 +352,62 @@ CaptureWidget::CaptureWidget(const CaptureRequest& req,
     m_notifierBox = new NotifierBox(this);
     initPanel();
 
+    // In-place translation: the controller runs OCR + translation on worker
+    // threads; this widget paints its overlay right on the selection.
+    m_translateToast = new QLabel(this);
+    m_translateToast->setObjectName(QStringLiteral("translateToast"));
+    m_translateToast->setAttribute(Qt::WA_TransparentForMouseEvents);
+    m_translateToast->setWordWrap(true);
+    m_translateToast->setMaximumWidth(640);
+    m_translateToast->hide();
+
+    m_translate = new translate::InlineTranslator(this);
+    connect(m_translate,
+            &translate::InlineTranslator::statusChanged,
+            this,
+            [this](const QString& status) {
+                if (m_translateSelection.isEmpty()) {
+                    return;
+                }
+                int kind = 3;
+                switch (m_translate->state()) {
+                    case translate::InlineTranslator::State::Recognizing:
+                    case translate::InlineTranslator::State::Translating:
+                        kind = 0;
+                        break;
+                    case translate::InlineTranslator::State::Done:
+                        kind = m_translate->hasResult() ? 1 : 3;
+                        break;
+                    case translate::InlineTranslator::State::Failed:
+                        kind = 2;
+                        break;
+                    default:
+                        break;
+                }
+                showTranslateToast(status, kind);
+            });
+    connect(m_translate,
+            &translate::InlineTranslator::stateChanged,
+            this,
+            [this]() { update(); });
+
+    // Optional: translate automatically once the selection settles, so the
+    // translation appears on the screenshot without pressing the button.
+    m_autoTranslateTimer = new QTimer(this);
+    m_autoTranslateTimer->setSingleShot(true);
+    m_autoTranslateTimer->setInterval(280);
+    connect(m_autoTranslateTimer, &QTimer::timeout, this, [this]() {
+        if (!ConfigHandler().translateAutoAfterCapture() || m_selection == nullptr ||
+            m_selection->geometry().isEmpty() || m_translate == nullptr ||
+            m_translate->isBusy()) {
+            return;
+        }
+        if (m_translate->hasResult() && m_translateSelection == m_context.selection) {
+            return; // already translated this selection
+        }
+        startInlineTranslation(ConfigHandler().translateTargetDirection());
+    });
+
     // TODO: Make it more clear why this has moved. In Qt6 some timing related
     // to constructors / connect signals has changed so if initPanel is called
     // after the connect a SEGFAULT occurs
@@ -637,7 +694,108 @@ void CaptureWidget::initHelpMessage()
 
 QPixmap CaptureWidget::pixmap()
 {
+    // Export paths (accept, copy, save, pin) all come through here. While a
+    // translation is shown they get the translated picture, with any drawn
+    // annotations still underneath the translation layer.
+    if (m_translate != nullptr && m_translate->showTranslation() &&
+        m_translate->hasResult() && !m_translateSelection.isEmpty() &&
+        m_translateSelection == m_context.selection) {
+        QPixmap composed = QPixmap::fromImage(translatedSelectionImage());
+        composed.setDevicePixelRatio(m_context.screenshot.devicePixelRatio());
+        return composed;
+    }
     return m_context.selectedScreenshotArea();
+}
+
+QImage CaptureWidget::translatedSelectionImage() const
+{
+    // Start from the current selection (which already has the user's drawing
+    // tools baked in by drawToolsData()) and lay the translation over it.
+    QImage base = m_context.selectedScreenshotArea().toImage();
+    if (m_translate == nullptr || base.isNull()) {
+        return base;
+    }
+    const translate::RenderModel& translatedModel = m_translate->model();
+    if (translatedModel.imageSize != base.size()) {
+        return base;
+    }
+    QPainter painter(&base);
+    painter.setRenderHint(QPainter::Antialiasing, true);
+    painter.setRenderHint(QPainter::TextAntialiasing, true);
+    m_translate->paintOverlay(&painter, QRectF(0, 0, base.width(), base.height()));
+    painter.end();
+    return base;
+}
+
+void CaptureWidget::showTranslateToast(const QString& text, int kind)
+{
+    if (m_translateToast == nullptr) {
+        return;
+    }
+    if (text.isEmpty()) {
+        m_translateToast->hide();
+        return;
+    }
+    QColor foreground(232, 232, 236);
+    if (kind == 0) {
+        foreground = QColor(138, 196, 255);
+    } else if (kind == 1) {
+        foreground = QColor(158, 230, 164);
+    } else if (kind == 2) {
+        foreground = QColor(255, 142, 142);
+    }
+    m_translateToast->setStyleSheet(
+      QStringLiteral("QLabel#translateToast { background-color: rgba(22, 22, 26, 228); "
+                     "color: %1; border: 1px solid rgba(255, 255, 255, 28); "
+                     "border-radius: 6px; padding: 5px 10px; font-size: 12px; }")
+        .arg(foreground.name()));
+    m_translateToast->setMaximumWidth(
+      qMax(180, qMin(640, width() - 16)));
+    m_translateToast->setText(text);
+    m_translateToast->adjustSize();
+    const QRect sel = m_selection != nullptr ? m_selection->geometry().normalized() : rect();
+    QPoint pos(sel.left(), sel.bottom() + 8);
+    if (pos.y() + m_translateToast->height() > height() - 4) {
+        pos.setY(qMax(4, sel.top() - m_translateToast->height() - 8));
+    }
+    pos.setX(qBound(4, pos.x(), qMax(4, width() - m_translateToast->width() - 4)));
+    m_translateToast->move(pos);
+    m_translateToast->show();
+    m_translateToast->raise();
+}
+
+void CaptureWidget::resetInlineTranslation()
+{
+    if (m_autoTranslateTimer != nullptr) {
+        m_autoTranslateTimer->stop();
+    }
+    if (m_translate != nullptr) {
+        m_translate->cancel();
+    }
+    m_translateSelection = QRect();
+    m_translateTarget = QRectF();
+    if (m_translateToast != nullptr) {
+        m_translateToast->hide();
+    }
+    update();
+}
+
+void CaptureWidget::startInlineTranslation(const QString& directionId)
+{
+    if (m_selection == nullptr || m_selection->geometry().isEmpty() ||
+        m_translate == nullptr) {
+        OverlayMessage::push(tr("请先框选一块带文字的区域"));
+        return;
+    }
+    m_translateSelection = m_context.selection;
+    m_translateTarget = QRectF(m_selection->geometry().normalized());
+    if (m_translateToast != nullptr) {
+        m_translateToast->hide();
+    }
+    // Raw selection pixels (without any translation already drawn on top).
+    const QImage source = m_context.selectedScreenshotArea().toImage();
+    m_translate->start(source, directionId);
+    update();
 }
 
 QPixmap CaptureWidget::originalScreenshot() const
@@ -762,6 +920,11 @@ void CaptureWidget::startScrollCapture()
 
 QImage CaptureWidget::editedSelectionImage() const
 {
+    if (m_translate != nullptr && m_translate->showTranslation() &&
+        m_translate->hasResult() && !m_translateSelection.isEmpty() &&
+        m_translateSelection == m_context.selection) {
+        return translatedSelectionImage();
+    }
     return m_context.selectedScreenshotArea().toImage();
 }
 
@@ -1103,6 +1266,16 @@ void CaptureWidget::paintEvent(QPaintEvent* paintEvent)
     }
     if (save)
         painter.restore();
+    // In-place translation: the screenshot underneath is untouched; patches
+    // and vector translations are painted straight over the selection area.
+    if (m_translate != nullptr && m_translate->showTranslation() &&
+        m_translate->hasResult() && !m_translateTarget.isEmpty() &&
+        m_selection != nullptr && m_selection->isVisible()) {
+        if (m_translateToast != nullptr) {
+            m_translateToast->raise();
+        }
+        m_translate->paintOverlay(&painter, m_translateTarget);
+    }
     // draw inactive region
     drawInactiveRegion(&painter);
 
@@ -1756,6 +1929,16 @@ void CaptureWidget::initSelection()
         updateCursor();
         updateSizeIndicator();
         OverlayMessage::pop();
+        // A moved or resized selection makes the old translation stale: drop
+        // it (and any pending answer) and let the next click start over.
+        if (m_autoTranslateTimer != nullptr) {
+            m_autoTranslateTimer->stop();
+        }
+        if (m_translate != nullptr &&
+            (m_translate->state() != translate::InlineTranslator::State::Idle ||
+             !m_translateSelection.isEmpty())) {
+            resetInlineTranslation();
+        }
     });
     connect(m_selection, &SelectionWidget::geometrySettled, this, [this]() {
         if (m_selection->isVisibleTo(this)) {
@@ -1778,6 +1961,11 @@ void CaptureWidget::initSelection()
             }
             m_buttonHandler->updatePosition(m_selection->geometry());
             m_buttonHandler->show();
+            if (m_autoTranslateTimer != nullptr && m_translate != nullptr &&
+                ConfigHandler().translateAutoAfterCapture() &&
+                !m_context.selection.isEmpty()) {
+                m_autoTranslateTimer->start(); // debounced: ignores quick drags
+            }
         } else {
             m_buttonHandler->hide();
         }
@@ -1949,19 +2137,54 @@ void CaptureWidget::handleToolSignal(CaptureTool::Request r)
             startScrollCapture();
             break;
         case CaptureTool::REQ_TRANSLATE: {
-            // Like AI search: keep the overlay where it is and open the
-            // translation window next to the selection. OCR starts inside the
-            // window, on a worker thread.
+            // In-place translation: stay on this overlay and draw the
+            // translated text over the selection itself. A further click
+            // toggles between the translation and the untouched screenshot.
             if (m_selection == nullptr || m_selection->geometry().isEmpty()) {
                 OverlayMessage::push(tr("请先框选一块带文字的区域"));
                 break;
             }
-            const QRect local = m_selection->geometry();
-            const QRect global(mapToGlobal(local.topLeft()), local.size());
-            TranslationWindow::showFor(
-              editedSelectionImage(),
-              global,
-              ConfigHandler().translateAutoAfterCapture());
+            if (m_translate == nullptr) {
+                break;
+            }
+            if (m_autoTranslateTimer != nullptr) {
+                m_autoTranslateTimer->stop();
+            }
+            QString direction = ConfigHandler().translateTargetDirection();
+            if (direction.isEmpty()) {
+                direction = QStringLiteral("auto");
+            }
+            if (m_translate->isBusy()) {
+                OverlayMessage::push(tr("正在识别/翻译文字，请稍候…"));
+                break;
+            }
+            const bool sameSelection = !m_translateSelection.isEmpty() &&
+                                       m_translateSelection == m_context.selection;
+            const QString requested = direction == QStringLiteral("auto")
+                                        ? QStringLiteral("auto")
+                                        : direction;
+            if (sameSelection && m_translate->hasResult() &&
+                m_translate->requestedDirection() == requested) {
+                const bool show = !m_translate->showTranslation();
+                m_translate->setShowTranslation(show);
+                if (show) {
+                    showTranslateToast(m_translate->status(), 1);
+                } else {
+                    showTranslateToast(tr("已切回原图（再点「翻译」显示译文）"), 3);
+                }
+                update();
+                break;
+            }
+            if (sameSelection && m_translate->hasOcr()) {
+                // Direction changed since the OCR pass: only translate again.
+                if (m_selection != nullptr) {
+                    m_translateTarget = QRectF(m_selection->geometry().normalized());
+                }
+                m_translate->retranslate(requested);
+                update();
+                break;
+            }
+            startInlineTranslation(requested);
             break;
         }
         case CaptureTool::REQ_AI_SEARCH:

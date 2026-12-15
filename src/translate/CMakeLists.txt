@@ -80,10 +80,8 @@ target_sources(
           translationlayout.cpp
           translateservice.h
           translateservice.cpp
-          translateview.h
-          translateview.cpp
-          translationwindow.h
-          translationwindow.cpp
+          inlinetranslator.h
+          inlinetranslator.cpp
           translateconfigwidget.h
           translateconfigwidget.cpp
           translatetest.h

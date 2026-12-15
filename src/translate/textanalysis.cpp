@@ -422,26 +422,114 @@ void organizeReadingOrder(QVector<OcrLine>* lines)
     }
 }
 
+namespace {
+
+bool isLatinAlnum(QChar c)
+{
+    return isLatinLetter(c) || (c.unicode() >= '0' && c.unicode() <= '9');
+}
+
+// Appends one wrapped line to the paragraph text sent to the model.
+//  * Latin source: words are separated by a single space; a hyphen at the end
+//    of a line before a lowercase word is a word break ("transla-" + "tion").
+//  * CJK source: lines join directly; a space is only kept between two Latin
+//    words/numbers (an English name wrapped across two Chinese lines).
+void appendWrappedLine(QString* source, const QString& next, Language language)
+{
+    const QString add = next.trimmed();
+    if (add.isEmpty()) {
+        return;
+    }
+    if (language == Language::English) {
+        if (!source->isEmpty()) {
+            if (source->back() == QLatin1Char('-') && add.front().isLower()) {
+                source->chop(1);
+            } else {
+                source->append(QLatin1Char(' '));
+            }
+        }
+    } else if (!source->isEmpty()) {
+        if (isLatinAlnum(source->back()) && isLatinAlnum(add.front())) {
+            source->append(QLatin1Char(' '));
+        }
+    }
+    source->append(add);
+}
+
+} // namespace
+
 QVector<TranslateItem> planTranslation(const QVector<OcrLine>& lines,
                                        Direction direction)
 {
     QVector<TranslateItem> items;
     items.reserve(lines.size());
     const Language source = sourceLanguage(direction);
+    // Last translatable line seen, or nullptr when the previous line was not a
+    // candidate (mixed language / punctuation only), which ends a unit.
+    const OcrLine* previous = nullptr;
+
     for (const OcrLine& line : lines) {
-        TranslateItem item;
-        item.lineId = line.lineId;
-        item.source = line.text;
-        item.language = detectLanguage(line.text);
+        const Language language = detectLanguage(line.text);
         // Only lines in the direction's source language are sent to the model.
         // In a mixed screenshot (Chinese UI with English button labels):
         //  * zh->en leaves the English labels as they are, and
         //  * ja->zh must not feed English labels to the Japanese-Chinese model
         //    either (they would come back as noise).
         // Lines with no letters (numbers, punctuation) stay untouched too.
-        item.translate = direction != Direction::None &&
-                         item.language == source;
-        items.append(item);
+        const bool translate = direction != Direction::None &&
+                               language == source &&
+                               !line.text.trimmed().isEmpty();
+        if (!translate) {
+            TranslateItem item;
+            item.groupId = int(items.size());
+            item.lineIds.append(line.lineId);
+            item.source = line.text.trimmed();
+            item.language = language;
+            item.translate = false;
+            items.append(item);
+            previous = nullptr;
+            continue;
+        }
+
+        bool merged = false;
+        if (previous != nullptr && !items.isEmpty()) {
+            TranslateItem& last = items.last();
+            const bool sameParagraph = previous->paragraphId >= 0 &&
+                                       line.paragraphId == previous->paragraphId;
+            const bool below = line.box.center().y() > previous->box.center().y();
+            const int vGap = line.box.top() - previous->box.bottom() - 1;
+            const int h = qMax(1, qMax(line.box.height(), previous->box.height()));
+            // 0.9 line heights: lines wrapped inside one paragraph sit much
+            // closer than that, while separate controls / list rows have a
+            // larger gap and must stay independent translation units.
+            const bool close = vGap <= int(0.9 * h);
+            const bool sameColumn =
+              horizontalOverlap(line.box, previous->box) > 0 ||
+              horizontalGap(line.box, previous->box) <= int(0.9 * h);
+            if (last.translate && last.language == language && sameParagraph &&
+                below && close && sameColumn) {
+                const int before = int(last.source.size());
+                appendWrappedLine(&last.source, line.text, language);
+                const int inserted =
+                  int(last.source.size()) - before - int(line.text.trimmed().size());
+                if (inserted > 0 && last.separator.isEmpty()) {
+                    last.separator = QStringLiteral(" ");
+                }
+                last.lineIds.append(line.lineId);
+                previous = &line;
+                merged = true;
+            }
+        }
+        if (!merged) {
+            TranslateItem item;
+            item.groupId = int(items.size());
+            item.lineIds.append(line.lineId);
+            item.source = line.text.trimmed();
+            item.language = language;
+            item.translate = true;
+            items.append(item);
+            previous = &line;
+        }
     }
     return items;
 }

@@ -62,19 +62,23 @@ Direction autoDirection(const QString& text);
 // article, used to translate with context).
 void organizeReadingOrder(QVector<OcrLine>* lines);
 
-// One translation unit: one OCR line. The pipeline batches them, but the UI
-// and the cache stay per line so a single box maps to a single translation.
+// One translation unit. Consecutive lines of the same language inside one
+// paragraph are joined into a single unit so the model sees whole sentences
+// and keeps cross-line context; single lines stay units of their own.
 struct TranslateItem
 {
-    int lineId{ -1 };
-    QString source;
+    int groupId{ -1 };       // key used in the translate request / result maps
+    QVector<int> lineIds;    // OCR line ids covered by this unit, in order
+    QString source;          // text actually sent to the model
+    QString separator;       // what was inserted between lines (" " or "")
     Language language{ Language::Unknown };
-    bool translate{ true }; // false = already in the target language, keep as-is
+    bool translate{ true };  // false = already in the target language, keep as-is
 };
 
-// Decides per line whether it needs translating in `direction`: lines already in
-// the target language are left alone (a Chinese UI with English button labels
-// translated zh->en should not mangle the labels).
+// Decides per paragraph whether it needs translating in `direction`: lines
+// already in the target language are left alone (a Chinese UI with English
+// button labels translated zh->en should not mangle the labels). Result order
+// follows reading order; `groupId` indexes the returned vector.
 QVector<TranslateItem> planTranslation(const QVector<OcrLine>& lines,
                                        Direction direction);
 

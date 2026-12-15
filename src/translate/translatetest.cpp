@@ -46,6 +46,17 @@ struct TestLog
     void note(const QString& text) { report->append(QStringLiteral("# ") + text); }
 };
 
+QString normalize(const QString& text)
+{
+    QString out;
+    for (QChar c : text) {
+        if (!c.isSpace()) {
+            out += c;
+        }
+    }
+    return out;
+}
+
 QFont uiFont(qreal pixelSize, bool bold = false)
 {
     QFont font;
@@ -441,6 +452,143 @@ int runTranslateSelfTest(QStringList* reportOut)
         log.check(QStringLiteral("translation text listed in reading order"),
                   translatedPlainText(model).contains(QStringLiteral("自动换行")));
         translated.save(QDir::tempPath() + QStringLiteral("/aishot-translate-layout.png"));
+    }
+
+    // ---- paragraph units, splitting and width-preserving layout -----------
+    {
+        auto makeLine = [](int id, const QString& text, const QRect& box, int paragraph) {
+            OcrLine line;
+            line.text = text;
+            line.box = box;
+            line.confidence = 0.95;
+            line.lineId = id;
+            line.blockId = 0;
+            line.paragraphId = paragraph;
+            return line;
+        };
+        QVector<OcrLine> wrapped;
+        wrapped << makeLine(0, QStringLiteral("截图完成之后程序会自动识别画面里的文字，"), QRect(48, 36, 520, 34), 0)
+                << makeLine(1, QStringLiteral("然后把它们连成完整的句子交给本地模型翻译，"), QRect(48, 76, 520, 34), 0)
+                << makeLine(2, QStringLiteral("最后把译文按原来的行宽覆盖回原位。"), QRect(48, 116, 420, 34), 0);
+        const QVector<TranslateItem> grouped = planTranslation(wrapped, Direction::ZhEn);
+        log.check(QStringLiteral("paragraph: wrapped lines become one translation unit"),
+                  grouped.size() == 1 && grouped[0].translate && grouped[0].lineIds.size() == 3 &&
+                    grouped[0].source == QStringLiteral("截图完成之后程序会自动识别画面里的文字，然后把它们连成完整的句子交给本地模型翻译，最后把译文按原来的行宽覆盖回原位。"),
+                  grouped.isEmpty() ? QString() : grouped[0].source);
+
+        QVector<OcrLine> separate;
+        separate << makeLine(0, QStringLiteral("保存"), QRect(40, 40, 56, 34), 0)
+                 << makeLine(1, QStringLiteral("取消"), QRect(40, 160, 56, 34), 1)
+                 << makeLine(2, QStringLiteral("设置"), QRect(200, 40, 56, 34), 0);
+        const QVector<TranslateItem> splitPlan = planTranslation(separate, Direction::ZhEn);
+        log.check(QStringLiteral("paragraph: separate labels stay separate units"),
+                  splitPlan.size() == 3 && splitPlan[0].translate && splitPlan[1].translate &&
+                    splitPlan[2].translate && splitPlan[0].lineIds.size() == 1 &&
+                    splitPlan[1].lineIds.size() == 1 && splitPlan[2].lineIds.size() == 1,
+                  QStringLiteral("%1 units").arg(splitPlan.size()));
+
+        QVector<OcrLine> enLines;
+        enLines << makeLine(0, QStringLiteral("This is a long sen-"), QRect(40, 40, 320, 34), 0)
+                << makeLine(1, QStringLiteral("tence that wraps nicely"), QRect(40, 78, 320, 34), 0);
+        const QVector<TranslateItem> enPlan = planTranslation(enLines, Direction::EnZh);
+        log.check(QStringLiteral("paragraph: English lines join with spaces and re-join hyphenated words"),
+                  enPlan.size() == 1 &&
+                    enPlan[0].source == QStringLiteral("This is a long sentence that wraps nicely"),
+                  enPlan.isEmpty() ? QString() : enPlan[0].source);
+
+        // Splitting a paragraph translation back across lines of different widths.
+        QVector<RenderLine> refs(3);
+        refs[0].lineId = 0;
+        refs[0].ink = QRect(48, 36, 520, 34);
+        refs[0].box = refs[0].ink;
+        refs[0].patch = refs[0].ink.adjusted(-2, -2, 2, 2);
+        refs[0].fontSizePx = 32;
+        refs[1] = refs[0];
+        refs[1].lineId = 1;
+        refs[1].ink = QRect(48, 76, 460, 34);
+        refs[1].box = refs[1].ink;
+        refs[1].patch = refs[1].ink.adjusted(-2, -2, 2, 2);
+        refs[2] = refs[0];
+        refs[2].lineId = 2;
+        refs[2].ink = QRect(48, 116, 220, 34);
+        refs[2].box = refs[2].ink;
+        refs[2].patch = refs[2].ink.adjusted(-2, -2, 2, 2);
+
+        const QString sentence = QStringLiteral("After the screenshot is finished the program recognises the text in the picture, then joins the pieces into complete sentences for the local model, and finally draws the translation back over the original line widths.");
+        const QStringList pieces = splitTranslationAcrossLines(sentence, refs, Language::English);
+        const QString joinedPieces = normalize(pieces.join(QStringLiteral(" ")));
+        log.check(QStringLiteral("split: every line gets a piece and no word is lost"),
+                  pieces.size() == 3 && !pieces[0].trimmed().isEmpty() &&
+                    !pieces[1].trimmed().isEmpty() && !pieces[2].trimmed().isEmpty() &&
+                    joinedPieces == normalize(sentence),
+                  pieces.join(QStringLiteral(" | ")));
+        bool piecesFit = true;
+        QString pieceDetail;
+        for (int i = 0; i < 3; ++i) {
+            RenderLine l = refs[i];
+            l.translation = pieces[i];
+            l.hasTranslation = true;
+            const FittedText f = fitTranslationText(l, QRectF(l.patch), 1.0);
+            piecesFit = piecesFit && f.fits && f.bounds.left() >= l.ink.left() - 1.5 &&
+                        f.bounds.width() <= l.ink.width() + 1.5;
+            pieceDetail += QStringLiteral("%1: %2px x%3 w%4/%5 fits=%6 sp%7 \"%8\" | ")
+                             .arg(i).arg(f.pixelSize).arg(f.bounds.left(), 0, 'f', 1)
+                             .arg(f.bounds.width(), 0, 'f', 1)
+                             .arg(l.ink.width()).arg(int(f.fits))
+                             .arg(f.letterSpacing, 0, 'f', 2).arg(l.translation.left(12));
+        }
+        log.check(QStringLiteral("layout: split pieces fit the original line widths"),
+                  piecesFit, pieceDetail.left(260));
+
+        const QString cjk = QStringLiteral("这是一个用来测试按行宽拆分译文的中文句子我们继续写下去直到够长");
+        const QStringList cjkPieces = splitTranslationAcrossLines(cjk, refs, Language::Chinese);
+        log.check(QStringLiteral("split: CJK translation splits at characters without losing any"),
+                  cjkPieces.size() == 3 && normalize(cjkPieces.join(QString())) == cjk &&
+                    cjkPieces[0].size() > cjkPieces[2].size(),
+                  cjkPieces.join(QStringLiteral(" | ")));
+        const QStringList cjkOne = splitTranslationAcrossLines(QStringLiteral("短译文"), refs, Language::Chinese);
+        log.check(QStringLiteral("split: short translation leaves extra lines empty instead of duplicating"),
+                  cjkOne.size() == 3 && normalize(cjkOne.join(QString())) == QStringLiteral("短译文"),
+                  cjkOne.join(QStringLiteral(" | ")));
+
+        // Group translation applied to a real render model.
+        QImage page(700, 240, QImage::Format_RGB32);
+        page.fill(Qt::white);
+        {
+            QPainter p(&page);
+            p.setFont(uiFont(24));
+            p.setPen(QColor(20, 20, 24));
+            p.drawText(QPointF(50, 60), wrapped[0].text);
+            p.drawText(QPointF(50, 100), wrapped[1].text);
+            p.drawText(QPointF(50, 140), wrapped[2].text);
+        }
+        OcrResult groupOcr;
+        groupOcr.ok = true;
+        groupOcr.imageSize = page.size();
+        groupOcr.lines = wrapped;
+        RenderModel groupModel = buildRenderModel(page, groupOcr);
+        QHash<int, QString> groupTr;
+        groupTr.insert(0, sentence);
+        applyGroupTranslations(&groupModel, grouped, groupTr, Language::English);
+        bool widthOk = true;
+        bool anyFilled = false;
+        QString widthDetail;
+        for (const RenderLine& l : groupModel.lines) {
+            if (!l.hasTranslation) {
+                continue;
+            }
+            const FittedText f = fitTranslationText(l, QRectF(l.patch), 1.0);
+            widthOk = widthOk && !l.translation.trimmed().isEmpty() && f.fits &&
+                      f.bounds.left() >= l.ink.left() - 1.5 &&
+                      f.bounds.width() <= l.ink.width() + 1.5;
+            anyFilled = anyFilled || f.bounds.width() >= l.ink.width() * 0.7;
+            widthDetail += QStringLiteral("%1: %2\"->%3 w%4/%5 | ")
+                             .arg(l.lineId).arg(l.translation.left(12)).arg(f.pixelSize)
+                             .arg(f.bounds.width(), 0, 'f', 0).arg(l.ink.width());
+        }
+        log.check(QStringLiteral("layout: paragraph translation is split across lines and keeps each line's width"),
+                  groupModel.translated == 3 && widthOk && anyFilled, widthDetail.left(280));
+        composeTranslated(groupModel, true).save(QDir::tempPath() + QStringLiteral("/aishot-translate-paragraph.png"));
     }
 
     // ---- translation engine -------------------------------------------------

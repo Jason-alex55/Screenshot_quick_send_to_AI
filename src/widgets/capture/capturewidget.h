@@ -39,6 +39,9 @@ class QNetworkReply;
 class ColorPicker;
 class NotifierBox;
 class HoverEventFilter;
+namespace translate {
+class InlineTranslator;
+}
 #if !defined(DISABLE_UPDATE_CHECKER)
 class UpdateNotificationWidget;
 #endif
@@ -233,6 +236,15 @@ private:
 
     void processPixmapWithTool(QPixmap* pixmap, CaptureTool* tool);
 
+    // In-place translation: OCR + local translation of the current selection,
+    // drawn directly on top of the screenshot inside this overlay. Nothing
+    // opens a separate window; copy / accept / save export the translated
+    // pixels while the translation is shown.
+    void startInlineTranslation(const QString& directionId);
+    void resetInlineTranslation();
+    void showTranslateToast(const QString& text, int kind); // 0 busy, 1 ok, 2 error, 3 neutral
+    QImage translatedSelectionImage() const;
+
     CaptureTool* activeButtonTool() const;
     CaptureTool::Type activeButtonToolType() const;
 
@@ -337,4 +349,11 @@ private:
     int m_gridSize{ 10 };
 
     bool m_clipboardWorkaroundDone{ false };
+
+    // Inline translation state (see startInlineTranslation()).
+    translate::InlineTranslator* m_translate{ nullptr };
+    QRect m_translateSelection; // selection that m_translate was started on, device px
+    QRectF m_translateTarget;   // the same selection in widget-logical pixels
+    QLabel* m_translateToast{ nullptr };
+    QTimer* m_autoTranslateTimer{ nullptr };
 };

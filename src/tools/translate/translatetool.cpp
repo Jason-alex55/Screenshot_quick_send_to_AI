@@ -36,7 +36,7 @@ TranslateTool::TranslateTool(QObject* parent)
 
 bool TranslateTool::closeOnButtonPressed() const
 {
-    // Stay on screen, like AI search: the window opens next to the selection.
+    // Stay on screen: the translation is painted over the selection itself.
     return false;
 }
 

@@ -54,7 +54,7 @@ TranslateConfigWidget::TranslateConfigWidget(QWidget* parent)
     auto* behaviorLayout = new QVBoxLayout(behavior);
 
     m_autoCheck =
-      new SettingsSwitch(tr("截图后直接翻译（自动打开结果窗并开始翻译）"), behavior);
+      new SettingsSwitch(tr("框选完成后自动翻译（译文直接覆盖在截图上）"), behavior);
     behaviorLayout->addWidget(m_autoCheck);
 
     m_showButtonCheck =

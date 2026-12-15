@@ -46,7 +46,6 @@ constexpr const char* visibleInDockProperty = "_visibleInDock";
 #endif
 
 #include "ai/ailogging.h"
-#include "translate/translationwindow.h"
 #include "config/cacheutils.h"
 #include "config/configresolver.h"
 #include "config/configwindow.h"
@@ -1704,19 +1703,6 @@ void Flameshot::exportCapture(const QPixmap& capture,
           });
     }
 #endif
-
-    // "Translate right after capture": once the shot has been exported (copy /
-    // save / pin as usual), open the translation result window with OCR and
-    // translation already running. Off by default; the toolbar's 翻译 button
-    // remains the manual path. Pure print/geometry CLI requests never open UI.
-    if (ConfigHandler().translateAutoAfterCapture() && !capture.isNull() &&
-        !(tasks & CR::PRINT_GEOMETRY) && !(tasks & CR::PRINT_RAW)) {
-        const QImage shot = capture.toImage();
-        const QRect anchor = selection;
-        QTimer::singleShot(140, qApp, [shot, anchor]() {
-            TranslationWindow::showFor(shot, anchor, true);
-        });
-    }
 
     if (!(tasks & CR::UPLOAD)) {
         emit captureTaken(capture);
