@@ -14,7 +14,6 @@
 #include <QLabel>
 #include <QMessageBox>
 #include <QPushButton>
-#include <QSignalBlocker>
 
 VisualsEditor::VisualsEditor(QWidget* parent)
   : QWidget(parent)
@@ -33,48 +32,8 @@ void VisualsEditor::updateComponents()
     // colour preview of the icons needs its own refresh.
     m_buttonList->refreshIcons();
     m_colorEditor->updateComponents();
-    if (m_fontSizeBox != nullptr) {
-        const QSignalBlocker blocker(m_fontSizeBox);
-        const int index =
-          m_fontSizeBox->findData(ConfigHandler().settingsFontSize());
-        m_fontSizeBox->setCurrentIndex(index >= 0 ? index : 1);
-    }
     int opacity = ConfigHandler().contrastOpacity();
     m_opacitySlider->setMapedValue(0, opacity, 255);
-}
-
-void VisualsEditor::initFontSize()
-{
-    auto* box = new QGroupBox(tr("设置界面字体大小"), this);
-    auto* boxLayout = new QVBoxLayout(box);
-
-    auto* row = new QHBoxLayout();
-    auto* caption = new QLabel(tr("字体大小"), box);
-    m_fontSizeBox = new QComboBox(box);
-    m_fontSizeBox->setObjectName(QStringLiteral("settingsFontSize"));
-    m_fontSizeBox->addItem(tr("标准"), QStringLiteral("standard"));
-    m_fontSizeBox->addItem(tr("较大（默认）"), QStringLiteral("large"));
-    m_fontSizeBox->addItem(tr("大"), QStringLiteral("xlarge"));
-    m_fontSizeBox->addItem(tr("特大"), QStringLiteral("xxlarge"));
-    const int index = m_fontSizeBox->findData(ConfigHandler().settingsFontSize());
-    m_fontSizeBox->setCurrentIndex(index >= 0 ? index : 1);
-    row->addWidget(caption);
-    row->addWidget(m_fontSizeBox, 1);
-    boxLayout->addLayout(row);
-
-    auto* hint = new QLabel(tr("只改变设置窗口里的文字大小，立即生效。"), box);
-    hint->setWordWrap(true);
-    boxLayout->addWidget(hint);
-    m_layout->addWidget(box);
-
-    connect(m_fontSizeBox,
-            QOverload<int>::of(&QComboBox::currentIndexChanged),
-            this,
-            [this](int) {
-                ConfigHandler().setSettingsFontSize(
-                  m_fontSizeBox->currentData().toString());
-                emit settingsFontChanged();
-            });
 }
 
 void VisualsEditor::initOpacitySlider()
@@ -112,7 +71,6 @@ void VisualsEditor::initOpacitySlider()
 
 void VisualsEditor::initWidgets()
 {
-    initFontSize();
     initTranslations();
 
     // Toolbar buttons comes straight after Language: the list is long, and it

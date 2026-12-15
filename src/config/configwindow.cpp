@@ -51,22 +51,11 @@ QColor inkFor(const QColor& background)
                                                : QColor(20, 22, 26);
 }
 
-// Base point size for the settings window body text. "standard" is already
-// larger than the old fixed 9 pt system default; "large" (the default) is
-// slightly bigger still so the dialog reads comfortably on a 1080p screen.
-qreal settingsBasePoint(const QString& choice)
-{
-    if (choice == QStringLiteral("standard")) {
-        return 10.0;
-    }
-    if (choice == QStringLiteral("xlarge")) {
-        return 13.0;
-    }
-    if (choice == QStringLiteral("xxlarge")) {
-        return 14.5;
-    }
-    return 11.5; // "large" / anything unrecognised
-}
+// Settings item text (check boxes, labels, edits, combo boxes, buttons)
+// inherits the dialog's font. The old fixed 9 pt default was too small to read
+// comfortably, so the body text is set one step larger; page titles and the
+// sidebar keep their original sizes (see settings.qss).
+constexpr qreal kSettingsBodyPoint = 11.0;
 } // namespace
 
 ConfigWindow::ConfigWindow(QWidget* parent)
@@ -146,10 +135,6 @@ ConfigWindow::ConfigWindow(QWidget* parent)
     // Picking a preset recolours the toolbar *and* this dialog, live.
     connect(m_visuals->colorEditor(),
             &UIcolorEditor::colorsChanged,
-            this,
-            &ConfigWindow::applyTheme);
-    connect(m_visuals,
-            &VisualsEditor::settingsFontChanged,
             this,
             &ConfigWindow::applyTheme);
 
@@ -309,9 +294,8 @@ void ConfigWindow::applyTheme()
     const QColor accent =
       ColorUtils::colorIsDark(main) || main.lightness() < 205 ? main : contrast;
 
-    const qreal base = settingsBasePoint(config.settingsFontSize());
     QFont baseFont = font();
-    baseFont.setPointSizeF(base);
+    baseFont.setPointSizeF(kSettingsBodyPoint);
     setFont(baseFont);
 
     QFile file(QStringLiteral(":/settings.qss"));
@@ -327,10 +311,6 @@ void ConfigWindow::applyTheme()
         sheet.replace(QStringLiteral("%NAV_TEXT%"), translucent(navInk, 196));
         sheet.replace(QStringLiteral("%NAV_SUB%"), translucent(navInk, 140));
         sheet.replace(QStringLiteral("%NAV_HOVER%"), translucent(navInk, 22));
-        sheet.replace(QStringLiteral("%NAV_FONT%"), QString::number(base + 1.0, 'f', 1));
-        sheet.replace(QStringLiteral("%BRAND_FONT%"), QString::number(base + 2.0, 'f', 1));
-        sheet.replace(QStringLiteral("%TITLE_FONT%"), QString::number(base + 7.0, 'f', 1));
-        sheet.replace(QStringLiteral("%GROUP_FONT%"), QString::number(base + 0.5, 'f', 1));
         setStyleSheet(sheet);
     }
 

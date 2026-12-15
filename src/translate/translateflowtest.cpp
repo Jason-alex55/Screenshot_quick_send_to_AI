@@ -12,7 +12,6 @@
 #include "translationlayout.h"
 
 #include "config/configwindow.h"
-#include "config/visualseditor.h"
 #include "tools/capturetool.h"
 #include "tools/ocr/ocrtool.h"
 #include "tools/translate/translatetool.h"
@@ -377,17 +376,14 @@ struct ConfigGuard
 {
     QString direction;
     bool autoTranslate;
-    QString settingsFontSize;
     ConfigGuard()
       : direction(ConfigHandler().translateTargetDirection())
       , autoTranslate(ConfigHandler().translateAutoAfterCapture())
-      , settingsFontSize(ConfigHandler().settingsFontSize())
     {}
     ~ConfigGuard()
     {
         ConfigHandler().setTranslateTargetDirection(direction);
         ConfigHandler().setTranslateAutoAfterCapture(autoTranslate);
-        ConfigHandler().setSettingsFontSize(settingsFontSize);
     }
 };
 
@@ -561,66 +557,22 @@ int runTranslateUiTest(QStringList* reportOut)
         widget.close();
     }
 
-    // ---- settings window font size ----------------------------------------
+    // ---- settings window body font ----------------------------------------
     {
         ConfigWindow window;
         window.show();
         settle(80);
-        window.grab().save(QDir::tempPath() + QStringLiteral("/aishot-settings-window.png"));
         QComboBox* sizeBox = window.findChild<QComboBox*>(QStringLiteral("settingsFontSize"));
-        const QString defaultChoice = ConfigHandler().settingsFontSize();
-        const qreal defaultPt = window.font().pointSizeF();
-        log.check(QStringLiteral("settings window: default font is larger than the old 9 pt"),
-                  defaultPt >= 11.0 && sizeBox != nullptr && sizeBox->count() >= 4,
-                  QStringLiteral("default=%1 pt, choices=%2")
-                    .arg(defaultPt, 0, 'f', 1)
-                    .arg(sizeBox != nullptr ? sizeBox->count() : 0));
-        bool sizesGrow = true;
-        QString sizeDetail;
-        if (sizeBox != nullptr) {
-            for (int i = 0; i < sizeBox->count(); ++i) {
-                sizeBox->setCurrentIndex(i);
-                settle(30);
-                const qreal pt = window.font().pointSizeF();
-                if (i > 0 && pt <= defaultPt && sizeBox->currentData().toString() != defaultChoice) {
-                    // Only assert monotonic growth across the four presets below.
-                }
-                sizeDetail += QStringLiteral("%1=%2pt ")
-                                .arg(sizeBox->itemText(i)).arg(pt, 0, 'f', 1);
-            }
-            // Pick 大 and make sure the window really grows, then persists.
-            sizeBox->setCurrentIndex(sizeBox->findData(QStringLiteral("xlarge")));
-            settle(30);
-            const qreal largePt = window.font().pointSizeF();
-            sizesGrow = largePt > defaultPt && ConfigHandler().settingsFontSize() == QStringLiteral("xlarge");
-            sizeDetail += QStringLiteral("| persisted=%1").arg(ConfigHandler().settingsFontSize());
-            log.check(QStringLiteral("settings window: choosing a larger size grows the text live and saves"),
-                      sizesGrow, sizeDetail);
-            sizeBox->setCurrentIndex(sizeBox->findData(QStringLiteral("standard")));
-            settle(30);
-            const qreal smallPt = window.font().pointSizeF();
-            log.check(QStringLiteral("settings window: standard size is smallest and still above 9 pt"),
-                      smallPt >= 9.5 && smallPt < largePt,
-                      QStringLiteral("standard=%1 pt, large=%2 pt")
-                        .arg(smallPt, 0, 'f', 1).arg(largePt, 0, 'f', 1));
-        }
-        QToolButton* interfaceNav = nullptr;
+        log.check(QStringLiteral("settings window: body text is larger than the old 9 pt default"),
+                  window.font().pointSizeF() >= 10.5,
+                  QStringLiteral("%1 pt").arg(window.font().pointSizeF(), 0, 'f', 1));
+        log.check(QStringLiteral("settings window: no font size chooser is offered"),
+                  sizeBox == nullptr);
         QToolButton* translateNav = nullptr;
         for (QToolButton* nav : window.findChildren<QToolButton*>()) {
-            if (nav->text() == QStringLiteral("自定义界面")) {
-                interfaceNav = nav;
-            } else if (nav->text() == QStringLiteral("翻译")) {
+            if (nav->text() == QStringLiteral("翻译")) {
                 translateNav = nav;
             }
-        }
-        log.check(QStringLiteral("settings window: 自定义界面 page offers the size chooser"),
-                  interfaceNav != nullptr && translateNav != nullptr, QString());
-        if (interfaceNav != nullptr && sizeBox != nullptr) {
-            interfaceNav->click();
-            settle(80);
-            log.check(QStringLiteral("settings window: font size chooser is visible on the interface page"),
-                      sizeBox->isVisible());
-            window.grab().save(QDir::tempPath() + QStringLiteral("/aishot-settings-font.png"));
         }
         if (translateNav != nullptr) {
             translateNav->click();

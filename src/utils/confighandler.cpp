@@ -162,9 +162,6 @@ static QMap<class QString, QSharedPointer<ValueHandler>>
     OPTION("undoLimit"                   ,BoundedInt         ( 0, 999, 100   )),
     // Interface tab
     OPTION("uiLanguage"                  ,String             ( "auto"        )),
-    // Settings window font size choice. "large" is deliberately a bit bigger
-    // than the old fixed 9 pt default; the other values scale everything.
-    OPTION("settingsFontSize"            ,String             ( "large"       )),
     // Default palette: #D63B74 (rose, toolbar) + #1C1C1C (charcoal, glyphs /
     // active tool). This is the "rose + charcoal" preset the user settled on
     // on 2026-12-01.
