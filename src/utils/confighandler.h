@@ -128,6 +128,11 @@ public:
     CONFIG_GETTER_SETTER(translateTargetDirection, setTranslateTargetDirection, QString)
     CONFIG_GETTER_SETTER(translateShowButton, setTranslateShowButton, bool)
     CONFIG_GETTER_SETTER(translateModelsDir, setTranslateModelsDir, QString)
+    // Translation engine: "local" (default) or "deepseek" (API with local fallback).
+    CONFIG_GETTER_SETTER(translateBackend, setTranslateBackend, QString)
+    CONFIG_GETTER_SETTER(translateDeepSeekApiKey, setTranslateDeepSeekApiKey, QString)
+    CONFIG_GETTER_SETTER(translateDeepSeekBaseUrl, setTranslateDeepSeekBaseUrl, QString)
+    CONFIG_GETTER_SETTER(translateDeepSeekModel, setTranslateDeepSeekModel, QString)
     CONFIG_GETTER(trimInactiveWebMemory, bool)
     // Rope (图绳). The save path is empty by default, which means
     // <Pictures>/AIShot - resolved by RopeStore so the setting always points at

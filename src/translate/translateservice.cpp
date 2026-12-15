@@ -4,6 +4,7 @@
 #include "translateservice.h"
 
 #include "ai/ailogging.h"
+#include "deepseekengine.h"
 #include "ocrengine.h"
 #include "utils/confighandler.h"
 
@@ -57,6 +58,7 @@ struct TranslateService::Impl
     QString ocrError;
     QString mtDir;
     QString mtError;
+    QString lastBackend;
 
     // The UI thread must not read MtEngine's members while a worker may be
     // switching models. "Loaded" is therefore tracked here, under stateMutex:
@@ -151,7 +153,27 @@ void TranslateService::requestTranslate(quint64 requestId,
                                         const QVector<QPair<int, QString>>& items)
 {
     const QString root = modelsRoot();
-    QThreadPool::globalInstance()->start([this, requestId, direction, items, root]() {
+    // Config is read on the calling (UI) thread; workers never touch QSettings.
+    QString backend;
+    DeepSeekConfig dsConfig;
+    if (QCoreApplication::instance() != nullptr) {
+        ConfigHandler config;
+        backend = config.translateBackend().trimmed().toLower();
+        dsConfig.apiKey = config.translateDeepSeekApiKey().trimmed();
+        const QString base = config.translateDeepSeekBaseUrl().trimmed();
+        if (!base.isEmpty()) {
+            dsConfig.baseUrl = base;
+        }
+        const QString model = config.translateDeepSeekModel().trimmed();
+        if (!model.isEmpty()) {
+            dsConfig.model = model;
+        }
+    }
+    if (backend != QStringLiteral("deepseek")) {
+        backend = QStringLiteral("local");
+    }
+    QThreadPool::globalInstance()->start(
+      [this, requestId, direction, items, root, backend, dsConfig]() {
         QHash<int, QString> translations;
         QString error;
         qint64 totalMs = 0;
@@ -159,12 +181,15 @@ void TranslateService::requestTranslate(quint64 requestId,
         totalClock.start();
 
         // Cache first: a repeated screenshot, or the user switching the view
-        // and asking again, must not touch the model.
+        // and asking again, must not touch the model. The backend is part of
+        // the key so switching to the API does not reuse local results.
         QVector<QPair<int, QString>> missing;
+        const QString cachePrefix =
+          backend + QChar(2) + direction + QChar(1);
         {
             QMutexLocker cacheLock(&d->cacheMutex);
             for (const auto& item : items) {
-                const QString key = direction + QChar(1) + item.second;
+                const QString key = cachePrefix + item.second;
                 const auto it = d->cache.constFind(key);
                 if (it != d->cache.constEnd()) {
                     translations.insert(item.first, it.value());
@@ -175,53 +200,140 @@ void TranslateService::requestTranslate(quint64 requestId,
             }
         }
 
+        QString backendInfo = QStringLiteral("本地模型");
+        QString deepSeekReason;
         if (!missing.isEmpty()) {
-            QStringList lines;
-            lines.reserve(missing.size());
-            for (const auto& item : missing) {
-                lines.append(item.second);
-            }
-            QMutexLocker mtLock(&d->mtMutex);
-            d->mtLoading = true;
-            MtResult mtResult = d->mt.translate(direction, root, lines);
-            d->mtLoading = false;
-            {
-                QMutexLocker state(&d->stateMutex);
-                d->mtDir = direction;
-                d->mtError = mtResult.ok ? QString() : mtResult.error;
-            }
-            if (!mtResult.ok) {
-                error = mtResult.error;
-                AiLog::warn(QStringLiteral("translate: %1 failed: %2")
-                              .arg(direction, error));
-            } else {
-                AiLog::info(QStringLiteral("translate: %1 lines=%2 in %3 ms "
-                                           "(load %4 ms, model loaded=%5, batch %6 ms)")
-                              .arg(direction)
-                              .arg(missing.size())
-                              .arg(mtResult.totalMs)
-                              .arg(mtResult.loadMs)
-                              .arg(mtResult.modelWasLoaded ? QStringLiteral("yes")
-                                                           : QStringLiteral("no"))
-                              .arg(mtResult.translateMs));
-                QMutexLocker cacheLock(&d->cacheMutex);
-                for (int i = 0; i < missing.size() &&
-                                i < mtResult.translations.size();
-                     ++i) {
-                    translations.insert(missing[i].first, mtResult.translations[i]);
-                    const QString key = direction + QChar(1) + missing[i].second;
-                    if (d->cache.size() >= kCacheCapacity) {
-                        // Coarse eviction: drop an arbitrary tenth so the
-                        // bookkeeping stays O(1) and the cache stays bounded.
-                        auto it = d->cache.begin();
-                        for (int n = 0; n < kCacheCapacity / 10 && it != d->cache.end();
-                             ++n) {
-                            it = d->cache.erase(it);
+            QVector<QPair<int, QString>> remaining = missing;
+            if (backend == QStringLiteral("deepseek")) {
+                if (dsConfig.apiKey.isEmpty()) {
+                    deepSeekReason = QStringLiteral("未填写 API Key");
+                    backendInfo =
+                      QStringLiteral("本地模型（DeepSeek：未填写 API Key）");
+                    AiLog::warn(QStringLiteral(
+                      "translate: deepseek selected but API key is empty; "
+                      "falling back to local model"));
+                } else {
+                    QElapsedTimer apiClock;
+                    apiClock.start();
+                    const DeepSeekResult ds = translateWithDeepSeek(
+                      direction, remaining, dsConfig);
+                    if (!ds.translations.isEmpty()) {
+                        QMutexLocker cacheLock(&d->cacheMutex);
+                        QVector<QPair<int, QString>> left;
+                        left.reserve(remaining.size());
+                        for (const auto& item : remaining) {
+                            const auto it = ds.translations.constFind(item.first);
+                            if (it == ds.translations.constEnd()) {
+                                left.append(item);
+                                continue;
+                            }
+                            translations.insert(item.first, it.value());
+                            const QString key = cachePrefix + item.second;
+                            if (d->cache.size() >= kCacheCapacity) {
+                                auto evict = d->cache.begin();
+                                for (int n = 0;
+                                     n < kCacheCapacity / 10 &&
+                                     evict != d->cache.end();
+                                     ++n) {
+                                    evict = d->cache.erase(evict);
+                                }
+                            }
+                            d->cache.insert(key, it.value());
                         }
+                        remaining = left;
                     }
-                    d->cache.insert(key, mtResult.translations[i]);
+                    if (ds.ok && remaining.isEmpty()) {
+                        backendInfo =
+                          QStringLiteral("DeepSeek API（%1）").arg(dsConfig.model);
+                        AiLog::info(QStringLiteral(
+                                      "translate: deepseek %1 items=%2 in %3 ms "
+                                      "(model %4)")
+                                      .arg(direction)
+                                      .arg(missing.size())
+                                      .arg(apiClock.elapsed())
+                                      .arg(dsConfig.model));
+                    } else if (!ds.ok) {
+                        deepSeekReason = ds.error;
+                        backendInfo = QStringLiteral(
+                                        "本地模型（DeepSeek 回退：%1）")
+                                        .arg(ds.error);
+                        AiLog::warn(QStringLiteral(
+                                      "translate: deepseek %1 failed in %2 ms: %3; "
+                                      "falling back to local model")
+                                      .arg(direction)
+                                      .arg(apiClock.elapsed())
+                                      .arg(ds.error));
+                    } else {
+                        backendInfo =
+                          QStringLiteral("DeepSeek API + 本地模型（部分回退）");
+                        AiLog::warn(QStringLiteral(
+                                      "translate: deepseek %1 returned only %2/%3 "
+                                      "items; rest translated locally")
+                                      .arg(direction)
+                                      .arg(missing.size() - remaining.size())
+                                      .arg(missing.size()));
+                    }
                 }
             }
+            if (!remaining.isEmpty()) {
+                QStringList lines;
+                lines.reserve(remaining.size());
+                for (const auto& item : remaining) {
+                    lines.append(item.second);
+                }
+                QMutexLocker mtLock(&d->mtMutex);
+                d->mtLoading = true;
+                MtResult mtResult = d->mt.translate(direction, root, lines);
+                d->mtLoading = false;
+                {
+                    QMutexLocker state(&d->stateMutex);
+                    d->mtDir = direction;
+                    d->mtError = mtResult.ok ? QString() : mtResult.error;
+                }
+                if (!mtResult.ok) {
+                    if (!deepSeekReason.isEmpty()) {
+                        error = QStringLiteral("DeepSeek：%1；本地模型：%2")
+                                  .arg(deepSeekReason, mtResult.error);
+                    } else {
+                        error = mtResult.error;
+                    }
+                    AiLog::warn(QStringLiteral("translate: %1 failed: %2")
+                                  .arg(direction, error));
+                } else {
+                    AiLog::info(QStringLiteral("translate: %1 lines=%2 in %3 ms "
+                                               "(load %4 ms, model loaded=%5, batch %6 ms)")
+                                  .arg(direction)
+                                  .arg(remaining.size())
+                                  .arg(mtResult.totalMs)
+                                  .arg(mtResult.loadMs)
+                                  .arg(mtResult.modelWasLoaded ? QStringLiteral("yes")
+                                                               : QStringLiteral("no"))
+                                  .arg(mtResult.translateMs));
+                    QMutexLocker cacheLock(&d->cacheMutex);
+                    for (int i = 0; i < remaining.size() &&
+                                    i < mtResult.translations.size();
+                         ++i) {
+                        translations.insert(remaining[i].first,
+                                            mtResult.translations[i]);
+                        const QString key = cachePrefix + remaining[i].second;
+                        if (d->cache.size() >= kCacheCapacity) {
+                            // Coarse eviction: drop an arbitrary tenth so the
+                            // bookkeeping stays O(1) and the cache stays bounded.
+                            auto it = d->cache.begin();
+                            for (int n = 0;
+                                 n < kCacheCapacity / 10 && it != d->cache.end();
+                                 ++n) {
+                                it = d->cache.erase(it);
+                            }
+                        }
+                        d->cache.insert(key, mtResult.translations[i]);
+                    }
+                }
+            }
+        }
+        {
+            QMutexLocker state(&d->stateMutex);
+            d->lastBackend = backendInfo;
         }
         totalMs = totalClock.elapsed();
         QMetaObject::invokeMethod(
@@ -337,6 +449,12 @@ QString TranslateService::mtError(const QString& direction) const
 {
     QMutexLocker lock(&d->stateMutex);
     return d->mtDir == direction ? d->mtError : QString();
+}
+
+QString TranslateService::lastBackendInfo() const
+{
+    QMutexLocker lock(&d->stateMutex);
+    return d->lastBackend;
 }
 
 int TranslateService::cacheSize() const

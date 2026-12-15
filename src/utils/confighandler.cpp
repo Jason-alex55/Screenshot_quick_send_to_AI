@@ -124,6 +124,14 @@ static QMap<class QString, QSharedPointer<ValueHandler>>
     // Empty = <AppDataLocation>/models. Model files are updated independently
     // of the application, so the folder is configurable and not compiled in.
     OPTION("translateModelsDir"          ,String             (QString()      )),
+    // Translation engine: "local" (offline models) or "deepseek" (DeepSeek
+    // chat completion API; any failure falls back to the local models).
+    OPTION("translateBackend"            ,String             ("local"        )),
+    // DeepSeek API credentials. The key is stored in the local ini file in
+    // plain text (like every other option here); empty means "not configured".
+    OPTION("translateDeepSeekApiKey"     ,String             (QString()      )),
+    OPTION("translateDeepSeekBaseUrl"    ,String             ("https://api.deepseek.com")),
+    OPTION("translateDeepSeekModel"      ,String             ("deepseek-chat")),
     // Kill switch for the ICoreWebView2_19 memory target. Set to false in the
     // ini to make every page behave exactly as before that feature existed.
     OPTION("trimInactiveWebMemory"       ,Bool               ( true          )),

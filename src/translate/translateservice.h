@@ -53,6 +53,9 @@ public:
     bool isMtLoaded(const QString& direction) const;
     bool isMtLoading(const QString& direction) const;
     QString mtError(const QString& direction) const;
+    // Which engine served the most recent translation request: "本地模型" or
+    // "DeepSeek API" (may name a fallback reason, e.g. "本地模型（DeepSeek：…）").
+    QString lastBackendInfo() const;
 
     int cacheSize() const;
     int cacheHits() const;

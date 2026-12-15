@@ -14,6 +14,7 @@
 #include <QFileInfo>
 #include <QGroupBox>
 #include <QHBoxLayout>
+#include <QGridLayout>
 #include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
@@ -41,11 +42,69 @@ TranslateConfigWidget::TranslateConfigWidget(QWidget* parent)
     layout->setContentsMargins(12, 12, 12, 12);
     layout->setSpacing(10);
 
-    auto* intro = new QLabel(
+    m_introLabel = new QLabel(
       tr("使用本地OCR与本地翻译模型，截图和文字不会上传到网络。"), this);
-    intro->setWordWrap(true);
-    intro->setObjectName(QStringLiteral("translateIntro"));
-    layout->addWidget(intro);
+    m_introLabel->setWordWrap(true);
+    m_introLabel->setObjectName(QStringLiteral("translateIntro"));
+    layout->addWidget(m_introLabel);
+
+    // ---- translation engine -----------------------------------------------
+    auto* engine = new QGroupBox(tr("翻译引擎"), this);
+    auto* engineLayout = new QVBoxLayout(engine);
+    auto* backendRow = new QHBoxLayout();
+    auto* backendCaption = new QLabel(tr("翻译方式"), engine);
+    m_backendBox = new QComboBox(engine);
+    m_backendBox->setObjectName(QStringLiteral("translateBackend"));
+    m_backendBox->addItem(tr("本地模型（默认，离线可用）"),
+                          QStringLiteral("local"));
+    m_backendBox->addItem(tr("DeepSeek API（失败时自动回退本地模型）"),
+                          QStringLiteral("deepseek"));
+    backendRow->addWidget(backendCaption);
+    backendRow->addWidget(m_backendBox, 1);
+    engineLayout->addLayout(backendRow);
+    auto* engineNote = new QLabel(
+      tr("OCR 始终在本机完成；选 DeepSeek API 时只有识别出的文字会发到下面的接口，"
+         "截图不会上传。未填 Key、网络失败或返回异常时会自动改用本地模型。"),
+      engine);
+    engineNote->setWordWrap(true);
+    engineLayout->addWidget(engineNote);
+    layout->addWidget(engine);
+
+    // ---- DeepSeek API settings --------------------------------------------
+    m_apiGroup = new QGroupBox(tr("DeepSeek API"), this);
+    auto* apiLayout = new QVBoxLayout(m_apiGroup);
+    auto* apiGrid = new QGridLayout();
+    apiGrid->setHorizontalSpacing(8);
+    apiGrid->setVerticalSpacing(8);
+    auto* keyCaption = new QLabel(tr("API Key"), m_apiGroup);
+    m_apiKeyEdit = new QLineEdit(m_apiGroup);
+    m_apiKeyEdit->setObjectName(QStringLiteral("translateDeepSeekKey"));
+    m_apiKeyEdit->setEchoMode(QLineEdit::Password);
+    m_apiKeyEdit->setPlaceholderText(QStringLiteral("sk-…"));
+    m_apiKeyEdit->setToolTip(tr("填写 DeepSeek 开放平台的 API Key。Key 会以明文保存在本机配置文件中，"
+                                "请勿在共享电脑上使用。"));
+    auto* baseCaption = new QLabel(tr("接口地址"), m_apiGroup);
+    m_baseUrlEdit = new QLineEdit(m_apiGroup);
+    m_baseUrlEdit->setObjectName(QStringLiteral("translateDeepSeekBaseUrl"));
+    m_baseUrlEdit->setPlaceholderText(QStringLiteral("https://api.deepseek.com"));
+    auto* modelCaption = new QLabel(tr("模型"), m_apiGroup);
+    m_modelEdit = new QLineEdit(m_apiGroup);
+    m_modelEdit->setObjectName(QStringLiteral("translateDeepSeekModel"));
+    m_modelEdit->setPlaceholderText(QStringLiteral("deepseek-chat"));
+    apiGrid->addWidget(keyCaption, 0, 0);
+    apiGrid->addWidget(m_apiKeyEdit, 0, 1);
+    apiGrid->addWidget(baseCaption, 1, 0);
+    apiGrid->addWidget(m_baseUrlEdit, 1, 1);
+    apiGrid->addWidget(modelCaption, 2, 0);
+    apiGrid->addWidget(m_modelEdit, 2, 1);
+    apiLayout->addLayout(apiGrid);
+    auto* apiNote = new QLabel(
+      tr("只在选择 DeepSeek API 时生效；三项目前留空也可，接口地址和模型留空会使用占位符里的"
+         "默认值。修改后自动保存。"),
+      m_apiGroup);
+    apiNote->setWordWrap(true);
+    apiLayout->addWidget(apiNote);
+    layout->addWidget(m_apiGroup);
 
     // ---- behaviour ---------------------------------------------------------
     auto* behavior = new QGroupBox(tr("行为"), this);
@@ -123,6 +182,16 @@ TranslateConfigWidget::TranslateConfigWidget(QWidget* parent)
     layout->addStretch(1);
 
     // ---- wiring ------------------------------------------------------------
+    connect(m_backendBox, QOverload<int>::of(&QComboBox::currentIndexChanged),
+            this, [this](int) {
+                ConfigHandler().setTranslateBackend(
+                  m_backendBox->currentData().toString());
+                refreshBackendState();
+            });
+    auto saveApiFields = [this]() { saveDeepSeekFields(); };
+    connect(m_apiKeyEdit, &QLineEdit::editingFinished, this, saveApiFields);
+    connect(m_baseUrlEdit, &QLineEdit::editingFinished, this, saveApiFields);
+    connect(m_modelEdit, &QLineEdit::editingFinished, this, saveApiFields);
     connect(m_autoCheck, &QCheckBox::toggled, this, [](bool checked) {
         ConfigHandler().setTranslateAutoAfterCapture(checked);
     });
@@ -173,6 +242,10 @@ QString TranslateConfigWidget::effectiveModelsRoot() const
 void TranslateConfigWidget::updateComponents()
 {
     ConfigHandler config;
+    const QSignalBlocker blockBackend(m_backendBox);
+    const QSignalBlocker blockKey(m_apiKeyEdit);
+    const QSignalBlocker blockBase(m_baseUrlEdit);
+    const QSignalBlocker blockModel(m_modelEdit);
     const QSignalBlocker blockAuto(m_autoCheck);
     const QSignalBlocker blockButton(m_showButtonCheck);
     const QSignalBlocker blockDirection(m_directionBox);
@@ -187,11 +260,46 @@ void TranslateConfigWidget::updateComponents()
     m_preloadOcrCheck->setChecked(config.translatePreloadOcr());
     m_preloadMtCheck->setChecked(config.translatePreloadModels());
     m_dirEdit->setText(config.translateModelsDir());
+    {
+        const QString backend = config.translateBackend().trimmed().toLower();
+        m_backendBox->setCurrentIndex(
+          m_backendBox->findData(backend == QStringLiteral("deepseek")
+                                   ? QStringLiteral("deepseek")
+                                   : QStringLiteral("local")));
+        m_apiKeyEdit->setText(config.translateDeepSeekApiKey());
+        m_baseUrlEdit->setText(config.translateDeepSeekBaseUrl());
+        m_modelEdit->setText(config.translateDeepSeekModel());
+        refreshBackendState();
+    }
     refreshModelStatus();
     if (m_warmStatus != nullptr && m_warmStatus->text().isEmpty()) {
         const bool ocrLoaded = TranslateService::instance()->isOcrLoaded();
         m_warmStatus->setText(ocrLoaded ? tr("OCR 模型已在内存中") : QString());
     }
+}
+
+void TranslateConfigWidget::refreshBackendState()
+{
+    const bool remote =
+      m_backendBox != nullptr &&
+      m_backendBox->currentData().toString() == QStringLiteral("deepseek");
+    if (m_introLabel != nullptr) {
+        m_introLabel->setText(
+          remote
+            ? tr("使用本地OCR与 DeepSeek API 翻译，截图不会上传，但识别出的文字会发送到 DeepSeek 服务器。")
+            : tr("使用本地OCR与本地翻译模型，截图和文字不会上传到网络。"));
+    }
+    if (m_apiGroup != nullptr) {
+        m_apiGroup->setEnabled(remote);
+    }
+}
+
+void TranslateConfigWidget::saveDeepSeekFields()
+{
+    ConfigHandler config;
+    config.setTranslateDeepSeekApiKey(m_apiKeyEdit->text().trimmed());
+    config.setTranslateDeepSeekBaseUrl(m_baseUrlEdit->text().trimmed());
+    config.setTranslateDeepSeekModel(m_modelEdit->text().trimmed());
 }
 
 void TranslateConfigWidget::refreshModelStatus()

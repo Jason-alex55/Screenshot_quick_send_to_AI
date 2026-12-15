@@ -7,6 +7,7 @@
 
 class QCheckBox;
 class QComboBox;
+class QGroupBox;
 class QLabel;
 class QLineEdit;
 class QPushButton;
@@ -29,7 +30,15 @@ private:
     void browseForFolder();
     void warmUpNow();
     void saveModelsDir();
+    void refreshBackendState();
+    void saveDeepSeekFields();
 
+    QLabel* m_introLabel{ nullptr };
+    QComboBox* m_backendBox{ nullptr };
+    QGroupBox* m_apiGroup{ nullptr };
+    QLineEdit* m_apiKeyEdit{ nullptr };
+    QLineEdit* m_baseUrlEdit{ nullptr };
+    QLineEdit* m_modelEdit{ nullptr };
     QCheckBox* m_autoCheck{ nullptr };
     QCheckBox* m_showButtonCheck{ nullptr };
     QComboBox* m_directionBox{ nullptr };

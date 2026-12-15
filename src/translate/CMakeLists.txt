@@ -78,6 +78,8 @@ target_sources(
           backgroundfill.cpp
           translationlayout.h
           translationlayout.cpp
+          deepseekengine.h
+          deepseekengine.cpp
           translateservice.h
           translateservice.cpp
           inlinetranslator.h

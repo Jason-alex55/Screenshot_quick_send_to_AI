@@ -5,7 +5,9 @@
 
 #include "ai/ailogging.h"
 #include "translateservice.h"
+#include "utils/confighandler.h"
 
+#include <QCoreApplication>
 #include <QElapsedTimer>
 
 namespace translate {
@@ -254,13 +256,24 @@ void InlineTranslator::beginTranslation()
     m_state = State::Translating;
     emit stateChanged();
     m_translateRequest = ++m_counter;
-    setStatus(tr("正在翻译 %1 段（%2 行，%3）%4…")
-                .arg(items.size())
-                .arg(m_lineCount)
-                .arg(directionLabel(direction))
-                .arg(TranslateService::instance()->isMtLoaded(id)
-                       ? QString()
-                       : tr("，首次使用该方向需加载本地模型")));
+    const bool remoteBackend =
+      QCoreApplication::instance() != nullptr &&
+      ConfigHandler().translateBackend().trimmed().toLower() ==
+        QStringLiteral("deepseek");
+    if (remoteBackend) {
+        setStatus(tr("正在翻译 %1 段（%2 行，%3）· DeepSeek API…")
+                    .arg(items.size())
+                    .arg(m_lineCount)
+                    .arg(directionLabel(direction)));
+    } else {
+        setStatus(tr("正在翻译 %1 段（%2 行，%3）%4…")
+                    .arg(items.size())
+                    .arg(m_lineCount)
+                    .arg(directionLabel(direction))
+                    .arg(TranslateService::instance()->isMtLoaded(id)
+                           ? QString()
+                           : tr("，首次使用该方向需加载本地模型")));
+    }
     AiLog::info(QStringLiteral("translate-inline: translate request direction=%1 groups=%2 lines=%3")
                   .arg(id)
                   .arg(items.size())
@@ -297,7 +310,7 @@ void InlineTranslator::onTranslateFinished(quint64 requestId,
     m_error.clear();
     setState(State::Done);
     const int low = m_ocr.lowConfidenceCount();
-    const QString status =
+    QString status =
       tr("翻译完成：%1 行（%2 段）%3 · OCR %4 ms · 翻译 %5 ms · 从点击起 %6 ms")
         .arg(m_model.translated)
         .arg(m_itemCount)
@@ -307,6 +320,10 @@ void InlineTranslator::onTranslateFinished(quint64 requestId,
         .arg(m_ocrMs)
         .arg(m_translateMs)
         .arg(m_clickToShowMs);
+    const QString backendInfo = TranslateService::instance()->lastBackendInfo();
+    if (!backendInfo.isEmpty()) {
+        status += tr(" · 引擎：%1").arg(backendInfo);
+    }
     setStatus(status);
     AiLog::info(QStringLiteral("translate-inline: done direction=%1 lines=%2 groups=%3 "
                                "ocrMs=%4 mtMs=%5 renderMs=%6 clickToShowMs=%7")

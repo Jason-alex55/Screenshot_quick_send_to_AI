@@ -4,6 +4,7 @@
 #include "translatetest.h"
 
 #include "backgroundfill.h"
+#include "deepseekengine.h"
 #include "mtengine.h"
 #include "ocrengine.h"
 #include "textanalysis.h"
@@ -17,9 +18,16 @@
 #include <QLinearGradient>
 #include <QPainter>
 #include <QRandomGenerator>
+#include <QHostAddress>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QStandardPaths>
+#include <QTcpServer>
+#include <QTcpSocket>
 
 #include <cmath>
+#include <functional>
+#include <memory>
 
 namespace translate {
 
@@ -746,6 +754,175 @@ int runTranslateSelfTest(QStringList* reportOut)
                     .arg(m.lines.at(0).translation)
                     .arg(m.lines.at(1).translation)
                     .arg(int(m.lines.at(1).hasTranslation)));
+    }
+
+    // ---- DeepSeek API backend ----------------------------------------------
+    {
+        log.check(QStringLiteral("deepseek: endpoint joins base paths"),
+                  deepSeekEndpoint(QStringLiteral("https://api.deepseek.com")) ==
+                      QStringLiteral("https://api.deepseek.com/chat/completions") &&
+                    deepSeekEndpoint(QStringLiteral("https://api.deepseek.com/")) ==
+                      QStringLiteral("https://api.deepseek.com/chat/completions") &&
+                    deepSeekEndpoint(QStringLiteral("https://api.deepseek.com/v1")) ==
+                      QStringLiteral("https://api.deepseek.com/v1/chat/completions") &&
+                    deepSeekEndpoint(QStringLiteral("https://x.test/chat/completions")) ==
+                      QStringLiteral("https://x.test/chat/completions"),
+                  deepSeekEndpoint(QStringLiteral("https://api.deepseek.com/v1")));
+
+        QHash<int, QString> parsed;
+        QString parseError;
+        const bool fencedOk = parseDeepSeekContent(
+          QStringLiteral("```json\n{\"0\":\"Hello\",\"2\":\"Save\"}\n```"),
+          { 0, 2 }, &parsed, &parseError);
+        log.check(QStringLiteral("deepseek: fenced JSON content is parsed by id"),
+                  fencedOk && parsed.value(0) == QStringLiteral("Hello") &&
+                    parsed.value(2) == QStringLiteral("Save"),
+                  parseError);
+        const bool partialOk = parseDeepSeekContent(
+          QStringLiteral("{\"0\":\"Only one\"}"), { 0, 1 }, &parsed, &parseError);
+        log.check(QStringLiteral("deepseek: missing keys are reported as partial results"),
+                  partialOk && parsed.size() == 1 &&
+                    parsed.value(0) == QStringLiteral("Only one") &&
+                    !parsed.contains(1),
+                  parseError);
+        const bool invalidOk = parseDeepSeekContent(
+          QStringLiteral("sorry, I cannot translate"), { 0 }, &parsed, &parseError);
+        log.check(QStringLiteral("deepseek: non-JSON content is rejected with a reason"),
+                  !invalidOk && !parseError.isEmpty(), parseError);
+
+        auto httpResponse = [](int status,
+                               const QByteArray& reason,
+                               const QByteArray& body) {
+            return QByteArrayLiteral("HTTP/1.1 ") + QByteArray::number(status) +
+                   QByteArrayLiteral(" ") + reason +
+                   QByteArrayLiteral("\r\nContent-Type: application/json\r\n"
+                                     "Content-Length: ") +
+                   QByteArray::number(body.size()) +
+                   QByteArrayLiteral("\r\nConnection: close\r\n\r\n") + body;
+        };
+        auto startMock = [](const QByteArray& response,
+                            QSharedPointer<QByteArray> captured) -> QTcpServer* {
+            auto* server = new QTcpServer();
+            QObject::connect(server,
+                             &QTcpServer::newConnection,
+                             server,
+                             [server, response, captured]() {
+                                 QTcpSocket* socket =
+                                   server->nextPendingConnection();
+                                 auto buffer = QSharedPointer<QByteArray>::create();
+                                 auto responded = QSharedPointer<bool>::create(false);
+                                 QObject::connect(
+                                   socket,
+                                   &QTcpSocket::readyRead,
+                                   socket,
+                                   [socket, response, captured, buffer, responded]() {
+                                       buffer->append(socket->readAll());
+                                       if (*responded) {
+                                           return;
+                                       }
+                                       const int headerEnd =
+                                         buffer->indexOf("\r\n\r\n");
+                                       if (headerEnd < 0) {
+                                           return;
+                                       }
+                                       int contentLength = 0;
+                                       const QList<QByteArray> lines =
+                                         buffer->left(headerEnd).split('\n');
+                                       for (const QByteArray& line : lines) {
+                                           const QByteArray trimmed = line.trimmed();
+                                           if (trimmed.toLower().startsWith(
+                                                 "content-length:")) {
+                                               contentLength =
+                                                 trimmed.mid(15).trimmed().toInt();
+                                           }
+                                       }
+                                       if (buffer->size() <
+                                           headerEnd + 4 + contentLength) {
+                                           return;
+                                       }
+                                       *responded = true;
+                                       *captured = *buffer;
+                                       socket->write(response);
+                                       socket->flush();
+                                       socket->disconnectFromHost();
+                                   });
+                                 QObject::connect(socket,
+                                                  &QTcpSocket::disconnected,
+                                                  socket,
+                                                  &QObject::deleteLater);
+                             });
+            server->listen(QHostAddress::LocalHost, 0);
+            return server;
+        };
+
+        {
+            auto captured = QSharedPointer<QByteArray>::create();
+            const QByteArray apiBody =
+              QByteArrayLiteral(
+                "{\"choices\":[{\"message\":{\"role\":\"assistant\","
+                "\"content\":\"{\\\"0\\\":\\\"Hello world\\\",\\\"2\\\":\\\"Save\\\"}\"}}]}");
+            QTcpServer* server =
+              startMock(httpResponse(200, "OK", apiBody), captured);
+            DeepSeekConfig config;
+            config.apiKey = QStringLiteral("sk-test");
+            config.baseUrl = QStringLiteral("http://127.0.0.1:%1")
+                               .arg(server->serverPort());
+            config.model = QStringLiteral("deepseek-chat");
+            config.timeoutMs = 5000;
+            QVector<QPair<int, QString>> items;
+            items.append({ 0, QStringLiteral("你好，世界") });
+            items.append({ 2, QStringLiteral("保存") });
+            const DeepSeekResult result =
+              translateWithDeepSeek(QStringLiteral("zh-en"), items, config);
+            server->close();
+            server->deleteLater();
+            const QString req = QString::fromUtf8(*captured);
+            const bool requestOk =
+              req.contains(QStringLiteral("Bearer sk-test")) &&
+              req.contains(QStringLiteral("\"model\":\"deepseek-chat\"")) &&
+              req.contains(QStringLiteral("json_object")) &&
+              req.contains(QStringLiteral("English")) &&
+              req.contains(QStringLiteral("\"role\":\"system\""));
+            log.check(QStringLiteral("deepseek: mock server returns parsed translations"),
+                      result.ok && result.translations.value(0) ==
+                                     QStringLiteral("Hello world") &&
+                        result.translations.value(2) == QStringLiteral("Save"),
+                      result.error);
+            log.check(QStringLiteral("deepseek: request carries key, model, JSON mode and target language"),
+                      requestOk, req.left(160));
+        }
+        {
+            auto captured = QSharedPointer<QByteArray>::create();
+            const QByteArray apiBody =
+              QByteArrayLiteral("{\"error\":{\"message\":\"Authentication Fails\"}}");
+            QTcpServer* server =
+              startMock(httpResponse(401, "Unauthorized", apiBody), captured);
+            DeepSeekConfig config;
+            config.apiKey = QStringLiteral("sk-bad");
+            config.baseUrl = QStringLiteral("http://127.0.0.1:%1")
+                               .arg(server->serverPort());
+            config.timeoutMs = 5000;
+            const DeepSeekResult result = translateWithDeepSeek(
+              QStringLiteral("en-zh"),
+              { { 0, QStringLiteral("Settings") } },
+              config);
+            server->close();
+            server->deleteLater();
+            log.check(QStringLiteral("deepseek: HTTP errors surface the server message"),
+                      !result.ok && result.error.contains(QStringLiteral("401")) &&
+                        result.error.contains(QStringLiteral("Authentication Fails")),
+                      result.error);
+        }
+        {
+            DeepSeekConfig config;
+            const DeepSeekResult result = translateWithDeepSeek(
+              QStringLiteral("en-zh"),
+              { { 0, QStringLiteral("Settings") } },
+              config);
+            log.check(QStringLiteral("deepseek: a missing API key is rejected before any request"),
+                      !result.ok && result.error.contains(QStringLiteral("API Key")),
+                      result.error);
+        }
     }
 
     // ---- translation engine -------------------------------------------------

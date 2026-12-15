@@ -27,6 +27,7 @@
 #include <QElapsedTimer>
 #include <QFontMetricsF>
 #include <QLabel>
+#include <QLineEdit>
 #include <QLinearGradient>
 #include <QPainter>
 #include <QPlainTextEdit>
@@ -376,14 +377,26 @@ struct ConfigGuard
 {
     QString direction;
     bool autoTranslate;
+    QString backend;
+    QString deepSeekKey;
+    QString deepSeekBaseUrl;
+    QString deepSeekModel;
     ConfigGuard()
       : direction(ConfigHandler().translateTargetDirection())
       , autoTranslate(ConfigHandler().translateAutoAfterCapture())
+      , backend(ConfigHandler().translateBackend())
+      , deepSeekKey(ConfigHandler().translateDeepSeekApiKey())
+      , deepSeekBaseUrl(ConfigHandler().translateDeepSeekBaseUrl())
+      , deepSeekModel(ConfigHandler().translateDeepSeekModel())
     {}
     ~ConfigGuard()
     {
         ConfigHandler().setTranslateTargetDirection(direction);
         ConfigHandler().setTranslateAutoAfterCapture(autoTranslate);
+        ConfigHandler().setTranslateBackend(backend);
+        ConfigHandler().setTranslateDeepSeekApiKey(deepSeekKey);
+        ConfigHandler().setTranslateDeepSeekBaseUrl(deepSeekBaseUrl);
+        ConfigHandler().setTranslateDeepSeekModel(deepSeekModel);
     }
 };
 
@@ -518,11 +531,28 @@ int runTranslateUiTest(QStringList* reportOut)
             }
         }
         log.check(QStringLiteral("settings: translate tab has switches, direction and model status"),
-                  switches.size() >= 4 && combos.size() == 1 && hasStatus,
+                  switches.size() >= 4 && combos.size() >= 2 && hasStatus,
                   QStringLiteral("switches=%1 combos=%2 status=%3")
                     .arg(switches.size())
                     .arg(combos.size())
                     .arg(hasStatus));
+        QComboBox* backendBox = widget.findChild<QComboBox*>(QStringLiteral("translateBackend"));
+        QLineEdit* keyEdit = widget.findChild<QLineEdit*>(QStringLiteral("translateDeepSeekKey"));
+        QLineEdit* baseEdit = widget.findChild<QLineEdit*>(QStringLiteral("translateDeepSeekBaseUrl"));
+        QLineEdit* modelEdit = widget.findChild<QLineEdit*>(QStringLiteral("translateDeepSeekModel"));
+        log.check(QStringLiteral("settings: translation backend offers local and DeepSeek"),
+                  backendBox != nullptr && backendBox->count() == 2 &&
+                    backendBox->findData(QStringLiteral("local")) >= 0 &&
+                    backendBox->findData(QStringLiteral("deepseek")) >= 0 &&
+                    backendBox->currentData().toString() == QStringLiteral("local") &&
+                    keyEdit != nullptr && baseEdit != nullptr && modelEdit != nullptr,
+                  backendBox != nullptr ? QStringLiteral("%1 choices").arg(backendBox->count()) : QString());
+        if (keyEdit != nullptr) {
+            log.check(QStringLiteral("settings: DeepSeek key field is masked and API fields disabled in local mode"),
+                      keyEdit->echoMode() == QLineEdit::Password &&
+                        !keyEdit->isEnabled() && baseEdit != nullptr && !baseEdit->isEnabled() &&
+                        modelEdit != nullptr && !modelEdit->isEnabled());
+        }
         const bool hasInstalled = [&]() {
             for (QLabel* label : widget.findChildren<QLabel*>()) {
                 if (label->text().contains(QStringLiteral("已安装")) &&
@@ -538,6 +568,33 @@ int runTranslateUiTest(QStringList* reportOut)
                   intro != nullptr &&
                     intro->text() == QStringLiteral("使用本地OCR与本地翻译模型，截图和文字不会上传到网络。"),
                   intro != nullptr ? intro->text() : QString());
+        if (backendBox != nullptr) {
+            backendBox->setCurrentIndex(backendBox->findData(QStringLiteral("deepseek")));
+            settle(20);
+            log.check(QStringLiteral("settings: choosing DeepSeek updates privacy text and enables API fields"),
+                      ConfigHandler().translateBackend() == QStringLiteral("deepseek") &&
+                        intro != nullptr && intro->text().contains(QStringLiteral("DeepSeek")) &&
+                        intro->text().contains(QStringLiteral("发送到 DeepSeek 服务器")) &&
+                        keyEdit != nullptr && keyEdit->isEnabled() &&
+                        baseEdit != nullptr && baseEdit->isEnabled() &&
+                        modelEdit != nullptr && modelEdit->isEnabled(),
+                      intro != nullptr ? intro->text() : QString());
+            if (keyEdit != nullptr) {
+                keyEdit->setText(QStringLiteral("sk-test-key"));
+                QMetaObject::invokeMethod(keyEdit, "editingFinished");
+                log.check(QStringLiteral("settings: DeepSeek key is saved to the config"),
+                          ConfigHandler().translateDeepSeekApiKey() == QStringLiteral("sk-test-key"));
+                keyEdit->clear();
+                QMetaObject::invokeMethod(keyEdit, "editingFinished");
+            }
+            backendBox->setCurrentIndex(backendBox->findData(QStringLiteral("local")));
+            settle(20);
+            log.check(QStringLiteral("settings: switching back to local restores the offline text"),
+                      ConfigHandler().translateBackend() == QStringLiteral("local") &&
+                        intro != nullptr &&
+                        intro->text() == QStringLiteral("使用本地OCR与本地翻译模型，截图和文字不会上传到网络。") &&
+                        keyEdit != nullptr && !keyEdit->isEnabled());
+        }
 
         QCheckBox* autoSwitch = nullptr;
         for (QCheckBox* box : switches) {
@@ -555,6 +612,55 @@ int runTranslateUiTest(QStringList* reportOut)
                       storedOn && !storedOff);
         }
         widget.close();
+    }
+
+    // ---- DeepSeek backend falls back to local when it cannot be reached ----
+    {
+        ConfigHandler config;
+        const QString savedBackend = config.translateBackend();
+        const QString savedKey = config.translateDeepSeekApiKey();
+        const QString savedBase = config.translateDeepSeekBaseUrl();
+        const QString savedModel = config.translateDeepSeekModel();
+        config.setTranslateBackend(QStringLiteral("deepseek"));
+        config.setTranslateDeepSeekApiKey(QStringLiteral("sk-test"));
+        config.setTranslateDeepSeekBaseUrl(QStringLiteral("http://127.0.0.1:1"));
+        config.setTranslateDeepSeekModel(QStringLiteral("deepseek-chat"));
+        auto* service = TranslateService::instance();
+        bool done = false;
+        bool okSignal = false;
+        QString seenError;
+        QHash<int, QString> seenTranslations;
+        const quint64 reqId = (quint64(1) << 62) | 0x77ULL;
+        QMetaObject::Connection conn = QObject::connect(
+          service,
+          &TranslateService::translateFinished,
+          service,
+          [&](quint64 id, const QString&, const QHash<int, QString>& tr,
+              const QString& err, qint64) {
+              if (id == reqId) {
+                  done = true;
+                  okSignal = true;
+                  seenTranslations = tr;
+                  seenError = err;
+              }
+          });
+        service->requestTranslate(reqId,
+                                  QStringLiteral("zh-en"),
+                                  { { 0, QStringLiteral("网络失败时回退到本地模型") } });
+        waitUntil([&]() { return done; }, 40000);
+        QObject::disconnect(conn);
+        const QString backendInfo = service->lastBackendInfo();
+        log.check(QStringLiteral("deepseek: unreachable API falls back to the local model"),
+                  okSignal && seenError.isEmpty() &&
+                    !seenTranslations.value(0).trimmed().isEmpty() &&
+                    backendInfo.contains(QStringLiteral("本地模型")) &&
+                    backendInfo.contains(QStringLiteral("DeepSeek")),
+                  QStringLiteral("error=%1 backend=%2 out=%3")
+                    .arg(seenError, backendInfo, seenTranslations.value(0)));
+        config.setTranslateBackend(savedBackend);
+        config.setTranslateDeepSeekApiKey(savedKey);
+        config.setTranslateDeepSeekBaseUrl(savedBase);
+        config.setTranslateDeepSeekModel(savedModel);
     }
 
     // ---- settings window body font ----------------------------------------
