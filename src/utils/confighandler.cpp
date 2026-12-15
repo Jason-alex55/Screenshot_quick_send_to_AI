@@ -105,6 +105,25 @@ static QMap<class QString, QSharedPointer<ValueHandler>>
     // Text typed into the provider's chat box together with the screenshot.
     // Usually a question ("what does this error mean"). Empty is the default.
     OPTION("aiScreenshotPrompt"          ,String             (""             )),
+    // Local OCR and in-place translation.
+    // Open the translation result window right after a capture is accepted and
+    // run OCR + translation without another click (off: the toolbar button and
+    // the window's own button start it).
+    OPTION("translateAutoAfterCapture"   ,Bool               ( false         )),
+    // Load the OCR models when the application starts (about half a second and
+    // ~50 MB) instead of on the first capture.
+    OPTION("translatePreloadOcr"         ,Bool               ( true          )),
+    // Load the translation model for translateTargetDirection at startup (~250 MB).
+    // The spec's "no loading on click" latency needs this on.
+    OPTION("translatePreloadModels"      ,Bool               ( false         )),
+    // "auto" or one of zh-en / en-zh / zh-ja / ja-zh.
+    OPTION("translateTargetDirection"    ,String             ("auto"         )),
+    // Keep the translate button on the capture toolbar (the button list in
+    // 设置 → 常规 can also add or remove it individually).
+    OPTION("translateShowButton"         ,Bool               ( true          )),
+    // Empty = <AppDataLocation>/models. Model files are updated independently
+    // of the application, so the folder is configurable and not compiled in.
+    OPTION("translateModelsDir"          ,String             (QString()      )),
     // Kill switch for the ICoreWebView2_19 memory target. Set to false in the
     // ini to make every page behave exactly as before that feature existed.
     OPTION("trimInactiveWebMemory"       ,Bool               ( true          )),
@@ -269,6 +288,8 @@ static QMap<QString, QSharedPointer<KeySequence>> recognizedShortcuts = {
     // Scroll capture is click-only as well, but every iterable tool needs an
     // entry here or the whole config is flagged as erroneous.
     SHORTCUT("TYPE_SCROLL"             ,                           ),
+    // In-place translation: click-only, entry required for config validation.
+    SHORTCUT("TYPE_TRANSLATE"          ,                           ),
     SHORTCUT("TYPE_CLOSE_ACTIVE_PIN_WINDOW"      ,   "Ctrl+Q"                ),
 };
 // clang-format on

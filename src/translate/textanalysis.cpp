@@ -1,0 +1,449 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 AIShot Contributors
+
+#include "textanalysis.h"
+
+#include <algorithm>
+#include <cmath>
+
+namespace translate {
+
+QString OcrResult::plainText() const
+{
+    QStringList parts;
+    parts.reserve(lines.size());
+    for (const OcrLine& line : lines) {
+        parts.append(line.text);
+    }
+    return parts.join(QLatin1Char('\n'));
+}
+
+QJsonObject OcrResult::toJson() const
+{
+    QJsonArray array;
+    for (const OcrLine& line : lines) {
+        array.append(line.toJson());
+    }
+    QJsonObject object;
+    object.insert(QStringLiteral("ok"), ok);
+    object.insert(QStringLiteral("error"), error);
+    object.insert(QStringLiteral("image_size"),
+                  QJsonArray{ imageSize.width(), imageSize.height() });
+    object.insert(QStringLiteral("lines"), array);
+    return object;
+}
+
+int OcrResult::lowConfidenceCount() const
+{
+    int count = 0;
+    for (const OcrLine& line : lines) {
+        if (line.confidence < 0.6) {
+            ++count;
+        }
+    }
+    return count;
+}
+
+namespace {
+
+bool isCjkIdeograph(QChar c)
+{
+    const ushort u = c.unicode();
+    return (u >= 0x4E00 && u <= 0x9FFF) || (u >= 0x3400 && u <= 0x4DBF) ||
+           (u >= 0xF900 && u <= 0xFAFF);
+}
+
+bool isKana(QChar c)
+{
+    const ushort u = c.unicode();
+    return (u >= 0x3040 && u <= 0x309F) || (u >= 0x30A0 && u <= 0x30FF);
+}
+
+bool isLatinLetter(QChar c)
+{
+    const ushort u = c.unicode();
+    return (u >= 'A' && u <= 'Z') || (u >= 'a' && u <= 'z') ||
+           (u >= 0x00C0 && u <= 0x024F);
+}
+
+// Vertical overlap of two boxes, in pixels.
+int verticalOverlap(const QRect& a, const QRect& b)
+{
+    return qMax(0, qMin(a.bottom(), b.bottom()) - qMax(a.top(), b.top()) + 1);
+}
+
+int horizontalOverlap(const QRect& a, const QRect& b)
+{
+    return qMax(0, qMin(a.right(), b.right()) - qMax(a.left(), b.left()) + 1);
+}
+
+int horizontalGap(const QRect& a, const QRect& b)
+{
+    if (a.right() < b.left()) {
+        return b.left() - a.right();
+    }
+    if (b.right() < a.left()) {
+        return a.left() - b.right();
+    }
+    return 0;
+}
+
+} // namespace
+
+Language detectLanguage(const QString& text)
+{
+    int kana = 0;
+    int cjk = 0;
+    int latin = 0;
+    for (QChar c : text) {
+        if (isKana(c)) {
+            ++kana;
+        } else if (isCjkIdeograph(c)) {
+            ++cjk;
+        } else if (isLatinLetter(c)) {
+            ++latin;
+        }
+    }
+    // Kana is decisive: Chinese does not use it, and a Japanese line with a long
+    // kanji compound is still Japanese.
+    if (kana > 0 && kana * 6 >= cjk) {
+        return Language::Japanese;
+    }
+    if (cjk > 0 && cjk >= latin) {
+        return Language::Chinese;
+    }
+    if (latin > 0) {
+        return Language::English;
+    }
+    if (cjk > 0) {
+        return Language::Chinese;
+    }
+    return Language::Unknown;
+}
+
+QString languageCode(Language language)
+{
+    switch (language) {
+        case Language::Chinese:
+            return QStringLiteral("zh");
+        case Language::English:
+            return QStringLiteral("en");
+        case Language::Japanese:
+            return QStringLiteral("ja");
+        default:
+            return QString();
+    }
+}
+
+Language languageFromCode(const QString& code)
+{
+    if (code == QStringLiteral("zh")) {
+        return Language::Chinese;
+    }
+    if (code == QStringLiteral("en")) {
+        return Language::English;
+    }
+    if (code == QStringLiteral("ja")) {
+        return Language::Japanese;
+    }
+    return Language::Unknown;
+}
+
+QString directionId(Direction direction)
+{
+    switch (direction) {
+        case Direction::ZhEn:
+            return QStringLiteral("zh-en");
+        case Direction::EnZh:
+            return QStringLiteral("en-zh");
+        case Direction::ZhJa:
+            return QStringLiteral("zh-ja");
+        case Direction::JaZh:
+            return QStringLiteral("ja-zh");
+        default:
+            return QString();
+    }
+}
+
+Direction directionFromId(const QString& id)
+{
+    if (id == QStringLiteral("zh-en")) {
+        return Direction::ZhEn;
+    }
+    if (id == QStringLiteral("en-zh")) {
+        return Direction::EnZh;
+    }
+    if (id == QStringLiteral("zh-ja")) {
+        return Direction::ZhJa;
+    }
+    if (id == QStringLiteral("ja-zh")) {
+        return Direction::JaZh;
+    }
+    return Direction::None;
+}
+
+Language sourceLanguage(Direction direction)
+{
+    switch (direction) {
+        case Direction::ZhEn:
+        case Direction::ZhJa:
+            return Language::Chinese;
+        case Direction::EnZh:
+            return Language::English;
+        case Direction::JaZh:
+            return Language::Japanese;
+        default:
+            return Language::Unknown;
+    }
+}
+
+Language targetLanguage(Direction direction)
+{
+    switch (direction) {
+        case Direction::ZhEn:
+            return Language::English;
+        case Direction::EnZh:
+        case Direction::JaZh:
+            return Language::Chinese;
+        case Direction::ZhJa:
+            return Language::Japanese;
+        default:
+            return Language::Unknown;
+    }
+}
+
+QVector<Direction> allDirections()
+{
+    return { Direction::ZhEn, Direction::EnZh, Direction::ZhJa, Direction::JaZh };
+}
+
+Direction autoDirection(const QString& text)
+{
+    switch (detectLanguage(text)) {
+        case Language::Chinese:
+            return Direction::ZhEn;
+        case Language::English:
+            return Direction::EnZh;
+        case Language::Japanese:
+            return Direction::JaZh;
+        default:
+            return Direction::None;
+    }
+}
+
+void organizeReadingOrder(QVector<OcrLine>* lines)
+{
+    if (lines == nullptr) {
+        return;
+    }
+    // Drop boxes with nothing in them first: they would otherwise occupy row
+    // slots and line ids.
+    lines->erase(std::remove_if(lines->begin(),
+                                lines->end(),
+                                [](const OcrLine& line) {
+                                    return line.text.trimmed().isEmpty() ||
+                                           line.box.isEmpty();
+                                }),
+                 lines->end());
+    if (lines->isEmpty()) {
+        return;
+    }
+
+    // --- rows: lines whose vertical extent overlaps most of the shorter box
+    struct Row
+    {
+        QVector<int> members;
+        qreal centre{ 0 };
+        int height{ 0 };
+    };
+    QVector<int> order(lines->size());
+    for (int i = 0; i < order.size(); ++i) {
+        order[i] = i;
+    }
+    std::sort(order.begin(), order.end(), [&](int a, int b) {
+        const QRect& ra = lines->at(a).box;
+        const QRect& rb = lines->at(b).box;
+        if (ra.center().y() != rb.center().y()) {
+            return ra.center().y() < rb.center().y();
+        }
+        return ra.left() < rb.left();
+    });
+
+    QVector<Row> rows;
+    for (int index : order) {
+        const QRect& box = lines->at(index).box;
+        bool placed = false;
+        // Look at the last two rows: a tall heading next to a short line can
+        // land between two rows that belong together.
+        for (int back = 1; back <= 2 && back <= rows.size() && !placed; ++back) {
+            Row& row = rows[rows.size() - back];
+            const int overlap = verticalOverlap(box,
+                                                QRect(0,
+                                                      int(row.centre - row.height / 2),
+                                                      1,
+                                                      row.height));
+            const int shorter = qMax(1, qMin(box.height(), row.height));
+            if (overlap >= 0.5 * shorter) {
+                row.members.append(index);
+                row.centre = (row.centre * (row.members.size() - 1) +
+                              box.center().y()) /
+                             row.members.size();
+                row.height = qMax(row.height, box.height());
+                placed = true;
+            }
+        }
+        if (!placed) {
+            Row row;
+            row.members.append(index);
+            row.centre = box.center().y();
+            row.height = box.height();
+            rows.append(row);
+        }
+    }
+    std::sort(rows.begin(), rows.end(), [](const Row& a, const Row& b) {
+        return a.centre < b.centre;
+    });
+
+    // --- flatten in reading order, assign line ids
+    QVector<int> ordered;
+    ordered.reserve(lines->size());
+    for (Row& row : rows) {
+        std::sort(row.members.begin(), row.members.end(), [&](int a, int b) {
+            return lines->at(a).box.left() < lines->at(b).box.left();
+        });
+        for (int index : row.members) {
+            ordered.append(index);
+        }
+    }
+    QVector<OcrLine> sorted;
+    sorted.reserve(ordered.size());
+    for (int i = 0; i < ordered.size(); ++i) {
+        OcrLine line = lines->at(ordered[i]);
+        line.lineId = i;
+        sorted.append(line);
+    }
+    *lines = sorted;
+
+    // --- blocks: a line belongs to the block of a line on the row above when
+    // they overlap horizontally or sit within a character height of each other.
+    // This keeps a paragraph together and keeps a left menu apart from a right
+    // content column, which the upward growth of a list benefits from.
+    int nextBlock = 0;
+    QVector<int> rowStart; // index into *lines of each row's first line
+    {
+        int at = 0;
+        for (const Row& row : rows) {
+            rowStart.append(at);
+            at += row.members.size();
+        }
+    }
+    for (int r = 0; r < rows.size(); ++r) {
+        const int begin = rowStart[r];
+        const int end = begin + rows[r].members.size();
+        for (int i = begin; i < end; ++i) {
+            OcrLine& line = (*lines)[i];
+            int inherited = -1;
+            if (r > 0) {
+                const int prevBegin = rowStart[r - 1];
+                const int prevEnd = prevBegin + rows[r - 1].members.size();
+                for (int j = prevBegin; j < prevEnd; ++j) {
+                    const OcrLine& above = (*lines)[j];
+                    const int vGap =
+                      qMax(0, line.box.top() - above.box.bottom() - 1);
+                    const int h = qMax(line.box.height(), above.box.height());
+                    // 2.2 line heights: the vertical gap between the boxes of
+                    // two consecutive body rows is easily 1.5-2x the glyph box
+                    // (box padding included), while two columns side by side
+                    // have no horizontal overlap and stay separate.
+                    if (vGap > int(2.2 * h)) {
+                        continue;
+                    }
+                    const int overlap = horizontalOverlap(line.box, above.box);
+                    const int gap = horizontalGap(line.box, above.box);
+                    if (overlap > 0.25 * qMin(line.box.width(), above.box.width()) ||
+                        gap <= int(0.9 * h)) {
+                        inherited = above.blockId;
+                        break;
+                    }
+                }
+            }
+            line.blockId = inherited >= 0 ? inherited : nextBlock++;
+        }
+    }
+
+    // --- paragraphs: consecutive blocks stacked at the same column
+    QVector<int> blockOrder;
+    for (int i = 0; i < lines->size(); ++i) {
+        if (!blockOrder.contains((*lines)[i].blockId)) {
+            blockOrder.append((*lines)[i].blockId);
+        }
+    }
+    auto blockRect = [&](int blockId) {
+        QRect rect;
+        for (const OcrLine& line : *lines) {
+            if (line.blockId == blockId) {
+                rect = rect.isNull() ? line.box : rect.united(line.box);
+            }
+        }
+        return rect;
+    };
+    QHash<int, int> blockParagraph;
+    int nextParagraph = 0;
+    for (int blockId : blockOrder) {
+        const QRect rect = blockRect(blockId);
+        int inherited = -1;
+        for (int other : blockOrder) {
+            if (other >= blockId || !blockParagraph.contains(other)) {
+                continue;
+            }
+            const QRect above = blockRect(other);
+            if (above.bottom() >= rect.top()) {
+                continue;
+            }
+            const int vGap = rect.top() - above.bottom() - 1;
+            const int h = qMax(12, qMin(rect.height(), above.height()));
+            const int overlap = horizontalOverlap(rect, above);
+            if (vGap <= int(1.8 * h) &&
+                overlap >= 0.4 * qMin(rect.width(), above.width())) {
+                inherited = blockParagraph.value(other);
+                break;
+            }
+        }
+        int paragraph = inherited >= 0 ? inherited : nextParagraph++;
+        if (inherited < 0) {
+            // The first block of a new paragraph keeps its own id.
+        }
+        blockParagraph.insert(blockId, paragraph);
+        for (OcrLine& line : *lines) {
+            if (line.blockId == blockId) {
+                line.paragraphId = paragraph;
+            }
+        }
+    }
+}
+
+QVector<TranslateItem> planTranslation(const QVector<OcrLine>& lines,
+                                       Direction direction)
+{
+    QVector<TranslateItem> items;
+    items.reserve(lines.size());
+    const Language source = sourceLanguage(direction);
+    for (const OcrLine& line : lines) {
+        TranslateItem item;
+        item.lineId = line.lineId;
+        item.source = line.text;
+        item.language = detectLanguage(line.text);
+        // Only lines in the direction's source language are sent to the model.
+        // In a mixed screenshot (Chinese UI with English button labels):
+        //  * zh->en leaves the English labels as they are, and
+        //  * ja->zh must not feed English labels to the Japanese-Chinese model
+        //    either (they would come back as noise).
+        // Lines with no letters (numbers, punctuation) stay untouched too.
+        item.translate = direction != Direction::None &&
+                         item.language == source;
+        items.append(item);
+    }
+    return items;
+}
+
+} // namespace translate

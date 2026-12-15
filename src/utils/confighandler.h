@@ -121,6 +121,13 @@ public:
     // Optional question/instruction typed into the chat box together with the
     // screenshot ("prompt"). Empty = send the image on its own.
     CONFIG_GETTER_SETTER(aiScreenshotPrompt, setAiScreenshotPrompt, QString)
+    // Local OCR and in-place translation (see confighandler.cpp for the defaults).
+    CONFIG_GETTER_SETTER(translateAutoAfterCapture, setTranslateAutoAfterCapture, bool)
+    CONFIG_GETTER_SETTER(translatePreloadOcr, setTranslatePreloadOcr, bool)
+    CONFIG_GETTER_SETTER(translatePreloadModels, setTranslatePreloadModels, bool)
+    CONFIG_GETTER_SETTER(translateTargetDirection, setTranslateTargetDirection, QString)
+    CONFIG_GETTER_SETTER(translateShowButton, setTranslateShowButton, bool)
+    CONFIG_GETTER_SETTER(translateModelsDir, setTranslateModelsDir, QString)
     CONFIG_GETTER(trimInactiveWebMemory, bool)
     // Rope (图绳). The save path is empty by default, which means
     // <Pictures>/AIShot - resolved by RopeStore so the setting always points at

@@ -17,6 +17,7 @@ class FileNameEditor;
 class ShortcutsWidget;
 class GeneralConf;
 class AiConfigWidget;
+class TranslateConfigWidget;
 class VisualsEditor;
 
 // Settings shell: a coloured sidebar on the left, one scrolling page on the
@@ -46,6 +47,7 @@ private:
     GeneralConf* m_generalConfig = nullptr;
     VisualsEditor* m_visuals = nullptr;
     AiConfigWidget* m_aiConfig = nullptr;
+    TranslateConfigWidget* m_translateConfig = nullptr;
 
     QWidget* buildSidebar();
     int addPage(const QString& title,

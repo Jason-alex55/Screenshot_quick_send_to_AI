@@ -1,0 +1,533 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 AIShot Contributors
+
+#include "translatetest.h"
+
+#include "backgroundfill.h"
+#include "mtengine.h"
+#include "ocrengine.h"
+#include "textanalysis.h"
+#include "translationlayout.h"
+
+#include <QCoreApplication>
+#include <QDir>
+#include <QElapsedTimer>
+#include <QFont>
+#include <QFontDatabase>
+#include <QLinearGradient>
+#include <QPainter>
+#include <QRandomGenerator>
+#include <QStandardPaths>
+
+#include <cmath>
+
+namespace translate {
+
+namespace {
+
+struct TestLog
+{
+    QStringList* report;
+    int failures{ 0 };
+    int total{ 0 };
+
+    void check(const QString& name, bool ok, const QString& detail = QString())
+    {
+        ++total;
+        if (!ok) {
+            ++failures;
+        }
+        report->append(QStringLiteral("%1 %2%3")
+                         .arg(ok ? QStringLiteral("OK  ") : QStringLiteral("FAIL"))
+                         .arg(name)
+                         .arg(detail.isEmpty() ? QString() : QStringLiteral("  [") + detail + QStringLiteral("]")));
+    }
+
+    void note(const QString& text) { report->append(QStringLiteral("# ") + text); }
+};
+
+QFont uiFont(qreal pixelSize, bool bold = false)
+{
+    QFont font;
+    font.setFamilies({ QStringLiteral("Microsoft YaHei UI"),
+                       QStringLiteral("Yu Gothic UI"),
+                       QStringLiteral("Segoe UI") });
+    font.setPixelSize(qRound(pixelSize));
+    font.setBold(bold);
+    return font;
+}
+
+// Renders a synthetic screenshot with known strings at known places. Returns
+// the image; `anchors` receives the layout rectangles in image pixels.
+QImage makeTextImage(const QSize& size,
+                     const QColor& background,
+                     const QColor& ink,
+                     const QList<QPair<QString, QPoint>>& items,
+                     qreal fontPx)
+{
+    QImage image(size, QImage::Format_RGB32);
+    image.fill(background);
+    QPainter painter(&image);
+    painter.setRenderHint(QPainter::TextAntialiasing, true);
+    painter.setFont(uiFont(fontPx));
+    painter.setPen(ink);
+    for (const auto& item : items) {
+        painter.drawText(item.second, item.first);
+    }
+    painter.end();
+    return image;
+}
+
+bool containsNormalized(const QString& haystack, const QString& needle)
+{
+    auto norm = [](const QString& s) {
+        QString out;
+        for (QChar c : s) {
+            if (!c.isSpace()) {
+                out += c;
+            }
+        }
+        return out;
+    };
+    return norm(haystack).contains(norm(needle));
+}
+
+} // namespace
+
+QString modelsRootDir()
+{
+    const QByteArray env = qgetenv("AISHOT_MODELS_DIR");
+    if (!env.isEmpty()) {
+        return QString::fromLocal8Bit(env);
+    }
+    return QDir(QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation))
+      .filePath(QStringLiteral("models"));
+}
+
+int runOcrSelfTest(QStringList* reportOut)
+{
+    QStringList report;
+    TestLog log{ &report };
+
+    const QString modelsRoot = modelsRootDir();
+    const QString dir = ocrModelDir(modelsRoot);
+
+    OcrEngine engine;
+    QString error;
+    QElapsedTimer loadClock;
+    loadClock.start();
+    const bool loaded = engine.load(dir, 0, &error);
+    log.check(QStringLiteral("OCR engine loads models from %1").arg(QDir::toNativeSeparators(dir)),
+              loaded,
+              loaded ? QStringLiteral("took %1 ms").arg(loadClock.elapsed()) : error);
+
+    if (loaded) {
+        // --- 1. light background, Chinese + English + Japanese ---------------
+        {
+            const QImage image = makeTextImage(
+              QSize(900, 360), Qt::white, QColor(24, 24, 28),
+              { { QStringLiteral("设置"), QPoint(40, 60) },
+                { QStringLiteral("Open Settings"), QPoint(420, 60) },
+                { QStringLiteral("保存"), QPoint(40, 160) },
+                { QStringLiteral("設定を開く"), QPoint(420, 160) },
+                { QStringLiteral("今天天气很好"), QPoint(40, 260) } },
+              32.0);
+            const OcrResult result = engine.recognize(image);
+            const QString all = result.plainText();
+            log.check(QStringLiteral("light page: OCR succeeds"), result.ok, result.error);
+            log.check(QStringLiteral("light page: Chinese text"), containsNormalized(all, QStringLiteral("设置")) ||
+                                                                  containsNormalized(all, QStringLiteral("保存")),
+                      all.simplified());
+            log.check(QStringLiteral("light page: English text"), containsNormalized(all, QStringLiteral("Open Settings")), all.simplified());
+            log.check(QStringLiteral("light page: Japanese text"), containsNormalized(all, QStringLiteral("設定を開く")), all.simplified());
+            log.check(QStringLiteral("light page: 4-5 lines with reading order"), result.lines.size() >= 4 && result.lines.size() <= 8,
+                      QStringLiteral("%1 lines").arg(result.lines.size()));
+            bool orderOk = true;
+            for (int i = 0; i < result.lines.size(); ++i) {
+                if (result.lines[i].lineId != i) {
+                    orderOk = false;
+                }
+                for (int j = i + 1; j < result.lines.size(); ++j) {
+                    if (result.lines[j].box.top() + 8 < result.lines[i].box.top()) {
+                        orderOk = false;
+                    }
+                }
+            }
+            log.check(QStringLiteral("light page: line ids are reading order"), orderOk);
+            log.check(QStringLiteral("light page: boxes near the drawn text"),
+                      result.lines.size() >= 4 && result.lines[0].box.top() >= 10 &&
+                        result.lines[0].box.top() <= 100 && result.lines[0].box.left() <= 70,
+                      result.lines.isEmpty() ? QStringLiteral("no lines")
+                                             : QStringLiteral("first box %1,%2 %3x%4")
+                                                 .arg(result.lines[0].box.x())
+                                                 .arg(result.lines[0].box.y())
+                                                 .arg(result.lines[0].box.width())
+                                                 .arg(result.lines[0].box.height()));
+            log.check(QStringLiteral("light page: confidence is sane"),
+                      !result.lines.isEmpty() && result.lines[0].confidence > 0.7,
+                      result.lines.isEmpty() ? QString() : QString::number(result.lines[0].confidence, 'f', 3));
+            log.check(QStringLiteral("light page: JSON contract"),
+                      result.toJson().contains(QStringLiteral("lines")) && result.lines[0].toJson().contains(QStringLiteral("box")) &&
+                        result.lines[0].toJson().value(QStringLiteral("box")).toArray().size() == 4);
+            log.note(QStringLiteral("light page: %1 lines, %2 ms (prep %3 det %4 rec %5, upscale %6)")
+                       .arg(result.lines.size())
+                       .arg(result.ocrMs)
+                       .arg(result.preprocessMs)
+                       .arg(result.detectMs)
+                       .arg(result.recognizeMs)
+                       .arg(result.upscale, 0, 'f', 2));
+            image.save(QDir::tempPath() + QStringLiteral("/aishot-ocr-light.png"));
+        }
+
+        // --- 2. dark theme ----------------------------------------------------
+        {
+            const QImage image = makeTextImage(
+              QSize(800, 300), QColor(30, 32, 38), QColor(235, 236, 240),
+              { { QStringLiteral("账户设置"), QPoint(40, 70) },
+                { QStringLiteral("Save changes"), QPoint(40, 170) } },
+              30.0);
+            const OcrResult result = engine.recognize(image);
+            const QString all = result.plainText();
+            log.check(QStringLiteral("dark page: OCR succeeds"), result.ok, result.error);
+            log.check(QStringLiteral("dark page: reads white-on-dark text"),
+                      containsNormalized(all, QStringLiteral("账户设置")) && containsNormalized(all, QStringLiteral("Save changes")),
+                      all.simplified());
+            log.check(QStringLiteral("dark page: confidence"), !result.lines.isEmpty() && result.lines[0].confidence > 0.6,
+                      result.lines.isEmpty() ? QString() : QString::number(result.lines[0].confidence, 'f', 3));
+        }
+
+        // --- 3. small selection is upscaled ------------------------------------
+        {
+            const QImage image = makeTextImage(
+              QSize(280, 96), QColor(250, 250, 250), QColor(20, 20, 20),
+              { { QStringLiteral("保存"), QPoint(30, 50) } }, 18.0);
+            const OcrResult result = engine.recognize(image);
+            log.check(QStringLiteral("small selection: upscaled for OCR"),
+                      result.ok && result.upscale > 1.5,
+                      QStringLiteral("scale %1").arg(result.upscale, 0, 'f', 2));
+            log.check(QStringLiteral("small selection: text read"),
+                      result.ok && containsNormalized(result.plainText(), QStringLiteral("保存")),
+                      result.plainText().simplified());
+        }
+
+        // --- 4. blank image is not an error ------------------------------------
+        {
+            QImage blank(640, 320, QImage::Format_RGB32);
+            blank.fill(Qt::white);
+            const OcrResult result = engine.recognize(blank);
+            log.check(QStringLiteral("blank image: ok with no lines"),
+                      result.ok && result.lines.isEmpty(),
+                      QStringLiteral("ok=%1 lines=%2").arg(result.ok).arg(result.lines.size()));
+        }
+    }
+
+    *reportOut = report;
+    return log.failures;
+}
+
+int runTranslateSelfTest(QStringList* reportOut)
+{
+    QStringList report;
+    TestLog log{ &report };
+
+    // ---- text analysis ------------------------------------------------------
+    log.check(QStringLiteral("detects Chinese"), detectLanguage(QStringLiteral("设置")) == Language::Chinese);
+    log.check(QStringLiteral("detects English"), detectLanguage(QStringLiteral("Open Settings")) == Language::English);
+    log.check(QStringLiteral("detects Japanese with kana"),
+              detectLanguage(QStringLiteral("設定を開く")) == Language::Japanese);
+    log.check(QStringLiteral("direction ids round-trip"),
+              directionFromId(directionId(Direction::ZhJa)) == Direction::ZhJa &&
+                directionId(Direction::JaZh) == QStringLiteral("ja-zh"));
+    log.check(QStringLiteral("automatic direction per script"),
+              autoDirection(QStringLiteral("保存")) == Direction::ZhEn &&
+                autoDirection(QStringLiteral("Save")) == Direction::EnZh &&
+                autoDirection(QStringLiteral("保存する")) == Direction::JaZh);
+
+    // Mixed content: Chinese lines translate, English labels stay untouched.
+    {
+        QVector<OcrLine> lines(3);
+        lines[0].text = QStringLiteral("请在设置中打开图绳");
+        lines[0].lineId = 0;
+        lines[1].text = QStringLiteral("Save");
+        lines[1].lineId = 1;
+        lines[2].text = QStringLiteral("12345");
+        lines[2].lineId = 2;
+        const QVector<TranslateItem> plan = planTranslation(lines, Direction::ZhEn);
+        log.check(QStringLiteral("plan keeps lines already in the target language"),
+                  plan.size() == 3 && plan[0].translate && !plan[1].translate &&
+                    !plan[2].translate);
+        const QVector<TranslateItem> jaPlan = planTranslation(lines, Direction::JaZh);
+        log.check(QStringLiteral("ja->zh plan only sends Japanese lines"),
+                  jaPlan[0].translate == false && jaPlan[1].translate == false &&
+                    planTranslation({ lines[0] }, Direction::ZhEn)[0].translate);
+    }
+
+    // ---- reading order and blocks ------------------------------------------
+    {
+        QVector<OcrLine> lines;
+        auto add = [&](const QString& text, int x, int y, int w, int h, qreal conf = 0.9) {
+            OcrLine line;
+            line.text = text;
+            line.box = QRect(x, y, w, h);
+            line.confidence = conf;
+            lines.append(line);
+        };
+        // Two columns plus a second row in each, given out of order.
+        add(QStringLiteral("Right row two"), 420, 110, 200, 28);
+        add(QStringLiteral("Left row two"), 40, 110, 180, 24);
+        add(QStringLiteral("Right row one"), 420, 40, 200, 28);
+        add(QStringLiteral("Left row one"), 40, 40, 180, 24);
+        organizeReadingOrder(&lines);
+        log.check(QStringLiteral("reading order: rows top-to-bottom, left-to-right"),
+                  lines.size() == 4 && lines[0].text == QStringLiteral("Left row one") &&
+                    lines[1].text == QStringLiteral("Right row one") &&
+                    lines[2].text == QStringLiteral("Left row two") &&
+                    lines[3].text == QStringLiteral("Right row two"),
+                  lines.size() == 4 ? QStringLiteral("%1 | %2 | %3 | %4")
+                                        .arg(lines[0].text, lines[1].text, lines[2].text, lines[3].text)
+                                    : QString());
+        log.check(QStringLiteral("line ids follow reading order"),
+                  lines.size() == 4 && lines[0].lineId == 0 && lines[3].lineId == 3);
+        log.check(QStringLiteral("blocks keep columns apart"),
+                  lines.size() == 4 && lines[0].blockId != lines[1].blockId &&
+                    lines[0].blockId == lines[2].blockId);
+    }
+
+    // ---- ring background sampling -----------------------------------------
+    {
+        const QColor bg(40, 44, 52);
+        QImage solid(360, 140, QImage::Format_RGB32);
+        solid.fill(bg);
+        {
+            QPainter p(&solid);
+            p.setFont(uiFont(26));
+            p.setPen(QColor(235, 236, 240));
+            p.drawText(QRect(60, 45, 220, 40), Qt::AlignLeft, QStringLiteral("Settings"));
+        }
+        const QRect textBox(56, 42, 230, 46);
+        const BackgroundFill fill = sampleRingBackground(solid, textBox, 5);
+        const qreal deltaSolid = labDistance(rgbToLab(fill.solid), rgbToLab(bg));
+        log.check(QStringLiteral("ring sampling: solid background is the median colour"),
+                  fill.kind == BackgroundFill::Kind::Solid && fill.spread < 1.0 &&
+                    deltaSolid < 1.0,
+                  QStringLiteral("kind=%1 spread=%2 dE=%3 samples=%4")
+                    .arg(fill.kind == BackgroundFill::Kind::Solid ? QStringLiteral("solid") : QStringLiteral("gradient"))
+                    .arg(fill.spread, 0, 'f', 2)
+                    .arg(deltaSolid, 0, 'f', 2)
+                    .arg(fill.samples));
+        const QColor ink = estimateTextColor(solid, textBox, fill.solid);
+        log.check(QStringLiteral("ring sampling: text colour estimated from glyph cores"),
+                  ink.red() > 200 && ink.green() > 200 && ink.blue() > 200,
+                  QStringLiteral("%1,%2,%3").arg(ink.red()).arg(ink.green()).arg(ink.blue()));
+        // The ring must not take pixels from inside the box: fill the inside
+        // with bright red and the colour must stay the background's.
+        QImage dirty = solid;
+        {
+            QPainter p(&dirty);
+            p.fillRect(textBox, QColor(255, 0, 0));
+        }
+        const BackgroundFill dirtyFill = sampleRingBackground(dirty, textBox, 5);
+        log.check(QStringLiteral("ring sampling: interior pixels never sampled"),
+                  labDistance(rgbToLab(dirtyFill.solid), rgbToLab(bg)) < 1.0,
+                  QStringLiteral("dE=%1").arg(labDistance(rgbToLab(dirtyFill.solid), rgbToLab(bg)), 0, 'f', 2));
+    }
+    {
+        QImage gradient(480, 180, QImage::Format_RGB32);
+        {
+            QPainter p(&gradient);
+            QLinearGradient g(0, 0, 0, 180);
+            g.setColorAt(0.0, QColor(248, 250, 252));
+            g.setColorAt(1.0, QColor(24, 64, 150));
+            p.fillRect(gradient.rect(), g);
+            p.setFont(uiFont(26));
+            p.setPen(Qt::black);
+            p.drawText(QRect(120, 70, 260, 40), Qt::AlignLeft, QStringLiteral("Gradient text"));
+        }
+        const QRect textBox(114, 66, 270, 48);
+        const BackgroundFill fill = sampleRingBackground(gradient, textBox, 5);
+        const qreal topL = rgbToLab(fill.topLeft).l;
+        const qreal bottomL = rgbToLab(fill.bottomLeft).l;
+        log.check(QStringLiteral("ring sampling: smooth gradient detected"),
+                  fill.kind == BackgroundFill::Kind::Gradient && topL > bottomL + 6 &&
+                    fill.spread > 3.0 && fill.spread < 26.0,
+                  QStringLiteral("kind=%1 spread=%2 L(top)=%3 L(bottom)=%4")
+                    .arg(fill.kind == BackgroundFill::Kind::Gradient ? QStringLiteral("gradient") : QStringLiteral("solid"))
+                    .arg(fill.spread, 0, 'f', 1)
+                    .arg(topL, 0, 'f', 1)
+                    .arg(bottomL, 0, 'f', 1));
+        BoxBackground box = analyzeBoxBackground(gradient, textBox, 2, 5);
+        log.check(QStringLiteral("patch grows the box by the requested margin"),
+                  box.patch == textBox.adjusted(-2, -2, 2, 2),
+                  QStringLiteral("%1,%2 %3x%4").arg(box.patch.x()).arg(box.patch.y()).arg(box.patch.width()).arg(box.patch.height()));
+    }
+    {
+        QImage noisy(400, 160, QImage::Format_RGB32);
+        QRandomGenerator rng(1234);
+        for (int y = 0; y < noisy.height(); ++y) {
+            QRgb* row = reinterpret_cast<QRgb*>(noisy.scanLine(y));
+            for (int x = 0; x < noisy.width(); ++x) {
+                row[x] = qRgb(rng.bounded(256), rng.bounded(256), rng.bounded(256));
+            }
+        }
+        const BackgroundFill fill = sampleRingBackground(noisy, QRect(120, 60, 140, 40), 5);
+        log.check(QStringLiteral("ring sampling: busy picture falls back to median"),
+                  fill.kind == BackgroundFill::Kind::Solid && fill.complex && fill.spread > 10.0,
+                  QStringLiteral("spread=%1 complex=%2").arg(fill.spread, 0, 'f', 1).arg(fill.complex));
+    }
+
+    // ---- layout, render model, toggle ---------------------------------------
+    {
+        QImage page(640, 260, QImage::Format_RGB32);
+        page.fill(Qt::white);
+        {
+            QPainter p(&page);
+            p.setFont(uiFont(24));
+            p.setPen(QColor(20, 20, 24));
+            p.drawText(QRect(48, 32, 360, 36), Qt::AlignLeft, QStringLiteral("This is the original English text"));
+            p.drawText(QRect(48, 110, 360, 36), Qt::AlignLeft, QStringLiteral("Short right aligned"));
+            p.drawText(QRect(48, 180, 500, 36), Qt::AlignLeft, QStringLiteral("A long line that anchors the block width"));
+        }
+        OcrResult ocr;
+        ocr.ok = true;
+        ocr.imageSize = page.size();
+        OcrLine a; a.text = QStringLiteral("This is the original English text"); a.box = QRect(44, 28, 370, 44); a.confidence = 0.95; a.lineId = 0; a.blockId = 0;
+        OcrLine b; b.text = QStringLiteral("Short right aligned"); b.box = QRect(224, 106, 190, 44); b.confidence = 0.95; b.lineId = 1; b.blockId = 0;
+        OcrLine c; c.text = QStringLiteral("A long line that anchors the block width"); c.box = QRect(44, 176, 504, 44); c.confidence = 0.4; c.lineId = 2; c.blockId = 1;
+        ocr.lines = { a, b, c };
+        QHash<int, QString> translations;
+        translations.insert(0, QStringLiteral("这是一段比原文长得多的中文译文，用来测试自动换行、自动缩小字号，并且保证不会溢出到相邻的文字区域里去。" ));
+        const RenderModel model = buildRenderModel(page, ocr, translations);
+        log.check(QStringLiteral("layout: render model has one translated line"),
+                  model.lines.size() == 3 && model.translated == 1 && model.lines[0].hasTranslation &&
+                    !model.lines[1].hasTranslation,
+                  QStringLiteral("translated=%1").arg(model.translated));
+        log.check(QStringLiteral("layout: right-aligned line detected"),
+                  model.lines[1].alignment == Qt::AlignRight,
+                  QStringLiteral("alignment=%1").arg(int(model.lines[1].alignment)));
+        log.check(QStringLiteral("layout: low confidence flagged"),
+                  model.lines[2].lowConfidence && !model.lines[0].lowConfidence);
+        log.check(QStringLiteral("layout: patch is ink + margin inside the picture"),
+                  model.lines[0].patch.contains(model.lines[0].ink) &&
+                    model.lines[0].patch.width() <= model.lines[0].ink.width() + 4 &&
+                    model.lines[0].patch.left() >= 0,
+                  QStringLiteral("ink %1,%2 %3x%4 patch %5,%6 %7x%8")
+                    .arg(model.lines[0].ink.x()).arg(model.lines[0].ink.y())
+                    .arg(model.lines[0].ink.width()).arg(model.lines[0].ink.height())
+                    .arg(model.lines[0].patch.x()).arg(model.lines[0].patch.y())
+                    .arg(model.lines[0].patch.width()).arg(model.lines[0].patch.height()));
+
+        const QImage originalView = composeTranslated(model, false);
+        log.check(QStringLiteral("toggle off: picture is pixel-identical to the original"),
+                  originalView == page);
+        const QImage translated = composeTranslated(model, true);
+        log.check(QStringLiteral("toggle on: picture changes"), translated != page);
+        QRect changed;
+        for (int y = 0; y < translated.height(); ++y) {
+            const QRgb* t = reinterpret_cast<const QRgb*>(translated.constScanLine(y));
+            const QRgb* o = reinterpret_cast<const QRgb*>(page.constScanLine(y));
+            for (int x = 0; x < translated.width(); ++x) {
+                if (t[x] != o[x]) {
+                    const QRect px(x, y, 1, 1);
+                    changed = changed.isNull() ? px : changed.united(px);
+                }
+            }
+        }
+        log.check(QStringLiteral("translated text stays inside its patch"),
+                  !changed.isNull() && model.lines[0].patch.adjusted(-1, -1, 1, 1).contains(changed),
+                  QStringLiteral("changed %1,%2 %3x%4 vs patch %5,%6 %7x%8")
+                    .arg(changed.x()).arg(changed.y()).arg(changed.width()).arg(changed.height())
+                    .arg(model.lines[0].patch.x()).arg(model.lines[0].patch.y())
+                    .arg(model.lines[0].patch.width()).arg(model.lines[0].patch.height()));
+        log.check(QStringLiteral("translation text listed in reading order"),
+                  translatedPlainText(model).contains(QStringLiteral("自动换行")));
+        translated.save(QDir::tempPath() + QStringLiteral("/aishot-translate-layout.png"));
+    }
+
+    // ---- translation engine -------------------------------------------------
+    const QString modelsRoot = modelsRootDir();
+    const bool modelsInstalled = QFileInfo::exists(
+      MtEngine::modelDir(modelsRoot, QStringLiteral("zh-en")) + QStringLiteral("/model.bin"));
+    if (!modelsInstalled) {
+        log.note(QStringLiteral("translation models not installed at %1: engine checks skipped")
+                   .arg(QDir::toNativeSeparators(modelsRoot)));
+    } else {
+        MtEngine engine;
+        QString error;
+        QElapsedTimer clock;
+        clock.start();
+        const bool preloaded = engine.preload(QStringLiteral("zh-en"), modelsRoot, &error);
+        log.check(QStringLiteral("mt: preload zh-en"), preloaded,
+                  preloaded ? QStringLiteral("%1 ms").arg(clock.elapsed()) : error);
+
+        // Missing direction reports the directory it wanted, not a crash.
+        {
+            MtResult missing = engine.translate(QStringLiteral("xx-yy"), modelsRoot, { QStringLiteral("hello") });
+            log.check(QStringLiteral("mt: missing model gives a clear error"),
+                      !missing.ok && missing.error.contains(QStringLiteral("找不到")),
+                      missing.error);
+        }
+
+        {
+            const QStringList inputs{ QStringLiteral("设置"), QStringLiteral("你好，世界！"),
+                                      QStringLiteral("保存"), QString() };
+            clock.restart();
+            const MtResult result = engine.translate(QStringLiteral("zh-en"), modelsRoot, inputs);
+            const QString joined = result.translations.join(QStringLiteral(" | "));
+            log.check(QStringLiteral("mt zh->en: succeeds without loading again"),
+                      result.ok && result.modelWasLoaded && result.loadMs == 0,
+                      result.error);
+            log.check(QStringLiteral("mt zh->en: translations look English"),
+                      result.ok && result.translations.size() == 4 &&
+                        result.translations[0].contains(QStringLiteral("etting"), Qt::CaseInsensitive) &&
+                        result.translations[1].contains(QStringLiteral("Hello"), Qt::CaseInsensitive) &&
+                        !result.translations[1].contains(QStringLiteral("Hello hello")) &&
+                        result.translations[3].isEmpty(),
+                      QStringLiteral("%1 ms: %2").arg(result.translateMs).arg(joined));
+            log.check(QStringLiteral("mt zh->en: batch stays fast"),
+                      result.ok && result.translateMs < 1500,
+                      QStringLiteral("%1 ms for 3 lines").arg(result.translateMs));
+            log.note(QStringLiteral("zh->en: %1").arg(joined));
+        }
+
+        {
+            const MtResult result = engine.translate(QStringLiteral("en-zh"), modelsRoot, { QStringLiteral("Open Settings"), QStringLiteral("Save as...") });
+            log.check(QStringLiteral("mt en->zh: Chinese output"),
+                      result.ok && result.translations.size() == 2 &&
+                        result.translations[0].contains(QStringLiteral("设置")) &&
+                        result.translations[1].contains(QStringLiteral("存")) &&
+                        !engine.isLoaded(QStringLiteral("zh-en")) && engine.isLoaded(QStringLiteral("en-zh")),
+                      result.ok ? result.translations.join(QStringLiteral(" | ")) : result.error);
+            log.note(QStringLiteral("en->zh: %1").arg(result.translations.join(QStringLiteral(" | "))));
+        }
+        {
+            const MtResult zhJa = engine.translate(QStringLiteral("zh-ja"), modelsRoot, { QStringLiteral("今天天气很好"), QStringLiteral("设置") });
+            const QString joined = zhJa.translations.join(QStringLiteral(" | "));
+            bool hasKana = false;
+            for (QChar c : joined) {
+                if (c.unicode() >= 0x3040 && c.unicode() <= 0x30FF) {
+                    hasKana = true;
+                }
+            }
+            log.check(QStringLiteral("mt zh->ja: Japanese output with kana"),
+                      zhJa.ok && hasKana && zhJa.translations[0].contains(QStringLiteral("天気")),
+                      zhJa.ok ? joined : zhJa.error);
+            log.note(QStringLiteral("zh->ja: %1").arg(joined));
+            const MtResult jaZh = engine.translate(QStringLiteral("ja-zh"), modelsRoot, { QStringLiteral("設定を開く") });
+            log.check(QStringLiteral("mt ja->zh: Chinese output"),
+                      jaZh.ok && jaZh.translations.size() == 1 &&
+                        jaZh.translations[0].contains(QStringLiteral("设置")),
+                      jaZh.ok ? jaZh.translations.join(QStringLiteral(" | ")) : jaZh.error);
+            log.note(QStringLiteral("ja->zh: %1").arg(jaZh.translations.join(QStringLiteral(" | "))));
+        }
+        // Empty input never enters the model.
+        {
+            const MtResult empty = engine.translate(QStringLiteral("zh-en"), modelsRoot, {});
+            log.check(QStringLiteral("mt: empty batch is a no-op"), empty.ok && empty.translations.isEmpty());
+        }
+    }
+
+    *reportOut = report;
+    return log.failures;
+}
+
+} // namespace translate

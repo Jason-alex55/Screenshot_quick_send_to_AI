@@ -3,6 +3,7 @@
 
 #include "configwindow.h"
 #include "config/aiconfigwidget.h"
+#include "translate/translateconfigwidget.h"
 #include "config/configresolver.h"
 #include "config/filenameeditor.h"
 #include "config/generalconf.h"
@@ -88,6 +89,9 @@ ConfigWindow::ConfigWindow(QWidget* parent)
     m_aiConfig = new AiConfigWidget();
     addPage(tr("AI"), QStringLiteral("auto-awesome.svg"), m_aiConfig);
 
+    m_translateConfig = new TranslateConfigWidget();
+    addPage(tr("翻译"), QStringLiteral("graphics.svg"), m_translateConfig);
+
     connect(this,
             &ConfigWindow::updateChildren,
             m_filenameEditor,
@@ -104,6 +108,10 @@ ConfigWindow::ConfigWindow(QWidget* parent)
             &ConfigWindow::updateChildren,
             m_aiConfig,
             &AiConfigWidget::updateComponents);
+    connect(this,
+            &ConfigWindow::updateChildren,
+            m_translateConfig,
+            &TranslateConfigWidget::updateComponents);
     connect(ConfigHandler::getInstance(),
             &ConfigHandler::fileChanged,
             this,

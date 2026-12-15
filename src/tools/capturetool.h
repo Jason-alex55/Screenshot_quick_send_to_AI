@@ -55,6 +55,8 @@ public:
         TYPE_HANGROPE = 26,
         // Scroll capture: fix the selection, collect while it scrolls, stitch.
         TYPE_SCROLL = 27,
+        // Local OCR and in-place translation of the selection.
+        TYPE_TRANSLATE = 28,
     };
     Q_ENUM(Type);
 
@@ -90,7 +92,9 @@ public:
         // Shrink the current selection onto the rope at the top of the screen.
         REQ_HANG_ON_ROPE,
         // Turn the current selection into a scroll-capture region.
-        REQ_SCROLL_CAPTURE
+        REQ_SCROLL_CAPTURE,
+        // Open the OCR/translation window for the current edited selection.
+        REQ_TRANSLATE
     };
 
     explicit CaptureTool(QObject* parent = nullptr)

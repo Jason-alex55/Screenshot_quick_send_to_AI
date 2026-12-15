@@ -47,6 +47,10 @@ target_sources(
   flameshot
   PRIVATE scroll/scrolltool.h
           scroll/scrolltool.cpp)
+target_sources(
+  flameshot
+  PRIVATE translate/translatetool.h
+          translate/translatetool.cpp)
 target_sources(flameshot PRIVATE rectangle/rectangletool.h rectangle/rectangletool.cpp)
 target_sources(flameshot PRIVATE redo/redotool.h redo/redotool.cpp)
 target_sources(flameshot PRIVATE save/savetool.h save/savetool.cpp)

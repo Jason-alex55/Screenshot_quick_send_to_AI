@@ -19,6 +19,8 @@
 #include "rope/ropewindow.h"
 #include "scroll/scrollsession.h"
 #include "tools/scroll/scrolltool.h"
+#include "tools/translate/translatetool.h"
+#include "translate/translationwindow.h"
 #include "tools/copy/copytool.h"
 #include "utils/abstractlogger.h"
 #include "utils/screengrabber.h"
@@ -447,6 +449,14 @@ void CaptureWidget::initButtons()
     // Scroll capture is new: an existing profile stores its own button list, so
     // without this the tool would exist but never appear on the toolbar.
     scroll::ensureToolbarEntry(&visibleButtonTypes);
+    // Local OCR / in-place translation button. The settings page master switch
+    // (translateShowButton) decides whether it is offered on legacy profiles;
+    // the button list editor can still add or drop it per user.
+    if (m_config.translateShowButton()) {
+        translate::ensureTranslationToolbarEntry(&visibleButtonTypes);
+    } else {
+        visibleButtonTypes.removeOne(CaptureTool::TYPE_TRANSLATE);
+    }
     const auto requestTasks = m_context.request.tasks();
     if (requestTasks == CaptureRequest::PRINT_GEOMETRY) {
         // Only the geometry is printed, there is nothing to accept.
@@ -1938,6 +1948,22 @@ void CaptureWidget::handleToolSignal(CaptureTool::Request r)
         case CaptureTool::REQ_SCROLL_CAPTURE:
             startScrollCapture();
             break;
+        case CaptureTool::REQ_TRANSLATE: {
+            // Like AI search: keep the overlay where it is and open the
+            // translation window next to the selection. OCR starts inside the
+            // window, on a worker thread.
+            if (m_selection == nullptr || m_selection->geometry().isEmpty()) {
+                OverlayMessage::push(tr("请先框选一块带文字的区域"));
+                break;
+            }
+            const QRect local = m_selection->geometry();
+            const QRect global(mapToGlobal(local.topLeft()), local.size());
+            TranslationWindow::showFor(
+              editedSelectionImage(),
+              global,
+              ConfigHandler().translateAutoAfterCapture());
+            break;
+        }
         case CaptureTool::REQ_AI_SEARCH:
             // Stay on screen: the overlay has to remain behind the
             // (always-on-top) AI window so the user can keep looking at what

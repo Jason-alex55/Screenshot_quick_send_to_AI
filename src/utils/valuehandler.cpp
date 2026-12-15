@@ -351,6 +351,7 @@ QVariant ButtonList::fallback()
         CaptureTool::TYPE_PIN,
         CaptureTool::TYPE_HANGROPE,
         CaptureTool::TYPE_SCROLL,
+        CaptureTool::TYPE_TRANSLATE,
         CaptureTool::TYPE_EXIT,
         CaptureTool::TYPE_ACCEPT,
         CaptureTool::TYPE_AISEARCH,

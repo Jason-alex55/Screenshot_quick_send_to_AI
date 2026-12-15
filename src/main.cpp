@@ -29,6 +29,9 @@
 #include "scroll/scrolltheme.h"
 #include "scroll/scrollwindow.h"
 #include "scroll/scrollzoomview.h"
+#include "translate/translatetest.h"
+#include "translate/translateflowtest.h"
+#include "translate/translateservice.h"
 #include "tools/pin/pinwidget.h"
 #include "utils/valuehandler.h"
 #include "widgets/capture/capturetoolbutton.h"
@@ -1254,11 +1257,25 @@ int main(int argc, char* argv[])
     const bool scrollUiArg =
       argc == 2 &&
       QString::fromLocal8Bit(argv[1]) == QStringLiteral("--scroll-ui-test");
+    // Local OCR self test (synthetic pictures with known text, no desktop).
+    const bool ocrTestArg =
+      argc == 2 &&
+      QString::fromLocal8Bit(argv[1]) == QStringLiteral("--ocr-test");
+    const bool translateTestArg =
+      argc == 2 &&
+      QString::fromLocal8Bit(argv[1]) == QStringLiteral("--translate-test");
+    const bool translateUiTestArg =
+      argc == 2 &&
+      QString::fromLocal8Bit(argv[1]) == QStringLiteral("--translate-ui-test");
+    const bool translateE2eTestArg =
+      argc == 2 &&
+      QString::fromLocal8Bit(argv[1]) == QStringLiteral("--translate-e2e-test");
 
     // No arguments, or the explicit startup switch, launches the resident
     // process without opening a foreground window.
     if (argc == 1 || startInTray || aiWebArg || pinDpiTestArg || scrollTestArg ||
-        scrollE2eArg || scrollUiArg) {
+        scrollE2eArg || scrollUiArg || ocrTestArg || translateTestArg ||
+        translateUiTestArg || translateE2eTestArg) {
         QApplication app(argc, argv);
         configureTranslation(translator, qtTranslator);
 
@@ -1291,6 +1308,49 @@ int main(int argc, char* argv[])
 
         if (scrollUiArg) {
             return runScrollUiTest();
+        }
+
+        if (ocrTestArg) {
+            QStringList report;
+            const int failures = translate::runOcrSelfTest(&report);
+            const QString text = report.join(QLatin1Char('\n'));
+            QFile out(QDir::tempPath() + QStringLiteral("/aishot-ocr-test.txt"));
+            if (out.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+                out.write(text.toUtf8());
+                out.close();
+            }
+            qInfo().noquote() << text;
+            return failures == 0 ? 0 : 1;
+        }
+        if (translateTestArg) {
+            QStringList report;
+            const int failures = translate::runTranslateSelfTest(&report);
+            const QString text = report.join(QLatin1Char('\n'));
+            QFile out(QDir::tempPath() + QStringLiteral("/aishot-translate-test.txt"));
+            if (out.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+                out.write(text.toUtf8());
+                out.close();
+            }
+            qInfo().noquote() << text;
+            return failures == 0 ? 0 : 1;
+        }
+        if (translateUiTestArg || translateE2eTestArg) {
+            QStringList report;
+            const int failures = translateUiTestArg
+                                   ? translate::runTranslateUiTest(&report)
+                                   : translate::runTranslateE2ETest(&report);
+            const QString text = report.join(QLatin1Char('\n'));
+            const QString file = translateUiTestArg
+                                   ? QStringLiteral("/aishot-translate-ui-test.txt")
+                                   : QStringLiteral("/aishot-translate-e2e-test.txt");
+            QFile out(QDir::tempPath() + file);
+            if (out.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+                out.write(text.toUtf8());
+                out.close();
+            }
+            qInfo().noquote() << text;
+            QCoreApplication::exit(failures == 0 ? 0 : 2);
+            return failures == 0 ? 0 : 2;
         }
 
         // DIAG: dump the exact configuration offenders. Enabled only through an
@@ -1377,6 +1437,26 @@ int main(int argc, char* argv[])
             // profile: explain the workflow. Delayed so the tray icon and the
             // capture hotkey are already in place behind the wizard.
             QTimer::singleShot(600, c, &Flameshot::showWelcomeWizard);
+        }
+        // Local OCR / translation warm-up. Both run on worker threads so the
+        // tray icon and hotkey are already usable; they only happen when the
+        // user enabled them, and long after the window is up.
+        {
+            ConfigHandler warmupConfig;
+            if (warmupConfig.translatePreloadOcr()) {
+                QTimer::singleShot(900, c, []() {
+                    translate::TranslateService::instance()->preloadOcr();
+                });
+            }
+            if (warmupConfig.translatePreloadModels()) {
+                QString direction = warmupConfig.translateTargetDirection();
+                if (direction.isEmpty() || direction == QStringLiteral("auto")) {
+                    direction = QStringLiteral("zh-en");
+                }
+                QTimer::singleShot(1200, c, [direction]() {
+                    translate::TranslateService::instance()->preloadTranslation(direction);
+                });
+            }
         }
         if (aiSmoke) {
             // Give the first page time to load, then replay a second send.
