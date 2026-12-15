@@ -5,6 +5,8 @@
 
 #include "config/settingsswitch.h"
 #include "textanalysis.h"
+#include "tools/capturetool.h"
+#include "tools/translate/translatetool.h"
 #include "translateservice.h"
 #include "utils/confighandler.h"
 
@@ -196,7 +198,20 @@ TranslateConfigWidget::TranslateConfigWidget(QWidget* parent)
         ConfigHandler().setTranslateAutoAfterCapture(checked);
     });
     connect(m_showButtonCheck, &QCheckBox::toggled, this, [](bool checked) {
-        ConfigHandler().setTranslateShowButton(checked);
+        // Keep the settings switch and the customise-page button list in
+        // sync: "show translate button" is the same checkbox the user sees
+        // under 自定义界面 → 工具栏按钮.
+        ConfigHandler config;
+        QList<CaptureTool::Type> buttons = config.buttons();
+        if (checked) {
+            QVector<CaptureTool::Type> entries = buttons.toVector();
+            translate::ensureTranslationToolbarEntry(&entries);
+            buttons = entries.toList();
+        } else {
+            buttons.removeAll(CaptureTool::TYPE_TRANSLATE);
+        }
+        config.setTranslateShowButton(checked);
+        config.setButtons(buttons);
     });
     connect(m_directionBox, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int) {
         ConfigHandler().setTranslateTargetDirection(m_directionBox->currentData().toString());
@@ -253,7 +268,8 @@ void TranslateConfigWidget::updateComponents()
     const QSignalBlocker blockPreMt(m_preloadMtCheck);
     const QSignalBlocker blockDir(m_dirEdit);
     m_autoCheck->setChecked(config.translateAutoAfterCapture());
-    m_showButtonCheck->setChecked(config.translateShowButton());
+    m_showButtonCheck->setChecked(config.translateShowButton() &&
+                                  config.buttons().contains(CaptureTool::TYPE_TRANSLATE));
     const QString direction = config.translateTargetDirection();
     const int index = m_directionBox->findData(direction.isEmpty() ? QStringLiteral("auto") : direction);
     m_directionBox->setCurrentIndex(index >= 0 ? index : 0);

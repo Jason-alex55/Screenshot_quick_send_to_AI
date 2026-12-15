@@ -202,6 +202,19 @@ private:
     void acceptAutomatically();
     void initShortcuts();
     void initButtons();
+
+public:
+    // Toolbar entries for one capture session from the stored button list:
+    // before the one-time migration flag is set, newly added tools (scroll,
+    // translate, OCR text) are inserted into legacy profiles; after that the
+    // stored list is used verbatim, so unchecking a tool keeps it hidden.
+    // `translateEnabled` mirrors the 翻译 settings master switch.
+    static QVector<CaptureTool::Type> resolveToolbarEntries(
+      const QVector<CaptureTool::Type>& stored,
+      bool toolsMigrated,
+      bool translateEnabled);
+
+private:
     void initHelpMessage();
     void updateSizeIndicator();
     void updateCursor();

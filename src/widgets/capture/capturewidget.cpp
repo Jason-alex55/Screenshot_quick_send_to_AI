@@ -544,23 +544,43 @@ CaptureWidget::~CaptureWidget()
     }
 }
 
+QVector<CaptureTool::Type> CaptureWidget::resolveToolbarEntries(
+  const QVector<CaptureTool::Type>& stored,
+  bool toolsMigrated,
+  bool translateEnabled)
+{
+    QVector<CaptureTool::Type> entries = stored;
+    if (!toolsMigrated) {
+        // Legacy profile written before these tools existed: add each one once.
+        scroll::ensureToolbarEntry(&entries);
+        if (translateEnabled) {
+            translate::ensureTranslationToolbarEntry(&entries);
+        } else {
+            entries.removeOne(CaptureTool::TYPE_TRANSLATE);
+        }
+        ocr::ensureOcrToolbarEntry(&entries);
+    } else if (!translateEnabled) {
+        // Master switch off in 设置 → 翻译 still hides the translate button.
+        entries.removeOne(CaptureTool::TYPE_TRANSLATE);
+    }
+    return entries;
+}
+
 void CaptureWidget::initButtons()
 {
     auto allButtonTypes = CaptureToolButton::getIterableButtonTypes();
-    auto visibleButtonTypes = m_config.buttons();
-    // Scroll capture is new: an existing profile stores its own button list, so
-    // without this the tool would exist but never appear on the toolbar.
-    scroll::ensureToolbarEntry(&visibleButtonTypes);
-    // Local OCR / in-place translation button. The settings page master switch
-    // (translateShowButton) decides whether it is offered on legacy profiles;
-    // the button list editor can still add or drop it per user.
-    if (m_config.translateShowButton()) {
-        translate::ensureTranslationToolbarEntry(&visibleButtonTypes);
-    } else {
-        visibleButtonTypes.removeOne(CaptureTool::TYPE_TRANSLATE);
+    const bool toolsMigrated = m_config.toolbarToolsMigrated();
+    auto visibleButtonTypes = resolveToolbarEntries(
+      m_config.buttons().toVector(),
+      toolsMigrated,
+      m_config.translateShowButton())
+                                .toList();
+    if (!toolsMigrated) {
+        // Persist the migrated list and the marker so a later uncheck in the
+        // customise page is not overridden by the legacy insertion again.
+        m_config.setButtons(visibleButtonTypes);
+        m_config.setToolbarToolsMigrated(true);
     }
-    // Plain OCR text button: always offered on legacy profiles too.
-    ocr::ensureOcrToolbarEntry(&visibleButtonTypes);
     const auto requestTasks = m_context.request.tasks();
     if (requestTasks == CaptureRequest::PRINT_GEOMETRY) {
         // Only the geometry is printed, there is nothing to accept.

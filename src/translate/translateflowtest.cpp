@@ -18,6 +18,7 @@
 #include "utils/confighandler.h"
 #include "utils/valuehandler.h"
 #include "widgets/capture/capturetoolbutton.h"
+#include "widgets/capture/capturewidget.h"
 
 #include <QApplication>
 #include <QCheckBox>
@@ -381,6 +382,9 @@ struct ConfigGuard
     QString deepSeekKey;
     QString deepSeekBaseUrl;
     QString deepSeekModel;
+    QList<CaptureTool::Type> buttons;
+    bool translateShowButton;
+    bool toolsMigrated;
     ConfigGuard()
       : direction(ConfigHandler().translateTargetDirection())
       , autoTranslate(ConfigHandler().translateAutoAfterCapture())
@@ -388,6 +392,9 @@ struct ConfigGuard
       , deepSeekKey(ConfigHandler().translateDeepSeekApiKey())
       , deepSeekBaseUrl(ConfigHandler().translateDeepSeekBaseUrl())
       , deepSeekModel(ConfigHandler().translateDeepSeekModel())
+      , buttons(ConfigHandler().buttons())
+      , translateShowButton(ConfigHandler().translateShowButton())
+      , toolsMigrated(ConfigHandler().toolbarToolsMigrated())
     {}
     ~ConfigGuard()
     {
@@ -397,6 +404,9 @@ struct ConfigGuard
         ConfigHandler().setTranslateDeepSeekApiKey(deepSeekKey);
         ConfigHandler().setTranslateDeepSeekBaseUrl(deepSeekBaseUrl);
         ConfigHandler().setTranslateDeepSeekModel(deepSeekModel);
+        ConfigHandler().setButtons(buttons);
+        ConfigHandler().setTranslateShowButton(translateShowButton);
+        ConfigHandler().setToolbarToolsMigrated(toolsMigrated);
     }
 };
 
@@ -420,6 +430,45 @@ int runTranslateUiTest(QStringList* reportOut)
         log.check(QStringLiteral("toolbar: translate is in the default buttons"),
                   defaults.contains(CaptureTool::TYPE_TRANSLATE),
                   QStringLiteral("%1 entries").arg(defaults.size()));
+
+        // ---- customised toolbar list is authoritative after migration -----
+        {
+            const QVector<CaptureTool::Type> stored{
+                CaptureTool::TYPE_DRAWER,
+                CaptureTool::TYPE_PENCIL,
+                CaptureTool::TYPE_ACCEPT
+            };
+            const QVector<CaptureTool::Type> kept =
+              CaptureWidget::resolveToolbarEntries(stored, true, true);
+            log.check(QStringLiteral("toolbar: unchecked scroll/translate/OCR stay absent after migration"),
+                      kept == stored && !kept.contains(CaptureTool::TYPE_SCROLL) &&
+                        !kept.contains(CaptureTool::TYPE_TRANSLATE) &&
+                        !kept.contains(CaptureTool::TYPE_TEXT_OCR),
+                      QStringLiteral("%1 entries").arg(kept.size()));
+            const QVector<CaptureTool::Type> migrated =
+              CaptureWidget::resolveToolbarEntries(stored, false, true);
+            log.check(QStringLiteral("toolbar: legacy profile gets the new tools exactly once"),
+                      migrated.contains(CaptureTool::TYPE_SCROLL) &&
+                        migrated.contains(CaptureTool::TYPE_TRANSLATE) &&
+                        migrated.contains(CaptureTool::TYPE_TEXT_OCR),
+                      QStringLiteral("%1 entries").arg(migrated.size()));
+            const QVector<CaptureTool::Type> legacyNoTranslate =
+              CaptureWidget::resolveToolbarEntries(stored, false, false);
+            log.check(QStringLiteral("toolbar: legacy profile honours the translate master switch off"),
+                      legacyNoTranslate.contains(CaptureTool::TYPE_SCROLL) &&
+                        legacyNoTranslate.contains(CaptureTool::TYPE_TEXT_OCR) &&
+                        !legacyNoTranslate.contains(CaptureTool::TYPE_TRANSLATE),
+                      QStringLiteral("%1 entries").arg(legacyNoTranslate.size()));
+            QVector<CaptureTool::Type> allThree = stored;
+            allThree << CaptureTool::TYPE_SCROLL << CaptureTool::TYPE_TRANSLATE
+                     << CaptureTool::TYPE_TEXT_OCR;
+            const QVector<CaptureTool::Type> masterOff =
+              CaptureWidget::resolveToolbarEntries(allThree, true, false);
+            log.check(QStringLiteral("toolbar: translate master switch still hides only translate"),
+                      !masterOff.contains(CaptureTool::TYPE_TRANSLATE) &&
+                        masterOff.contains(CaptureTool::TYPE_SCROLL) &&
+                        masterOff.contains(CaptureTool::TYPE_TEXT_OCR));
+        }
 
         QVector<CaptureTool::Type> legacy;
         legacy << CaptureTool::TYPE_PIN << CaptureTool::TYPE_HANGROPE
@@ -610,6 +659,39 @@ int runTranslateUiTest(QStringList* reportOut)
             const bool storedOff = ConfigHandler().translateAutoAfterCapture();
             log.check(QStringLiteral("settings: 截图后自动翻译 switch persists to the config"),
                       storedOn && !storedOff);
+        }
+        QCheckBox* showTranslateSwitch = nullptr;
+        for (QCheckBox* box : switches) {
+            if (box->text().contains(QStringLiteral("在截图工具栏显示「翻译」按钮"))) {
+                showTranslateSwitch = box;
+            }
+        }
+        log.check(QStringLiteral("settings: offers the translate toolbar button switch"),
+                  showTranslateSwitch != nullptr);
+        if (showTranslateSwitch != nullptr) {
+            ConfigHandler cfg;
+            const QList<CaptureTool::Type> savedButtons = cfg.buttons();
+            const bool savedShow = cfg.translateShowButton();
+            QList<CaptureTool::Type> withTranslate = savedButtons;
+            if (!withTranslate.contains(CaptureTool::TYPE_TRANSLATE)) {
+                withTranslate << CaptureTool::TYPE_TRANSLATE;
+            }
+            cfg.setButtons(withTranslate);
+            cfg.setTranslateShowButton(true);
+            widget.updateComponents();
+            log.check(QStringLiteral("settings: translate button switch reflects the button list"),
+                      showTranslateSwitch->isChecked());
+            showTranslateSwitch->setChecked(false);
+            log.check(QStringLiteral("settings: unticking translate removes it from the toolbar button list"),
+                      !ConfigHandler().translateShowButton() &&
+                        !ConfigHandler().buttons().contains(CaptureTool::TYPE_TRANSLATE));
+            showTranslateSwitch->setChecked(true);
+            log.check(QStringLiteral("settings: ticking translate puts it back into the button list"),
+                      ConfigHandler().translateShowButton() &&
+                        ConfigHandler().buttons().contains(CaptureTool::TYPE_TRANSLATE));
+            cfg.setButtons(savedButtons);
+            cfg.setTranslateShowButton(savedShow);
+            widget.updateComponents();
         }
         widget.close();
     }

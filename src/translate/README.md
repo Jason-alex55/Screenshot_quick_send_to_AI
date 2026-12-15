@@ -41,6 +41,7 @@
 - 设置 → 翻译 中的 `translateAutoAfterCapture` 开关文案为「截图后自动翻译（框选完成后直接在原图位置显示译文）」，开启后选区拖放完成约 0.28 秒自动执行识别 + 翻译。说明文字为「使用本地OCR与本地翻译模型，截图和文字不会上传到网络。」选 DeepSeek API 后说明改为「使用本地OCR与 DeepSeek API 翻译，截图不会上传，但识别出的文字会发送到 DeepSeek 服务器。」
 - 设置 → 翻译 → 翻译引擎：`本地模型（默认，离线可用）` / `DeepSeek API（失败时自动回退本地模型）`。选 DeepSeek 后启用下面的 API Key（密码框）、接口地址（默认 `https://api.deepseek.com`）、模型（默认 `deepseek-chat`），修改后自动保存；未选时这些字段禁用。请求用 `response_format=json_object`，把段落组作为 `{id: 原文}` JSON 发给模型并要求按相同 key 返回 JSON；缺失的 id 继续交给本地模型补齐。完成状态会追加 `· 引擎：DeepSeek API（deepseek-chat）` 或 `· 引擎：本地模型（DeepSeek 回退：原因）`。API 结果也按「backend + 方向 + 原文」缓存，不会与本地结果混用。
 - 设置窗口的设置项正文（开关、标签、输入框、下拉框、按钮等）统一调大为 11 pt（原来跟随系统默认 9 pt），标题与侧栏保持原字号。
+- 工具栏上的「滚动长截图」「翻译」「文字识别」都受 **设置 → 自定义界面 → 工具栏按钮** 控制：取消勾选后不会再被强制加回。老配置第一次启动时由 `toolbarToolsMigrated` 一次性补入新工具并写回按钮列表，之后以用户保存的列表为准；设置 → 翻译 的「在截图工具栏显示「翻译」按钮」开关与该按钮列表双向同步。
 
 ## 段落合并与行宽布局
 
@@ -154,7 +155,7 @@ DPI 场景用 `QT_SCALE_FACTOR=1.25` / `1.5` 配 `AISHOT_TRANSLATE_E2E_SCREEN=1`
 | --- | --- |
 | `--ocr-test` | 16/16 |
 | `--translate-test` | 60/60（新增 DeepSeek 地址拼接、JSON 解析/残缺 key/非 JSON 拒绝、本地 mock 服务请求头与结果、HTTP 401 错误、缺 Key 拒绝） |
-| `--translate-ui-test` | 54/54（新增翻译引擎选择、DeepSeek 字段启用/密码框/保存、隐私文案切换、API 不可达时本地回退断言） |
+| `--translate-ui-test` | 62/62（新增自定义工具栏取消勾选/一次性迁移/翻译总开关同步断言） |
 | `--translate-e2e-test` | 124/124（含 `paragraph` 段落场景、`sentences` 多句段落场景与英文独立控件不合并断言） |
 | DPI 125% / 150%（screen 1） | 各 8/8 |
 | 旧功能 `--scroll-test` / `--scroll-ui-test` / `--scroll-e2e-test` / `--pin-dpi-test` | 全部返回 0 |

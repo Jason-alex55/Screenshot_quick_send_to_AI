@@ -171,6 +171,13 @@ public:
                          QString)
     CONFIG_GETTER_SETTER(undoLimit, setUndoLimit, int)
     CONFIG_GETTER_SETTER(buttons, setButtons, QList<CaptureTool::Type>)
+    // One-time migration marker: newer tools (scroll / translate / OCR) are
+    // inserted into profiles written before they existed only while this is
+    // false. Once true the stored button list is authoritative, so unchecking
+    // a tool in "Customise interface -> Toolbar buttons" really hides it.
+    CONFIG_GETTER_SETTER(toolbarToolsMigrated,
+                         setToolbarToolsMigrated,
+                         bool)
     CONFIG_GETTER_SETTER(showMagnifier, setShowMagnifier, bool)
     CONFIG_GETTER_SETTER(squareMagnifier, setSquareMagnifier, bool)
     CONFIG_GETTER_SETTER(copyOnDoubleClick, setCopyOnDoubleClick, bool)

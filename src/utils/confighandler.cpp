@@ -177,6 +177,7 @@ static QMap<class QString, QSharedPointer<ValueHandler>>
     OPTION("contrastUiColor"             ,Color              ( {28, 28, 28}   )),
     OPTION("contrastOpacity"             ,BoundedInt         ( 0, 255, 190   )),
     OPTION("buttons"                     ,ButtonList         ( {}            )),
+    OPTION("toolbarToolsMigrated"        ,Bool               ( false         )),
     // Filename Editor tab
     OPTION("filenamePattern"             ,FilenamePattern    ( {}            )),
     // Others
