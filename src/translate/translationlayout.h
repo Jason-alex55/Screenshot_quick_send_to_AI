@@ -114,8 +114,10 @@ struct FittedText
 {
     int pixelSize{ 0 };
     qreal letterSpacing{ 0.0 }; // extra tracking per gap, in target units
-    QRectF bounds;              // where the glyphs end up (target units)
-    bool fits{ false };         // everything stays within the original line width
+    QRectF bounds;              // the logical line box (original start x and width)
+    QRectF glyphs;              // tight box around the glyph ink actually drawn
+    QPointF baseline;           // where drawText places the baseline origin
+    bool fits{ false };         // glyphs stay inside the original line box
 };
 FittedText fitTranslationText(const RenderLine& line,
                               const QRectF& patchTarget,

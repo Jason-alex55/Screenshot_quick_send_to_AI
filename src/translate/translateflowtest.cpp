@@ -217,6 +217,7 @@ struct FitSummary
     bool allInsidePatch{ true };
     bool allStartAtInk{ true };
     bool allKeepFont{ true };
+    bool allGlyphsInside{ true };
     bool fillsWidth{ false };
     QString detail;
 };
@@ -242,9 +243,20 @@ FitSummary checkLineWidths(const RenderModel& model, qreal minFill = 0.85)
         s.allFits = s.allFits && fits;
         s.allStartAtInk = s.allStartAtInk && qAbs(fitted.bounds.left() - ink.left()) <= 1.5;
         s.allInsidePatch = s.allInsidePatch && QRectF(line.patch).adjusted(-1, -1, 1, 1).contains(fitted.bounds);
+        // The glyph ink (not just the logical line box) must fit vertically:
+        // descenders and CJK bottom strokes used to be clipped.
+        const bool glyphsInside =
+          fitted.glyphs.height() > 0.0 &&
+          fitted.glyphs.top() >= line.patch.top() - 1.0 &&
+          fitted.glyphs.left() >= line.patch.left() - 1.0 &&
+          fitted.glyphs.bottom() <= line.patch.bottom() + 1.0 &&
+          fitted.glyphs.right() <= line.patch.right() + 1.0 &&
+          fitted.glyphs.height() <= ink.height() + 1.0 &&
+          fitted.glyphs.bottom() <= ink.bottom() + 1.0;
+        s.allGlyphsInside = s.allGlyphsInside && glyphsInside;
         s.allKeepFont = s.allKeepFont && fitted.pixelSize <= qRound(line.fontSizePx) + 1;
         s.fillsWidth = s.fillsWidth || fitted.bounds.width() >= ink.width() * minFill;
-        s.detail += QStringLiteral("%1px/%2\"(%3px)->%4px sp%5 w%6/%7 \"%8\" | ")
+        s.detail += QStringLiteral("%1px/%2\"(%3px)->%4px sp%5 w%6/%7 g%8-%9/%10 \"%11\" | ")
                       .arg(line.lineId)
                       .arg(line.source.size())
                       .arg(line.ink.width())
@@ -252,6 +264,9 @@ FitSummary checkLineWidths(const RenderModel& model, qreal minFill = 0.85)
                       .arg(fitted.letterSpacing, 0, 'f', 1)
                       .arg(fitted.bounds.width(), 0, 'f', 0)
                       .arg(ink.width())
+                      .arg(fitted.glyphs.top(), 0, 'f', 0)
+                      .arg(fitted.glyphs.bottom(), 0, 'f', 0)
+                      .arg(line.ink.bottom())
                       .arg(line.translation.left(16));
     }
     s.fillsWidth = s.fillsWidth && checked > 0;
@@ -576,7 +591,8 @@ int runTranslateUiTest(QStringList* reportOut)
         // Width-preserving layout: start/end x stay those of the original ink.
         const FitSummary fit = checkLineWidths(model, 0.5);
         log.check(QStringLiteral("inline: every translation keeps its original line width"),
-                  fit.allFits && fit.allInsidePatch && fit.allStartAtInk && fit.allKeepFont,
+                  fit.allFits && fit.allInsidePatch && fit.allStartAtInk && fit.allKeepFont &&
+                    fit.allGlyphsInside,
                   fit.detail.trimmed().left(260));
         log.check(QStringLiteral("inline: translated text fills the original line width by tracking"),
                   fit.fillsWidth, fit.detail.trimmed().left(260));
@@ -685,7 +701,7 @@ struct E2E
         const FitSummary fit = checkLineWidths(out.model, 0.5);
         log.check(tag + QStringLiteral(": translations keep the original line start/end"),
                   fit.allFits && fit.allInsidePatch && fit.allStartAtInk && fit.allKeepFont &&
-                    out.overlayPainted != original,
+                    fit.allGlyphsInside && out.overlayPainted != original,
                   fit.detail.trimmed().left(220));
         if (translatedText != nullptr) {
             QStringList parts;
@@ -899,6 +915,9 @@ int runTranslateE2ETest(QStringList* reportOut)
                   hasCjk(joined) && (hasNormalized(joined, QStringLiteral("设置")) ||
                                      hasNormalized(joined, QStringLiteral("存"))),
                   joined);
+        log.check(QStringLiteral("white English: two separate labels stay two translation units"),
+                  out.items == 2 && out.model.translated == 2,
+                  QStringLiteral("%1 groups / %2 lines: %3").arg(out.items).arg(out.lines).arg(joined));
         log.check(QStringLiteral("white English: click-to-show under 2 s with preloaded model"),
                   out.clickToShowMs > 0 && out.clickToShowMs < 2000,
                   QStringLiteral("%1 ms").arg(out.clickToShowMs));
@@ -1053,7 +1072,8 @@ int runTranslateE2ETest(QStringList* reportOut)
                   pieces.join(QStringLiteral(" | ")));
         const FitSummary fit = checkLineWidths(out.model, 0.8);
         log.check(QStringLiteral("wrapped paragraph: each translated line fills its original width"),
-                  fit.allFits && fit.allInsidePatch && fit.allStartAtInk && fit.fillsWidth,
+                  fit.allFits && fit.allInsidePatch && fit.allStartAtInk && fit.fillsWidth &&
+                    fit.allGlyphsInside,
                   fit.detail.trimmed().left(260));
     }
 
@@ -1216,6 +1236,17 @@ int runTranslateE2ETest(QStringList* reportOut)
             service->preloadTranslation(QStringLiteral("zh-en"));
             waitUntil([&]() { return ready; }, 20000);
             QObject::disconnect(c);
+        }
+        // The click-to-show budget assumes the models are already loaded:
+        // warm the OCR models too when this scenario runs on its own.
+        if (!service->isOcrLoaded()) {
+            bool ocrReady = false;
+            QMetaObject::Connection c2 = QObject::connect(
+              service, &TranslateService::ocrReady, service,
+              [&](bool, const QString&, qint64) { ocrReady = true; });
+            service->preloadOcr();
+            waitUntil([&]() { return ocrReady; }, 20000);
+            QObject::disconnect(c2);
         }
         const QStringList lines{
             QStringLiteral("这是一个普通网页上的中文段落用来测量性能"),

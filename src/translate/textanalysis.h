@@ -7,6 +7,7 @@
 
 #include <QJsonObject>
 #include <QString>
+#include <QHash>
 #include <QVector>
 
 namespace translate {
@@ -79,7 +80,15 @@ struct TranslateItem
 // already in the target language are left alone (a Chinese UI with English
 // button labels translated zh->en should not mangle the labels). Result order
 // follows reading order; `groupId` indexes the returned vector.
+// `kanjiIsJapanese` is set when the direction was resolved automatically to
+// ja->zh from kana elsewhere in the capture: kanji-only Japanese labels
+// ("設定", "検索") are then translated instead of being mistaken for Chinese.
+// When `inkBoxes` (line id -> tight glyph box from the render model) is
+// provided, wrapped-line detection measures the gap between glyph boxes, which
+// is independent of how much padding the OCR detector box happens to carry.
 QVector<TranslateItem> planTranslation(const QVector<OcrLine>& lines,
-                                       Direction direction);
+                                       Direction direction,
+                                       bool kanjiIsJapanese = false,
+                                       const QHash<int, QRect>& inkBoxes = {});
 
 } // namespace translate

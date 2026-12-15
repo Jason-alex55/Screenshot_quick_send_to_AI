@@ -459,7 +459,9 @@ void appendWrappedLine(QString* source, const QString& next, Language language)
 } // namespace
 
 QVector<TranslateItem> planTranslation(const QVector<OcrLine>& lines,
-                                       Direction direction)
+                                       Direction direction,
+                                       bool kanjiIsJapanese,
+                                       const QHash<int, QRect>& inkBoxes)
 {
     QVector<TranslateItem> items;
     items.reserve(lines.size());
@@ -469,7 +471,15 @@ QVector<TranslateItem> planTranslation(const QVector<OcrLine>& lines,
     const OcrLine* previous = nullptr;
 
     for (const OcrLine& line : lines) {
-        const Language language = detectLanguage(line.text);
+        Language language = detectLanguage(line.text);
+        // Japanese screens have kanji-only labels ("設定", "保存", "検索") that
+        // no script test can tell from Chinese. When the capture already
+        // resolved to Japanese (kana present elsewhere) these belong to the
+        // source language, not to the "already in the target language" bucket.
+        if (kanjiIsJapanese && direction == Direction::JaZh &&
+            language == Language::Chinese) {
+            language = Language::Japanese;
+        }
         // Only lines in the direction's source language are sent to the model.
         // In a mixed screenshot (Chinese UI with English button labels):
         //  * zh->en leaves the English labels as they are, and
@@ -499,10 +509,24 @@ QVector<TranslateItem> planTranslation(const QVector<OcrLine>& lines,
             const bool below = line.box.center().y() > previous->box.center().y();
             const int vGap = line.box.top() - previous->box.bottom() - 1;
             const int h = qMax(1, qMax(line.box.height(), previous->box.height()));
-            // 0.9 line heights: lines wrapped inside one paragraph sit much
-            // closer than that, while separate controls / list rows have a
-            // larger gap and must stay independent translation units.
-            const bool close = vGap <= int(0.9 * h);
+            // Wrapped lines: glyph boxes sit close (the gap is normally well
+            // under one glyph height), while separate controls / list rows
+            // leave at least one and a half glyph heights. Prefer the real ink
+            // boxes from the render model; the OCR detector box carries an
+            // unpredictable padding (a 30 px English line got a 48 px box, a
+            // 24 px Chinese line a 27 px box), so fall back to a tighter box
+            // ratio only when ink boxes are not available.
+            const QRect previousInk = inkBoxes.value(previous->lineId);
+            const QRect currentInk = inkBoxes.value(line.lineId);
+            bool close = false;
+            if (!previousInk.isNull() && !currentInk.isNull()) {
+                const int inkGap = currentInk.top() - previousInk.bottom() - 1;
+                const int inkHeight =
+                  qMax(1, qMax(currentInk.height(), previousInk.height()));
+                close = inkGap <= int(1.1 * inkHeight);
+            } else {
+                close = vGap <= int(0.35 * h);
+            }
             const bool sameColumn =
               horizontalOverlap(line.box, previous->box) > 0 ||
               horizontalGap(line.box, previous->box) <= int(0.9 * h);

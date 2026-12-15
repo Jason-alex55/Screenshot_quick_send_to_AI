@@ -316,11 +316,40 @@ FittedText fitTranslationText(const RenderLine& line,
         pixel -= 1;
         solveSpacing(pixel, &spacing, &finalWidth);
     }
+    // Vertical fit: the glyph ink (Latin descenders, CJK bottom strokes) has to
+    // stay inside the original ink box. The old code sized the font from the
+    // ink height alone and drew centred inside the box, which let the font's
+    // line height overflow and had Qt clip the bottom of the glyphs at the
+    // repair patch. Measure the tight glyph box instead and step down until it
+    // fits.
+    auto tightHeightAt = [&](int px) {
+        font.setPixelSize(px);
+        font.setLetterSpacing(QFont::AbsoluteSpacing, 0.0);
+        return QFontMetricsF(font).tightBoundingRect(text).height();
+    };
+    while (tightHeightAt(pixel) > rect.height() + 0.5 && pixel > 4) {
+        pixel -= 1;
+        solveSpacing(pixel, &spacing, &finalWidth);
+    }
+    font.setPixelSize(pixel);
+    font.setLetterSpacing(QFont::AbsoluteSpacing, spacing);
+    const QFontMetricsF finalMetrics(font);
+    QRectF tight = finalMetrics.tightBoundingRect(text);
+    if (tight.width() <= 0.0 || tight.height() <= 0.0) {
+        tight = finalMetrics.boundingRect(text);
+    }
+    // Centre the actual ink vertically in the original line box and put the
+    // ink's left edge on the original start x (baseline drawing, no rect clip).
+    const qreal baselineY = rect.center().y() - tight.center().y();
     result.pixelSize = pixel;
     result.letterSpacing = spacing;
     result.bounds = QRectF(rect.x(), rect.y(), qMin(finalWidth, rect.width()),
                            rect.height());
-    result.fits = finalWidth <= rect.width() + 1.0;
+    result.glyphs = QRectF(rect.x(), baselineY + tight.top(),
+                           qMin(tight.width(), rect.width()), tight.height());
+    result.baseline = QPointF(rect.x() - tight.left(), baselineY);
+    result.fits = finalWidth <= rect.width() + 1.0 &&
+                  tight.height() <= rect.height() + 1.0;
     return result;
 }
 
@@ -341,7 +370,6 @@ void paintLine(QPainter* painter,
     if (fitted.pixelSize <= 0 || fitted.bounds.width() <= 0) {
         return;
     }
-    const QRectF rect = textRectFor(line, patchTarget, scale);
     QFont font;
     font.setFamilies(fontFamiliesFor(line.translation));
     font.setStyleStrategy(QFont::PreferAntialias);
@@ -351,9 +379,11 @@ void paintLine(QPainter* painter,
     painter->setClipRect(patchTarget, Qt::IntersectClip);
     painter->setFont(font);
     painter->setPen(line.textColor);
-    painter->drawText(rect,
-                      int(Qt::AlignLeft | Qt::AlignVCenter | Qt::TextSingleLine),
-                      line.translation.trimmed());
+    // Draw from the fitted baseline instead of inside the text rect:
+    // drawText(QRectF, ...) clips to that rect, which used to cut the lower
+    // part of the glyphs (descenders / CJK bottom strokes). The patch clip
+    // still bounds the result and the glyph box is already inside it.
+    painter->drawText(fitted.baseline, line.translation.trimmed());
     painter->restore();
 }
 

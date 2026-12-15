@@ -221,9 +221,17 @@ void InlineTranslator::beginTranslation()
         }
     }
 
+    const bool autoChosen = m_requestedDirection == QStringLiteral("auto");
     const QString id = directionId(direction);
     m_directionUsed = id;
-    m_plan = planTranslation(m_ocr.lines, direction);
+    QHash<int, QRect> inkBoxes;
+    inkBoxes.reserve(m_model.lines.size());
+    for (const RenderLine& line : m_model.lines) {
+        inkBoxes.insert(line.lineId, line.ink);
+    }
+    m_plan = planTranslation(m_ocr.lines, direction,
+                             autoChosen && direction == Direction::JaZh,
+                             inkBoxes);
     QVector<QPair<int, QString>> items;
     m_itemCount = 0;
     m_lineCount = 0;

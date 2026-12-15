@@ -487,6 +487,41 @@ int runTranslateSelfTest(QStringList* reportOut)
                     splitPlan[1].lineIds.size() == 1 && splitPlan[2].lineIds.size() == 1,
                   QStringLiteral("%1 units").arg(splitPlan.size()));
 
+        // Two menu rows on the same column: OCR puts them in one coarse
+        // paragraph, but they are independent controls and must not be joined
+        // into one sentence ("Open Settings Save as...").
+        QVector<OcrLine> menuRows;
+        menuRows << makeLine(0, QStringLiteral("Open Settings"), QRect(45, 47, 216, 48), 0)
+                 << makeLine(1, QStringLiteral("Save as."), QRect(43, 128, 140, 43), 0);
+        const QVector<TranslateItem> menuPlan = planTranslation(menuRows, Direction::EnZh);
+        log.check(QStringLiteral("paragraph: separate menu rows with a normal gap stay separate units"),
+                  menuPlan.size() == 2 && menuPlan[0].translate && menuPlan[1].translate &&
+                    menuPlan[0].lineIds.size() == 1 && menuPlan[1].lineIds.size() == 1,
+                  QStringLiteral("%1 units: %2")
+                    .arg(menuPlan.size())
+                    .arg(menuPlan.size() > 0 ? menuPlan[0].source : QString()));
+
+        // With the real ink boxes the same decision holds: 32 px glyphs with a
+        // 49 px gap (two controls) stay apart, 24 px glyphs with an 18 px gap
+        // (wrapped paragraph) join.
+        QHash<int, QRect> menuInk;
+        menuInk.insert(0, QRect(51, 56, 202, 32));
+        menuInk.insert(1, QRect(51, 137, 125, 24));
+        const QVector<TranslateItem> menuInkPlan =
+          planTranslation(menuRows, Direction::EnZh, false, menuInk);
+        QHash<int, QRect> paraInk;
+        paraInk.insert(0, QRect(50, 40, 464, 24));
+        paraInk.insert(1, QRect(50, 82, 488, 24));
+        paraInk.insert(2, QRect(50, 124, 392, 23));
+        const QVector<TranslateItem> paraInkPlan =
+          planTranslation(wrapped, Direction::ZhEn, false, paraInk);
+        log.check(QStringLiteral("paragraph: ink-box gaps separate controls and join wrapped lines"),
+                  menuInkPlan.size() == 2 && paraInkPlan.size() == 1 &&
+                    paraInkPlan[0].lineIds.size() == 3,
+                  QStringLiteral("controls=%1 groups, paragraph=%2 groups")
+                    .arg(menuInkPlan.size())
+                    .arg(paraInkPlan.size()));
+
         QVector<OcrLine> enLines;
         enLines << makeLine(0, QStringLiteral("This is a long sen-"), QRect(40, 40, 320, 34), 0)
                 << makeLine(1, QStringLiteral("tence that wraps nicely"), QRect(40, 78, 320, 34), 0);
@@ -591,6 +626,66 @@ int runTranslateSelfTest(QStringList* reportOut)
         composeTranslated(groupModel, true).save(QDir::tempPath() + QStringLiteral("/aishot-translate-paragraph.png"));
     }
 
+    // ---- vertical fit: glyph ink stays inside the original line box ---------
+    {
+        RenderModel m;
+        QImage canvas(300, 120, QImage::Format_RGB32);
+        canvas.fill(Qt::white);
+        m.original = canvas;
+        m.imageSize = canvas.size();
+        RenderLine latin;
+        latin.lineId = 0;
+        latin.source = QStringLiteral("设置");
+        latin.translation = QStringLiteral("Settings");
+        latin.box = QRect(40, 40, 120, 28);
+        latin.ink = QRect(40, 40, 120, 28);
+        latin.patch = latin.ink.adjusted(-2, -2, 2, 2);
+        latin.fontSizePx = 28.0 * 1.24; // the old fixed estimate
+        latin.hasTranslation = true;
+        latin.background.solid = QColor(Qt::white);
+        latin.textColor = QColor(15, 15, 18);
+        const QRectF inkF(latin.ink);
+        const FittedText fitted = fitTranslationText(latin, QRectF(latin.patch), 1.0);
+        log.check(QStringLiteral("vertical fit: descenders stay inside the line box"),
+                  fitted.fits && fitted.glyphs.height() <= inkF.height() + 0.5 &&
+                    fitted.glyphs.top() >= inkF.top() - 0.5 &&
+                    fitted.glyphs.bottom() <= inkF.bottom() + 0.5 &&
+                    fitted.baseline.y() > inkF.top() &&
+                    fitted.baseline.y() < inkF.bottom(),
+                  QStringLiteral("%1px glyphs y%2-%3 ink %4-%5 baseline %6")
+                    .arg(fitted.pixelSize)
+                    .arg(fitted.glyphs.top(), 0, 'f', 1)
+                    .arg(fitted.glyphs.bottom(), 0, 'f', 1)
+                    .arg(latin.ink.top())
+                    .arg(latin.ink.bottom())
+                    .arg(fitted.baseline.y(), 0, 'f', 1));
+        m.lines.append(latin);
+        m.byLineId.insert(0, 0);
+        m.translated = 1;
+        QPainter painter(&canvas);
+        painter.setRenderHint(QPainter::TextAntialiasing, true);
+        paintTranslationOverlay(&painter, m, QRectF(0, 0, canvas.width(), canvas.height()));
+        painter.end();
+        int darkBottomRows = 0;
+        int darkBelowInk = 0;
+        for (int y = latin.ink.top(); y <= latin.ink.bottom() + 4 && y < canvas.height(); ++y) {
+            const QRgb* row = reinterpret_cast<const QRgb*>(canvas.constScanLine(y));
+            for (int x = latin.ink.left(); x <= latin.ink.right(); ++x) {
+                if (qGray(row[x]) < 140) {
+                    if (y >= latin.ink.bottom() - 2 && y <= latin.ink.bottom()) {
+                        ++darkBottomRows;
+                    } else if (y > latin.ink.bottom()) {
+                        ++darkBelowInk;
+                    }
+                }
+            }
+        }
+        log.check(QStringLiteral("vertical fit: descender pixels are drawn and nothing leaks below the line"),
+                  darkBottomRows > 0 && darkBelowInk == 0,
+                  QStringLiteral("bottom rows %1 px, below ink %2 px").arg(darkBottomRows).arg(darkBelowInk));
+        canvas.save(QDir::tempPath() + QStringLiteral("/aishot-translate-vertical.png"));
+    }
+
     // ---- translation engine -------------------------------------------------
     const QString modelsRoot = modelsRootDir();
     const bool modelsInstalled = QFileInfo::exists(
@@ -637,6 +732,41 @@ int runTranslateSelfTest(QStringList* reportOut)
             log.note(QStringLiteral("zh->en: %1").arg(joined));
         }
 
+        // Kanji-only Japanese labels under an automatically resolved ja->zh
+        // direction: they are script-identical to Chinese, but in a Japanese
+        // capture they are source text and must be translated too.
+        {
+            QVector<OcrLine> jaLines(3);
+            jaLines[0].text = QStringLiteral("設定を開く");
+            jaLines[0].box = QRect(40, 40, 220, 34);
+            jaLines[0].lineId = 0;
+            jaLines[1].text = QStringLiteral("保存");
+            jaLines[1].box = QRect(40, 140, 70, 34);
+            jaLines[1].lineId = 1;
+            jaLines[2].text = QStringLiteral("検索");
+            jaLines[2].box = QRect(220, 140, 70, 34);
+            jaLines[2].lineId = 2;
+            const QVector<TranslateItem> explicitPlan =
+              planTranslation(jaLines, Direction::JaZh);
+            const QVector<TranslateItem> autoPlan =
+              planTranslation(jaLines, Direction::JaZh, true);
+            log.check(QStringLiteral("ja->zh auto: kanji-only labels are translated with the Japanese lines"),
+                      explicitPlan.size() == 3 && explicitPlan[0].translate &&
+                        !explicitPlan[1].translate && !explicitPlan[2].translate &&
+                        autoPlan.size() == 3 && autoPlan[0].translate &&
+                        autoPlan[1].translate && autoPlan[2].translate &&
+                        autoPlan[1].language == Language::Japanese &&
+                        autoPlan[2].language == Language::Japanese &&
+                        autoPlan[1].source == QStringLiteral("保存"),
+                      QStringLiteral("explicit %1/%2/%3 auto %4/%5/%6")
+                        .arg(int(explicitPlan.value(0).translate))
+                        .arg(int(explicitPlan.value(1).translate))
+                        .arg(int(explicitPlan.value(2).translate))
+                        .arg(int(autoPlan.value(0).translate))
+                        .arg(int(autoPlan.value(1).translate))
+                        .arg(int(autoPlan.value(2).translate)));
+        }
+
         {
             const MtResult result = engine.translate(QStringLiteral("en-zh"), modelsRoot, { QStringLiteral("Open Settings"), QStringLiteral("Save as...") });
             log.check(QStringLiteral("mt en->zh: Chinese output"),
@@ -646,6 +776,27 @@ int runTranslateSelfTest(QStringList* reportOut)
                         !engine.isLoaded(QStringLiteral("zh-en")) && engine.isLoaded(QStringLiteral("en-zh")),
                       result.ok ? result.translations.join(QStringLiteral(" | ")) : result.error);
             log.note(QStringLiteral("en->zh: %1").arg(result.translations.join(QStringLiteral(" | "))));
+        }
+        // Single-word UI labels must not repeat and must use the right sense;
+        // the model needs its ">>cmn_Hans<<" target-language token for that.
+        {
+            const QStringList words = { QStringLiteral("Settings"), QStringLiteral("Open"),
+                                        QStringLiteral("Help"), QStringLiteral("Cancel"),
+                                        QStringLiteral("Save"), QStringLiteral("Search") };
+            const QStringList expected = { QStringLiteral("设置"), QStringLiteral("打开"),
+                                           QStringLiteral("帮助"), QStringLiteral("取消"),
+                                           QStringLiteral("保存"), QStringLiteral("搜索") };
+            const MtResult single = engine.translate(QStringLiteral("en-zh"), modelsRoot, words);
+            bool allRight = single.ok && single.translations == expected;
+            for (const QString& t : single.translations) {
+                allRight = allRight && t.size() >= 2 && t.size() <= 4 &&
+                           !(t.size() >= 3 && t.at(0) == t.at(1) && t.at(1) == t.at(2));
+            }
+            log.check(QStringLiteral("mt en->zh: single words translate once and in the right sense"),
+                      allRight,
+                      single.ok ? single.translations.join(QStringLiteral(" | ")) : single.error);
+            log.note(QStringLiteral("en->zh single words: %1")
+                       .arg(single.translations.join(QStringLiteral(" | "))));
         }
         {
             const MtResult zhJa = engine.translate(QStringLiteral("zh-ja"), modelsRoot, { QStringLiteral("今天天气很好"), QStringLiteral("设置") });

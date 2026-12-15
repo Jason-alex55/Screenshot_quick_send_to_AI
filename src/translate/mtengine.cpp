@@ -5,6 +5,7 @@
 
 #include <QDir>
 #include <QElapsedTimer>
+#include <QFile>
 #include <QFileInfo>
 #include <QThread>
 
@@ -55,6 +56,11 @@ struct MtEngine::Impl
         std::unique_ptr<ctranslate2::Translator> translator;
         std::unique_ptr<sentencepiece::SentencePieceProcessor> source;
         std::unique_ptr<sentencepiece::SentencePieceProcessor> target;
+        // Marian language token prepended to the source when the model needs
+        // one (Helsinki opus-mt-en-zh is a multi-target model: without
+        // ">>cmn_Hans<<" it repeats single words and picks the wrong word
+        // sense, e.g. "Open" -> "开放" and "Settings" -> "设置设置设置").
+        QString sourcePrefix;
     };
 
     QString direction;
@@ -136,6 +142,15 @@ struct MtEngine::Impl
             if (!loaded->target->Load(files.targetSpm.toStdString()).ok()) {
                 return fail(QStringLiteral("无法加载目标语言分词模型：%1")
                               .arg(QDir::toNativeSeparators(files.targetSpm)));
+            }
+            // Check the vocabulary instead of hard-coding by direction name so
+            // that a swapped or replaced model without the language token still
+            // loads and translates (just without the prefix).
+            QFile vocabulary(QDir(files.dir).filePath(
+              QStringLiteral("shared_vocabulary.json")));
+            if (vocabulary.open(QIODevice::ReadOnly) &&
+                vocabulary.readAll().contains("\">>cmn_Hans<<\"")) {
+                loaded->sourcePrefix = QStringLiteral(">>cmn_Hans<<");
             }
             // Only now replace the resident model (the old one is released
             // when `loaded` is assigned over it).
@@ -229,6 +244,12 @@ MtResult MtEngine::translate(const QString& direction,
         for (const QString& text : texts) {
             std::vector<std::string> pieces;
             model.source->Encode(text.toStdString(), &pieces);
+            // Multi-target Marian models (en->zh) need the target-language
+            // token at the front of the source; without it short inputs make
+            // the decoder loop on itself and longer ones drift in meaning.
+            if (!model.sourcePrefix.isEmpty()) {
+                pieces.insert(pieces.begin(), model.sourcePrefix.toStdString());
+            }
             // Raw sentencepiece does not add the end-of-sentence token the
             // model was trained to see at the end of a source segment. Without
             // it the decoder runs on and repeats itself ("Hello hello, world
