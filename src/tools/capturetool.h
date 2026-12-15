@@ -57,6 +57,8 @@ public:
         TYPE_SCROLL = 27,
         // Local OCR and in-place translation of the selection.
         TYPE_TRANSLATE = 28,
+        // Local OCR only: show the recognised text in a side panel to copy.
+        TYPE_TEXT_OCR = 29,
     };
     Q_ENUM(Type);
 
@@ -94,7 +96,9 @@ public:
         // Turn the current selection into a scroll-capture region.
         REQ_SCROLL_CAPTURE,
         // Open the OCR/translation window for the current edited selection.
-        REQ_TRANSLATE
+        REQ_TRANSLATE,
+        // Recognise the selection's text and show it in the side text panel.
+        REQ_TEXT_OCR
     };
 
     explicit CaptureTool(QObject* parent = nullptr)

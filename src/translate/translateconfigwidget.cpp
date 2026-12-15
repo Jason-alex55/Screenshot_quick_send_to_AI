@@ -54,7 +54,8 @@ TranslateConfigWidget::TranslateConfigWidget(QWidget* parent)
     auto* behaviorLayout = new QVBoxLayout(behavior);
 
     m_autoCheck =
-      new SettingsSwitch(tr("框选完成后自动翻译（译文直接覆盖在截图上）"), behavior);
+      new SettingsSwitch(tr("截图后自动翻译（框选完成后直接在原图位置显示译文）"), behavior);
+    m_autoCheck->setToolTip(tr("开启后，每次框选完成约 0.3 秒自动识别并翻译，无需再点「翻译」按钮"));
     behaviorLayout->addWidget(m_autoCheck);
 
     m_showButtonCheck =

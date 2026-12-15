@@ -290,6 +290,8 @@ static QMap<QString, QSharedPointer<KeySequence>> recognizedShortcuts = {
     SHORTCUT("TYPE_SCROLL"             ,                           ),
     // In-place translation: click-only, entry required for config validation.
     SHORTCUT("TYPE_TRANSLATE"          ,                           ),
+    // Plain OCR text panel: click-only as well.
+    SHORTCUT("TYPE_TEXT_OCR"           ,                           ),
     SHORTCUT("TYPE_CLOSE_ACTIVE_PIN_WINDOW"      ,   "Ctrl+Q"                ),
 };
 // clang-format on

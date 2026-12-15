@@ -19,8 +19,11 @@
 #include "rope/ropewindow.h"
 #include "scroll/scrollsession.h"
 #include "tools/scroll/scrolltool.h"
+#include "tools/ocr/ocrtool.h"
 #include "tools/translate/translatetool.h"
 #include "translate/inlinetranslator.h"
+#include "translate/ocrtextpanel.h"
+#include "translate/translateservice.h"
 #include "tools/copy/copytool.h"
 #include "utils/abstractlogger.h"
 #include "utils/screengrabber.h"
@@ -391,6 +394,48 @@ CaptureWidget::CaptureWidget(const CaptureRequest& req,
             this,
             [this]() { update(); });
 
+    // Plain OCR side panel: clicking the 文字识别 button recognises the
+    // selection and shows the text in a read-only box on the right side so the
+    // user can select it or copy it with one click. The panel lives inside
+    // this overlay; nothing opens a separate window.
+    m_ocrPanel = new translate::OcrTextPanel(this);
+    connect(m_ocrPanel, &translate::OcrTextPanel::closeRequested, this, [this]() {
+        resetOcrPanel();
+    });
+    connect(translate::TranslateService::instance(),
+            &translate::TranslateService::ocrFinished,
+            this,
+            [this](quint64 requestId, const translate::OcrResult& result) {
+                if (requestId == 0 || requestId != m_ocrPanelRequest ||
+                    m_ocrPanel == nullptr) {
+                    return; // stale answer or a request from the translator
+                }
+                m_ocrPanelRequest = 0;
+                const QRect anchor = m_selection != nullptr
+                                       ? m_selection->geometry().normalized()
+                                       : QRect();
+                if (!result.ok) {
+                    m_ocrPanel->showError(result.error, anchor);
+                    AiLog::warn(QStringLiteral("ocr-panel: recognition failed: %1")
+                                  .arg(result.error));
+                    return;
+                }
+                const QString text = result.plainText();
+                if (text.trimmed().isEmpty()) {
+                    m_ocrPanel->showEmpty(anchor, result.ocrMs);
+                } else {
+                    m_ocrPanel->showText(
+                      text, result.lines.size(), result.ocrMs, anchor);
+                }
+                AiLog::info(QStringLiteral("ocr-panel: %1 lines in %2 ms "
+                                           "(prep %3 det %4 rec %5)")
+                              .arg(result.lines.size())
+                              .arg(result.ocrMs)
+                              .arg(result.preprocessMs)
+                              .arg(result.detectMs)
+                              .arg(result.recognizeMs));
+            });
+
     // Optional: translate automatically once the selection settles, so the
     // translation appears on the screenshot without pressing the button.
     m_autoTranslateTimer = new QTimer(this);
@@ -514,6 +559,8 @@ void CaptureWidget::initButtons()
     } else {
         visibleButtonTypes.removeOne(CaptureTool::TYPE_TRANSLATE);
     }
+    // Plain OCR text button: always offered on legacy profiles too.
+    ocr::ensureOcrToolbarEntry(&visibleButtonTypes);
     const auto requestTasks = m_context.request.tasks();
     if (requestTasks == CaptureRequest::PRINT_GEOMETRY) {
         // Only the geometry is printed, there is nothing to accept.
@@ -762,6 +809,41 @@ void CaptureWidget::showTranslateToast(const QString& text, int kind)
     m_translateToast->move(pos);
     m_translateToast->show();
     m_translateToast->raise();
+}
+
+void CaptureWidget::resetOcrPanel()
+{
+    m_ocrPanelRequest = 0;
+    m_ocrPanelSelection = QRect();
+    if (m_ocrPanel != nullptr) {
+        m_ocrPanel->hide();
+    }
+}
+
+void CaptureWidget::startOcrTextRecognition()
+{
+    if (m_selection == nullptr || m_selection->geometry().isEmpty()) {
+        OverlayMessage::push(tr("请先框选一块带文字的区域"));
+        return;
+    }
+    if (m_ocrPanel == nullptr) {
+        return;
+    }
+    const QRect geom = m_selection->geometry().normalized();
+    if (m_ocrPanel->isVisible() && m_ocrPanelSelection == m_context.selection) {
+        resetOcrPanel(); // clicking 文字识别 again closes the panel
+        return;
+    }
+    m_ocrPanelSelection = m_context.selection;
+    // High-bit tag so these ids never collide with the InlineTranslator's own
+    // request counter in the same process (both filter ocrFinished by id).
+    m_ocrPanelRequest = (quint64(1) << 63) | (++m_ocrPanelCounter);
+    m_ocrPanel->showBusy(geom);
+    const QImage source = m_context.selectedScreenshotArea().toImage();
+    AiLog::info(QStringLiteral("ocr-panel: requested for %1x%2 image")
+                  .arg(source.width())
+                  .arg(source.height()));
+    translate::TranslateService::instance()->requestOcr(m_ocrPanelRequest, source);
 }
 
 void CaptureWidget::resetInlineTranslation()
@@ -1115,6 +1197,7 @@ void CaptureWidget::closeEvent(QCloseEvent* event)
     // closing, so it can never leak into normal use.
     removeEscapeHook();
     stopCursorScreenFollow();
+    resetOcrPanel();
 #if !(defined(Q_OS_MACOS) || defined(Q_OS_WIN))
     /* GNOME copy problem workaround, copy
        operation seems to work only when there
@@ -1747,6 +1830,9 @@ void CaptureWidget::resizeEvent(QResizeEvent* e)
         m_panel->setFixedHeight(height());
         m_buttonHandler->updateScreenRegions(rect());
     }
+    if (m_ocrPanel != nullptr && m_ocrPanel->isVisible() && m_selection != nullptr) {
+        m_ocrPanel->relocate(m_selection->geometry().normalized());
+    }
 }
 
 void CaptureWidget::moveEvent(QMoveEvent* e)
@@ -1938,6 +2024,11 @@ void CaptureWidget::initSelection()
             (m_translate->state() != translate::InlineTranslator::State::Idle ||
              !m_translateSelection.isEmpty())) {
             resetInlineTranslation();
+        }
+        // The OCR side panel describes the old selection: drop it as well.
+        if (m_ocrPanel != nullptr &&
+            (m_ocrPanel->isVisible() || m_ocrPanelRequest != 0)) {
+            resetOcrPanel();
         }
     });
     connect(m_selection, &SelectionWidget::geometrySettled, this, [this]() {
@@ -2136,6 +2227,9 @@ void CaptureWidget::handleToolSignal(CaptureTool::Request r)
         case CaptureTool::REQ_SCROLL_CAPTURE:
             startScrollCapture();
             break;
+        case CaptureTool::REQ_TEXT_OCR:
+            startOcrTextRecognition();
+            break;
         case CaptureTool::REQ_TRANSLATE: {
             // In-place translation: stay on this overlay and draw the
             // translated text over the selection itself. A further click
@@ -2147,6 +2241,9 @@ void CaptureWidget::handleToolSignal(CaptureTool::Request r)
             if (m_translate == nullptr) {
                 break;
             }
+            // Starting/toggling the translation takes the visual stage: the
+            // OCR text panel would overlap the translated picture.
+            resetOcrPanel();
             if (m_autoTranslateTimer != nullptr) {
                 m_autoTranslateTimer->stop();
             }

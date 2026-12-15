@@ -19,11 +19,13 @@
 | `backgroundfill.*` | 文字周围环带采样、Lab 中位数纯色 / 线性渐变判断、文字颜色估计 |
 | `translationlayout.*` | 渲染模型 `RenderLine`、段落译文按行宽比例拆分 `splitTranslationAcrossLines`、字距/字号自适应 `fitTranslationText`、分层绘制、导出合成图 / 纯文本 |
 | `inlinetranslator.*` | 覆盖层内翻译控制器：发起 OCR → 段落规划 → 翻译 → 生成分层模型；提供 `paintOverlay` 给覆盖层直接绘制，维护状态、耗时与错误 |
+| `ocrtextpanel.*` | 文字识别侧边面板：只读文本框 + 「复制全部」，优先贴在选区右侧，空间不足时放左侧，不越出覆盖层 |
 | `translateservice.*` | 单例调度：后台线程串行使用各引擎，内存翻译缓存（2048 条），预加载 |
 | `translateconfigwidget.*` | 设置 → 翻译：自动翻译、工具栏按钮、预加载、默认方向、模型目录 |
 | `translatetest.*` | `--ocr-test`、`--translate-test` 自检 |
 | `translateflowtest.*` | `--translate-ui-test`、`--translate-e2e-test` 端到端自检 |
 | `../tools/translate/` | 工具栏 `TranslateTool` 与老配置按钮列表兼容（`ensureTranslationToolbarEntry`） |
+| `../tools/ocr/` | 工具栏「文字识别」`OcrTool`（`TYPE_TEXT_OCR` / `REQ_TEXT_OCR`）与老配置补插（`ensureOcrToolbarEntry`） |
 
 `translationwindow.*`、`translateview.*`（旧的独立结果窗口）已删除；`flameshot.cpp` 里“导出后弹出结果窗”的钩子也已移除，自动翻译改由覆盖层在选区稳定后直接触发。
 
@@ -34,6 +36,8 @@
 - 显示译文时按 Enter / 点复制 / 保存 / 贴图 / 送 AI 等导出路径都会带上译文：`CaptureWidget::translatedSelectionImage()` 在带标注的选区底图上重绘译文层；隐藏译文切换为原图时导出原图（逐像素一致）。
 - 设置项 `translateAutoAfterCapture` 打开时：选区拖放结束约 0.28 秒后自动开始识别与翻译并原地显示，用户直接按 Enter 复制译文即可。
 - 翻译方向取设置里的 `translateTargetDirection`（`auto` 或四方向之一）；同一选区下改了方向再点「翻译」会复用 OCR 结果只重跑翻译。
+- 工具栏「文字识别」按钮（`OcrTool`）：点击后只做本地 OCR，不翻译、不改原图；识别结果出现在选区右侧的深色文本面板里（选区右边放不下时自动放左边，仍放不下则贴覆盖层右边，纵向不超出屏幕）。面板内是只读文本框，可以拖选 / Ctrl+C 复制，也可以点「复制全部」把整段文字写入剪贴板并提示「已复制全部文字（N 行）」；识别中显示「正在识别文字…」并禁用复制，失败显示红色错误信息；再点「文字识别」或点面板右上角 × 关闭。改动/重画选区会自动关闭面板并丢弃过期识别结果；开始翻译时也会让位给译文。OCR 面板的请求 id 用最高位标记，和 `InlineTranslator` 的请求计数不会冲突。
+- 设置 → 翻译 中的 `translateAutoAfterCapture` 开关文案为「截图后自动翻译（框选完成后直接在原图位置显示译文）」，开启后选区拖放完成约 0.28 秒自动执行识别 + 翻译。
 
 ## 段落合并与行宽布局
 
@@ -143,7 +147,7 @@ DPI 场景用 `QT_SCALE_FACTOR=1.25` / `1.5` 配 `AISHOT_TRANSLATE_E2E_SCREEN=1`
 | --- | --- |
 | `--ocr-test` | 16/16 |
 | `--translate-test` | 52/52（新增按句拆分、缩写/小数保护、多句段落每句都有译文、空拆分保留原文断言） |
-| `--translate-ui-test` | 28/28（覆盖层内流程、原图无损、切换恢复、字距撑满、英文自动方向） |
+| `--translate-ui-test` | 45/45（新增文字识别按钮注册/老配置补插/图标渲染/请求触发、文字识别面板忙/成功/空/错误状态、右侧定位与自动换边、复制到剪贴板、设置页「截图后自动翻译」选项与持久化） |
 | `--translate-e2e-test` | 124/124（含 `paragraph` 段落场景、`sentences` 多句段落场景与英文独立控件不合并断言） |
 | DPI 125% / 150%（screen 1） | 各 8/8 |
 | 旧功能 `--scroll-test` / `--scroll-ui-test` / `--scroll-e2e-test` / `--pin-dpi-test` | 全部返回 0 |

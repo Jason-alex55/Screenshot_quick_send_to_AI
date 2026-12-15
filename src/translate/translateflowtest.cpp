@@ -5,12 +5,14 @@
 
 #include "inlinetranslator.h"
 #include "mtengine.h"
+#include "ocrtextpanel.h"
 #include "textanalysis.h"
 #include "translateconfigwidget.h"
 #include "translateservice.h"
 #include "translationlayout.h"
 
 #include "tools/capturetool.h"
+#include "tools/ocr/ocrtool.h"
 #include "tools/translate/translatetool.h"
 #include "utils/confighandler.h"
 #include "utils/valuehandler.h"
@@ -18,6 +20,7 @@
 
 #include <QApplication>
 #include <QCheckBox>
+#include <QClipboard>
 #include <QComboBox>
 #include <QDir>
 #include <QElapsedTimer>
@@ -25,6 +28,7 @@
 #include <QLabel>
 #include <QLinearGradient>
 #include <QPainter>
+#include <QPlainTextEdit>
 #include <QPushButton>
 #include <QScreen>
 #include <QTemporaryDir>
@@ -369,8 +373,16 @@ RunOutcome runInlineFlow(const QImage& image,
 struct ConfigGuard
 {
     QString direction;
-    ConfigGuard() { direction = ConfigHandler().translateTargetDirection(); }
-    ~ConfigGuard() { ConfigHandler().setTranslateTargetDirection(direction); }
+    bool autoTranslate;
+    ConfigGuard()
+      : direction(ConfigHandler().translateTargetDirection())
+      , autoTranslate(ConfigHandler().translateAutoAfterCapture())
+    {}
+    ~ConfigGuard()
+    {
+        ConfigHandler().setTranslateTargetDirection(direction);
+        ConfigHandler().setTranslateAutoAfterCapture(autoTranslate);
+    }
 };
 
 } // namespace
@@ -430,6 +442,64 @@ int runTranslateUiTest(QStringList* reportOut)
                     !button.icon().isNull(),
                   QStringLiteral("tooltip: %1").arg(button.tool()->description()));
         button.close();
+
+        // ---- plain OCR text button ----------------------------------------
+        log.check(QStringLiteral("toolbar: OCR text type is registered"),
+                  iterable.contains(CaptureTool::TYPE_TEXT_OCR));
+        log.check(QStringLiteral("toolbar: OCR text button is in the default buttons"),
+                  defaults.contains(CaptureTool::TYPE_TEXT_OCR) &&
+                    defaults.indexOf(CaptureTool::TYPE_TEXT_OCR) ==
+                      defaults.indexOf(CaptureTool::TYPE_TRANSLATE) + 1,
+                  QStringLiteral("%1 entries").arg(defaults.size()));
+        QVector<CaptureTool::Type> legacyOcr;
+        legacyOcr << CaptureTool::TYPE_PIN << CaptureTool::TYPE_HANGROPE
+                  << CaptureTool::TYPE_TRANSLATE << CaptureTool::TYPE_ACCEPT;
+        ocr::ensureOcrToolbarEntry(&legacyOcr);
+        log.check(QStringLiteral("toolbar: legacy profile gains the OCR text button after translate"),
+                  legacyOcr.indexOf(CaptureTool::TYPE_TEXT_OCR) ==
+                    legacyOcr.indexOf(CaptureTool::TYPE_TRANSLATE) + 1,
+                  QStringLiteral("%1 entries").arg(legacyOcr.size()));
+        QVector<CaptureTool::Type> ocrNoTranslate;
+        ocrNoTranslate << CaptureTool::TYPE_SCROLL << CaptureTool::TYPE_HANGROPE
+                       << CaptureTool::TYPE_ACCEPT;
+        ocr::ensureOcrToolbarEntry(&ocrNoTranslate);
+        log.check(QStringLiteral("toolbar: OCR text button sits after scroll when translate is absent"),
+                  ocrNoTranslate.indexOf(CaptureTool::TYPE_TEXT_OCR) ==
+                    ocrNoTranslate.indexOf(CaptureTool::TYPE_SCROLL) + 1);
+        QVector<CaptureTool::Type> ocrAlready;
+        ocrAlready << CaptureTool::TYPE_TEXT_OCR << CaptureTool::TYPE_PIN;
+        ocr::ensureOcrToolbarEntry(&ocrAlready);
+        log.check(QStringLiteral("toolbar: OCR text button is never inserted twice"),
+                  ocrAlready.count(CaptureTool::TYPE_TEXT_OCR) == 1 && ocrAlready.size() == 2);
+        log.check(QStringLiteral("config: TYPE_TEXT_OCR shortcut is recognized"),
+                  ConfigHandler::recognizedShortcutNames().contains(QStringLiteral("TYPE_TEXT_OCR")));
+
+        CaptureToolButton ocrButton(CaptureTool::TYPE_TEXT_OCR);
+        ocrButton.show();
+        settle(60);
+        const QPixmap ocrShot = ocrButton.grab();
+        ocrShot.save(QDir::tempPath() + QStringLiteral("/aishot-ocr-button.png"));
+        log.check(QStringLiteral("toolbar: OCR text button renders with its name and icon"),
+                  !ocrShot.isNull() && ocrButton.tool() != nullptr &&
+                    ocrButton.tool()->type() == CaptureTool::TYPE_TEXT_OCR &&
+                    ocrButton.tool()->name() == QStringLiteral("文字识别") &&
+                    ocrButton.tool()->description().contains(QStringLiteral("识别")) &&
+                    !ocrButton.icon().isNull(),
+                  ocrButton.tool() != nullptr
+                    ? QStringLiteral("%1: %2").arg(ocrButton.tool()->name()).arg(ocrButton.tool()->description())
+                    : QString());
+        ocrButton.close();
+
+        OcrTool ocrTool;
+        bool actionFired = false;
+        CaptureTool::Request actionRequest = CaptureTool::REQ_CLOSE_GUI;
+        QObject::connect(&ocrTool, &CaptureTool::requestAction, &ocrTool,
+                         [&](CaptureTool::Request r) { actionFired = true; actionRequest = r; });
+        CaptureContext context;
+        ocrTool.pressed(context);
+        log.check(QStringLiteral("ocr tool: clicking requests OCR without closing the overlay"),
+                  actionFired && actionRequest == CaptureTool::REQ_TEXT_OCR &&
+                    !ocrTool.closeOnButtonPressed());
     }
 
     // ---- settings widget ---------------------------------------------------
@@ -461,7 +531,85 @@ int runTranslateUiTest(QStringList* reportOut)
             return false;
         }();
         log.check(QStringLiteral("settings: model status reports installed models"), hasInstalled);
+
+        QCheckBox* autoSwitch = nullptr;
+        for (QCheckBox* box : switches) {
+            if (box->text().contains(QStringLiteral("截图后自动翻译"))) {
+                autoSwitch = box;
+            }
+        }
+        log.check(QStringLiteral("settings: offers the 截图后自动翻译 option"), autoSwitch != nullptr);
+        if (autoSwitch != nullptr) {
+            autoSwitch->setChecked(true);
+            const bool storedOn = ConfigHandler().translateAutoAfterCapture();
+            autoSwitch->setChecked(false);
+            const bool storedOff = ConfigHandler().translateAutoAfterCapture();
+            log.check(QStringLiteral("settings: 截图后自动翻译 switch persists to the config"),
+                      storedOn && !storedOff);
+        }
         widget.close();
+    }
+
+    // ---- OCR text panel widget --------------------------------------------
+    {
+        QWidget host;
+        host.resize(1000, 640);
+        host.show();
+        settle(40);
+        translate::OcrTextPanel panel(&host);
+        const QRect selection(80, 80, 320, 200);
+        panel.showBusy(selection);
+        settle(40);
+        QPlainTextEdit* editor = panel.findChild<QPlainTextEdit*>(QStringLiteral("ocrPanelText"));
+        QPushButton* copyButton = panel.findChild<QPushButton*>(QStringLiteral("ocrPanelCopy"));
+        log.check(QStringLiteral("ocr panel: busy state shows status beside the selection and disables copy"),
+                  panel.isVisible() && panel.isBusy() && editor != nullptr && copyButton != nullptr &&
+                    panel.statusText().contains(QStringLiteral("正在识别")) &&
+                    !copyButton->isEnabled(),
+                  panel.statusText());
+        log.check(QStringLiteral("ocr panel: opens to the right of the selection inside the overlay"),
+                  panel.x() >= selection.right() + 2 &&
+                    host.rect().contains(panel.geometry()),
+                  QStringLiteral("panel %1,%2 %3x%4")
+                    .arg(panel.x()).arg(panel.y()).arg(panel.width()).arg(panel.height()));
+        const QString sample = QStringLiteral("Do you mind being called a bad student\n第二行文字");
+        panel.showText(sample, 2, 321, selection);
+        settle(40);
+        log.check(QStringLiteral("ocr panel: shows the recognised text read-only"),
+                  panel.isVisible() && !panel.isBusy() && editor != nullptr &&
+                    editor->isReadOnly() && panel.text() == sample &&
+                    copyButton->isEnabled(),
+                  panel.statusText());
+        log.check(QStringLiteral("ocr panel: status reports the line count and OCR time"),
+                  panel.statusText().contains(QStringLiteral("2 行")) &&
+                    panel.statusText().contains(QStringLiteral("321 ms")),
+                  panel.statusText());
+        QApplication::clipboard()->clear();
+        copyButton->click();
+        settle(40);
+        log.check(QStringLiteral("ocr panel: copy puts the whole text on the clipboard and confirms"),
+                  QApplication::clipboard()->text() == sample &&
+                    panel.statusText().contains(QStringLiteral("已复制")),
+                  panel.statusText());
+        const QRect rightEdgeSelection(700, 80, 280, 200);
+        panel.showEmpty(rightEdgeSelection, 100);
+        settle(40);
+        log.check(QStringLiteral("ocr panel: moves to the left when there is no room on the right"),
+                  host.rect().contains(panel.geometry()) &&
+                    panel.x() < rightEdgeSelection.left() &&
+                    !copyButton->isEnabled() &&
+                    panel.statusText().contains(QStringLiteral("没有识别到文字")),
+                  QStringLiteral("x=%1 w=%2 status=%3")
+                    .arg(panel.x()).arg(panel.width()).arg(panel.statusText()));
+        panel.showError(QStringLiteral("找不到 OCR 模型"), selection);
+        settle(20);
+        log.check(QStringLiteral("ocr panel: failure is shown clearly and copy stays disabled"),
+                  panel.statusText().contains(QStringLiteral("识别失败")) &&
+                    panel.statusText().contains(QStringLiteral("找不到 OCR 模型")) &&
+                    !copyButton->isEnabled(),
+                  panel.statusText());
+        panel.hide();
+        host.close();
     }
 
     // ---- missing model: clear error, selection image untouched ------------

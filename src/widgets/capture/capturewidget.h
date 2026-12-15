@@ -41,6 +41,7 @@ class NotifierBox;
 class HoverEventFilter;
 namespace translate {
 class InlineTranslator;
+class OcrTextPanel;
 }
 #if !defined(DISABLE_UPDATE_CHECKER)
 class UpdateNotificationWidget;
@@ -242,6 +243,10 @@ private:
     // pixels while the translation is shown.
     void startInlineTranslation(const QString& directionId);
     void resetInlineTranslation();
+    // Plain OCR: recognises the selection and shows the copyable text in a
+    // panel beside it. No translation, no image modification.
+    void startOcrTextRecognition();
+    void resetOcrPanel();
     void showTranslateToast(const QString& text, int kind); // 0 busy, 1 ok, 2 error, 3 neutral
     QImage translatedSelectionImage() const;
 
@@ -356,4 +361,10 @@ private:
     QRectF m_translateTarget;   // the same selection in widget-logical pixels
     QLabel* m_translateToast{ nullptr };
     QTimer* m_autoTranslateTimer{ nullptr };
+
+    // OCR text panel state (see startOcrTextRecognition()).
+    translate::OcrTextPanel* m_ocrPanel{ nullptr };
+    quint64 m_ocrPanelRequest{ 0 };
+    quint64 m_ocrPanelCounter{ 0 };
+    QRect m_ocrPanelSelection; // selection the panel currently describes
 };

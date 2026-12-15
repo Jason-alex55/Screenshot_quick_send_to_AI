@@ -82,6 +82,8 @@ target_sources(
           translateservice.cpp
           inlinetranslator.h
           inlinetranslator.cpp
+          ocrtextpanel.h
+          ocrtextpanel.cpp
           translateconfigwidget.h
           translateconfigwidget.cpp
           translatetest.h

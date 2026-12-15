@@ -26,6 +26,7 @@
 #include "tools/save/savetool.h"
 #include "tools/scroll/scrolltool.h"
 #include "tools/translate/translatetool.h"
+#include "tools/ocr/ocrtool.h"
 #include "tools/selection/selectiontool.h"
 #include "tools/sizedecrease/sizedecreasetool.h"
 #include "tools/sizeincrease/sizeincreasetool.h"
@@ -74,6 +75,7 @@ CaptureTool* ToolFactory::CreateTool(CaptureTool::Type t, QObject* parent)
         if_TYPE_return_TOOL(TYPE_HANGROPE, HangRopeTool);
         if_TYPE_return_TOOL(TYPE_SCROLL, ScrollTool);
         if_TYPE_return_TOOL(TYPE_TRANSLATE, TranslateTool);
+        if_TYPE_return_TOOL(TYPE_TEXT_OCR, OcrTool);
         default:
             return nullptr;
     }
