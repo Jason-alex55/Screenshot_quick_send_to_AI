@@ -19,7 +19,7 @@
     padding: 9px 10px;
     text-align: left;
     color: %NAV_TEXT%;
-    font-size: 10pt;
+    font-size: %NAV_FONT%pt;
 }
 
 #settingsSidebar QToolButton:hover {
@@ -35,7 +35,7 @@
 
 #settingsBrand {
     color: %ON_CONTRAST%;
-    font-size: 11pt;
+    font-size: %BRAND_FONT%pt;
     font-weight: 600;
 }
 
@@ -43,7 +43,7 @@
 
 #pageTitle {
     color: #16181d;
-    font-size: 15pt;
+    font-size: %TITLE_FONT%pt;
     font-weight: 600;
 }
 
@@ -71,7 +71,7 @@ QGroupBox::title {
     left: 12px;
     padding: 0 4px;
     color: #545b66;
-    font-size: 9.5pt;
+    font-size: %GROUP_FONT%pt;
     font-weight: 600;
 }
 

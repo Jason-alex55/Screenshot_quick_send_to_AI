@@ -42,11 +42,9 @@ TranslateConfigWidget::TranslateConfigWidget(QWidget* parent)
     layout->setSpacing(10);
 
     auto* intro = new QLabel(
-      tr("<b>本地 OCR 与原位翻译</b> — 识别在截图里，为每行文字生成译文并画回原文字位置。"
-         "OCR（PP-OCR / ONNX Runtime）和翻译（OPUS-MT / CTranslate2 INT8）都在本机运行，"
-         "截图和文字不会上传到网络。"),
-      this);
+      tr("使用本地OCR与本地翻译模型，截图和文字不会上传到网络。"), this);
     intro->setWordWrap(true);
+    intro->setObjectName(QStringLiteral("translateIntro"));
     layout->addWidget(intro);
 
     // ---- behaviour ---------------------------------------------------------

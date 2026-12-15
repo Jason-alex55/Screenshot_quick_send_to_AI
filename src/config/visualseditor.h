@@ -23,6 +23,11 @@ public:
 public slots:
     void updateComponents();
 
+signals:
+    // Emitted when the settings-window font size choice changes, so the dialog
+    // can restyle itself without a restart.
+    void settingsFontChanged();
+
 private:
     QVBoxLayout* m_layout;
 
@@ -33,8 +38,10 @@ private:
     ExtendedSlider* m_opacitySlider;
 
     QComboBox* m_selectTranslation;
+    QComboBox* m_fontSizeBox = nullptr;
 
     void initWidgets();
     void initOpacitySlider();
     void initTranslations();
+    void initFontSize();
 };
