@@ -2969,126 +2969,160 @@ Custom key bindings will be lost.</source>
 <context>
     <name>WelcomeWizard</name>
     <message>
-        <location filename="../../src/config/welcomewizard.cpp" line="+49"/>
         <source>Getting started</source>
         <translation>使用引导</translation>
     </message>
     <message>
-        <location line="+118"/>
-        <source>Play the demo video</source>
-        <translation>播放演示视频</translation>
-    </message>
-    <message>
-        <location line="-99"/>
         <source>Skip</source>
         <translation>跳过</translation>
     </message>
     <message>
-        <location line="+4"/>
         <source>Back</source>
         <translation>上一步</translation>
     </message>
     <message>
-        <location line="+1"/>
-        <location line="+356"/>
         <source>Next</source>
         <translation>下一步</translation>
     </message>
     <message>
-        <location line="-318"/>
+        <source>Play the demo video</source>
+        <translation>播放演示视频</translation>
+    </message>
+    <message>
         <source>&lt;h2&gt;Welcome to AIShot&lt;/h2&gt;</source>
         <translation>&lt;h2&gt;欢迎使用 AIShot&lt;/h2&gt;</translation>
     </message>
     <message>
-        <location line="+4"/>
         <source>Take a screenshot and ask an AI about it, without leaving the screen. The answer comes back in the same page you already use, so you can keep asking follow-up questions.</source>
         <translation>截个图就能问 AI，不用离开当前屏幕。回答直接出现在你熟悉的网页里，可以接着追问。</translation>
     </message>
     <message>
-        <location line="+8"/>
-        <source>&lt;ol&gt;&lt;li&gt;Press &lt;b&gt;%1&lt;/b&gt; and drag to select an area.&lt;/li&gt;&lt;li&gt;Click &lt;b&gt;AI 搜&lt;/b&gt; in the toolbar.&lt;/li&gt;&lt;li&gt;The screenshot is sent to DeepSeek or Doubao - keep chatting in the AIShot window.&lt;/li&gt;&lt;/ol&gt;</source>
-        <translation>&lt;ol&gt;&lt;li&gt;按 &lt;b&gt;%1&lt;/b&gt; 并拖动框选区域。&lt;/li&gt;&lt;li&gt;点击工具栏上的 &lt;b&gt;AI 搜&lt;/b&gt;。&lt;/li&gt;&lt;li&gt;截图会发送到 DeepSeek 或豆包，在弹出的窗口里继续对话。&lt;/li&gt;&lt;/ol&gt;</translation>
+        <source>&lt;ol&gt;&lt;li&gt;Press &lt;b&gt;%1&lt;/b&gt; and drag to select an area.&lt;/li&gt;&lt;li&gt;Click &lt;b&gt;AI 搜&lt;/b&gt; in the toolbar.&lt;/li&gt;&lt;li&gt;The screenshot goes to your AI - keep chatting in the AIShot window.&lt;/li&gt;&lt;/ol&gt;</source>
+        <translation>&lt;ol&gt;&lt;li&gt;按 &lt;b&gt;%1&lt;/b&gt; 并拖动框选区域。&lt;/li&gt;&lt;li&gt;点击工具栏上的 &lt;b&gt;AI 搜&lt;/b&gt;。&lt;/li&gt;&lt;li&gt;截图会发给你选的 AI，在弹出的窗口里继续对话。&lt;/li&gt;&lt;/ol&gt;</translation>
     </message>
     <message>
-        <location line="+97"/>
-        <source>&lt;h2&gt;Keep a shot on the rope&lt;/h2&gt;</source>
-        <translation>&lt;h2&gt;把截图挂上图绳&lt;/h2&gt;</translation>
+        <source>Also in the toolbar:</source>
+        <translation>工具栏上还有：</translation>
     </message>
     <message>
-        <location line="+4"/>
-        <source>The rope holds your screenshots at the top of the screen, always within reach.</source>
-        <translation>图绳把截图挂在屏幕顶部，随取随用。</translation>
+        <source>AI Search</source>
+        <translation>AI 搜</translation>
     </message>
     <message>
-        <location line="+7"/>
-        <source>&lt;ol&gt;&lt;li&gt;Click &lt;b&gt;↑&lt;/b&gt; in the toolbar and the shot flies onto the rope.&lt;/li&gt;&lt;li&gt;Or pin the shot first, then drag the picture up to the rope.&lt;/li&gt;&lt;/ol&gt;</source>
-        <translation>&lt;ol&gt;&lt;li&gt;点击工具栏上的 &lt;b&gt;↑&lt;/b&gt;，图片自动缩小飞上图绳。&lt;/li&gt;&lt;li&gt;或者先把图片置顶，再把图片往上拖到绳子上。&lt;/li&gt;&lt;/ol&gt;</translation>
+        <source>Translate</source>
+        <translation>翻译</translation>
     </message>
     <message>
-        <location line="+11"/>
+        <source>Text recognition</source>
+        <translation>文字识别</translation>
+    </message>
+    <message>
+        <source>Scroll capture</source>
+        <translation>滚动长截图</translation>
+    </message>
+    <message>
+        <source>Pin</source>
+        <translation>贴图</translation>
+    </message>
+    <message>
+        <source>Rope</source>
+        <translation>图绳</translation>
+    </message>
+    <message>
         <source>Enable the rope</source>
         <translation>开启图绳</translation>
     </message>
     <message>
-        <location line="+44"/>
         <source>&lt;h2&gt;Which AI should get your screenshots?&lt;/h2&gt;</source>
         <translation>&lt;h2&gt;截图默认发给哪个 AI？&lt;/h2&gt;</translation>
     </message>
     <message>
-        <location line="+4"/>
         <source>In the AI Search window, screenshots are sent to the AI on the far left. You can drag the AI tabs left or right at any time to change the default AI.</source>
         <translation>在AI搜窗口中，截图默认发给最左边的AI，你随时可以在窗口里左右拖动AI标签页以切换默认AI</translation>
     </message>
     <message>
-        <location line="+7"/>
-        <source>DeepSeek</source>
-        <translation>DeepSeek</translation>
+        <source>Want another AI? Add any chat website in Settings → AI. A newly added site starts on the left as the default, and you sign in to it once on the next page.</source>
+        <translation>想用别的 AI？在 设置 → AI 里填写网站地址即可添加。新添加的网站会排在第一个并成为默认，下一页登录一次即可。</translation>
     </message>
     <message>
-        <location line="+1"/>
-        <location line="+97"/>
         <source>Doubao (豆包)</source>
         <translation>豆包</translation>
     </message>
     <message>
-        <location line="-75"/>
         <source>&lt;h2&gt;Sign in and check your hotkey&lt;/h2&gt;</source>
         <translation>&lt;h2&gt;登录并确认快捷键&lt;/h2&gt;</translation>
     </message>
     <message>
-        <location line="+4"/>
-        <source>AIShot uses the official web pages, so you sign in once inside the AIShot window. The session is remembered for the next screenshots.</source>
-        <translation>AIShot 使用官方网页版，在 AIShot 窗口里登录一次即可，之后的截图无需重复登录。</translation>
+        <source>You sign in to the selected AI website once inside the AIShot window. The session is remembered, so later screenshots reuse it.</source>
+        <translation>在 AIShot 窗口里登录一次所选的 AI 网站即可，登录状态会被记住，之后的截图直接复用。</translation>
     </message>
     <message>
-        <location line="+10"/>
         <source>You can close the AIShot window after signing in; the next screenshot reuses the same session.</source>
         <translation>登录后可以关掉 AIShot 窗口，下次截图会复用同一个登录状态。</translation>
     </message>
     <message>
-        <location line="+7"/>
         <source>Capture hotkey:</source>
         <translation>截图快捷键：</translation>
     </message>
     <message>
-        <location line="+2"/>
         <source>Change...</source>
         <translation>修改…</translation>
     </message>
     <message>
-        <location line="+85"/>
         <source>Start using AIShot</source>
         <translation>开始使用</translation>
     </message>
     <message>
-        <location line="+4"/>
         <source>Open %1 and sign in</source>
         <translation>打开 %1 并登录</translation>
     </message>
     <message>
-        <location line="+11"/>
         <source>not set</source>
         <translation>未设置</translation>
+    </message>
+    <message>
+        <source>&lt;h2&gt;Translate and extract text&lt;/h2&gt;</source>
+        <translation>&lt;h2&gt;翻译与文字识别&lt;/h2&gt;</translation>
+    </message>
+    <message>
+        <source>Two toolbar buttons work on the selected area - nothing has to be saved first.</source>
+        <translation>工具栏上的两个按钮都只处理你框选的区域，不需要先保存图片。</translation>
+    </message>
+    <message>
+        <source>&lt;p&gt;%1 &lt;b&gt;Translate&lt;/b&gt; — the translation is drawn in place over the original text. Common directions are detected automatically (Chinese ↔ English, Japanese → Chinese); set a fixed direction or enable auto-translate after capture in Settings → Translation.&lt;/p&gt;&lt;p&gt;%2 &lt;b&gt;Text recognition&lt;/b&gt; — a panel opens on the right with the recognized text; copy everything with one click.&lt;/p&gt;</source>
+        <translation>&lt;p&gt;%1 &lt;b&gt;翻译&lt;/b&gt; —— 译文直接覆盖显示在原文位置上。常见方向会自动判断（中↔英、日→中）；也可以在 设置 → 翻译 里固定方向或开启「截图后自动翻译」。&lt;/p&gt;&lt;p&gt;%2 &lt;b&gt;文字识别&lt;/b&gt; —— 右侧弹出文本框显示识别结果，可一键复制全部文字。&lt;/p&gt;</translation>
+    </message>
+    <message>
+        <source>Both run locally by default: the screenshot and the recognized text stay on this PC. In Settings → Translation you can switch translation to the DeepSeek API - OCR stays local and only the recognized text is sent.</source>
+        <translation>默认全部在本机完成：截图和识别出的文字都不会上传。可在 设置 → 翻译 里把翻译切到 DeepSeek API——OCR 仍在本机，只把识别出的文字发过去。</translation>
+    </message>
+    <message>
+        <source>&lt;h2&gt;Capture a long scrolling page&lt;/h2&gt;</source>
+        <translation>&lt;h2&gt;滚动长截图&lt;/h2&gt;</translation>
+    </message>
+    <message>
+        <source>Stitch a web page or document taller than the screen into one long image.</source>
+        <translation>把超出屏幕的长网页、长文档自动拼成一张长图。</translation>
+    </message>
+    <message>
+        <source>&lt;ol&gt;&lt;li&gt;Capture and select the area to scroll (keep the selection inside one monitor).&lt;/li&gt;&lt;li&gt;Click &lt;b&gt;Scroll capture&lt;/b&gt; in the toolbar (%1).&lt;/li&gt;&lt;li&gt;Use the mouse wheel inside the area to scroll up or down and AIShot stitches each step; or switch the control bar to auto to let AIShot scroll.&lt;/li&gt;&lt;li&gt;Click &lt;b&gt;Finish&lt;/b&gt; to get the long image: copy it or save as PNG. The control bar shows a live preview and keeps fixed top and bottom bars once.&lt;/li&gt;&lt;/ol&gt;</source>
+        <translation>&lt;ol&gt;&lt;li&gt;截图并框选要滚动的区域（选区要完整落在一块屏幕内）。&lt;/li&gt;&lt;li&gt;点击工具栏上的 &lt;b&gt;滚动长截图&lt;/b&gt;（%1）。&lt;/li&gt;&lt;li&gt;在选区里用滚轮往上或往下滚，会自动逐段拼接；也可以在控制条切到「自动」，让软件自己滚。&lt;/li&gt;&lt;li&gt;点 &lt;b&gt;完成&lt;/b&gt; 得到长图，可复制到剪贴板或另存为 PNG；控制条上有实时预览，固定顶栏/底栏会各保留一次。&lt;/li&gt;&lt;/ol&gt;</translation>
+    </message>
+    <message>
+        <source>Tip: keep the pointer outside the selection while scrolling so hover highlights are not stitched in. If a frame cannot be matched, AIShot keeps what it already has - scroll a little slower and continue.</source>
+        <translation>小提示：滚动时尽量把鼠标移出选区，避免网页 hover 高亮被拼进长图；某帧对不上时会保留已拼好的内容，稍微慢一点滚再继续即可。</translation>
+    </message>
+    <message>
+        <source>&lt;h2&gt;Keep a shot within reach&lt;/h2&gt;</source>
+        <translation>&lt;h2&gt;把截图留在手边&lt;/h2&gt;</translation>
+    </message>
+    <message>
+        <source>Pin a screenshot on the desktop while you work, or hang it on the rope at the top of the screen.</source>
+        <translation>把截图钉在桌面上随时对照，或者挂到屏幕顶部的图绳上。</translation>
+    </message>
+    <message>
+        <source>&lt;p&gt;%1 &lt;b&gt;Pin&lt;/b&gt; — click &lt;b&gt;Pin&lt;/b&gt; in the toolbar to stick the shot on the desktop. Drag to move it, drag any edge to resize, and use the pin button on its title bar to keep it on top.&lt;/p&gt;&lt;p&gt;%2 &lt;b&gt;Rope&lt;/b&gt; — click &lt;b&gt;Hang on rope&lt;/b&gt; and the shot flies onto the rope at the top of the screen. Move the pointer to the top edge to pull the rope down; single-click a card to open it, double-click to copy it, or drag it into any chat window. Use the switch below to turn the rope on or off.&lt;/p&gt;</source>
+        <translation>&lt;p&gt;%1 &lt;b&gt;贴图&lt;/b&gt; —— 点击工具栏上的「贴图」，截图会钉在桌面上：拖动可移动，拖边缘可缩放，标题栏的图钉按钮可切换置顶。&lt;/p&gt;&lt;p&gt;%2 &lt;b&gt;图绳&lt;/b&gt; —— 点击「挂到图绳」，截图会缩小飞到屏幕顶部的绳条上；鼠标碰到屏幕顶部会垂下绳子。单击卡片打开、双击复制、拖进任意聊天窗口也能粘贴；下方开关可启用或关闭图绳。&lt;/p&gt;</translation>
     </message>
 </context>
 </TS>

@@ -14,15 +14,17 @@ class QPushButton;
 class QRadioButton;
 class QStackedWidget;
 
-// First-run onboarding. Four pages:
-//   1. what AIShot does and the three steps to use it
-//   2. the rope: hang shots on it, plus an on/off switch
-//   3. pick the default AI service (DeepSeek / Doubao)
-//   4. confirm the capture hotkey and sign in to the chosen service
+// First-run onboarding. Six pages:
+//   1. what AIShot does, the three steps, and the key toolbar tools
+//   2. pick the default AI service (built-in or custom) and add-your-own hint
+//   3. sign in to the chosen AI and confirm the capture hotkey
+//   4. translate and extract text
+//   5. scroll capture (long screenshot)
+//   6. pin a shot on the desktop or hang it on the rope, plus the rope switch
 //
-// The dialog only collects choices. Opening the sign-in page and the config
-// window is left to the caller through signInRequested() /
-// shortcutChangeRequested(), because both need the running Flameshot instance.
+// The dialog only collects choices. Opening the sign-in page is left to the
+// caller through signInRequested(), because it needs the running Flameshot
+// instance.
 class WelcomeWizard : public QDialog
 {
     Q_OBJECT
@@ -42,9 +44,12 @@ protected:
 
 private:
     QWidget* buildWelcomePage();
-    QWidget* buildRopePage();
+    QWidget* buildToolStrip();
     QWidget* buildProviderPage();
     QWidget* buildSignInPage();
+    QWidget* buildTranslatePage();
+    QWidget* buildScrollPage();
+    QWidget* buildPinRopePage();
 
     // The demo clip shown under the three steps. Returns nullptr when neither a
     // tutorial.gif nor a tutorial.mp4 is available next to the executable.
@@ -64,8 +69,12 @@ private:
     QStackedWidget* m_pages = nullptr;
     QWidget* m_welcomePage = nullptr;
     QWidget* m_ropePage = nullptr;
+    QWidget* m_translatePage = nullptr;
+    QWidget* m_scrollPage = nullptr;
     QMovie* m_tutorialMovie = nullptr;
     QMovie* m_ropeMovie = nullptr;
+    QMovie* m_translateMovie = nullptr;
+    QMovie* m_scrollMovie = nullptr;
     QCheckBox* m_ropeCheck = nullptr;
     QButtonGroup* m_providerGroup = nullptr;
     QList<QRadioButton*> m_providerRadios;

@@ -20,6 +20,7 @@
 #include <QImageReader>
 #include <QLabel>
 #include <QMovie>
+#include <QPixmap>
 #include <QPushButton>
 #include <QRadioButton>
 #include <QStackedWidget>
@@ -42,6 +43,13 @@ constexpr int kTutorialMaxHeight = 288;
 // every translation.
 const char* const kAiSearchGlyph =
   R"(<img src=":/img/app/ai-search-button.svg" width="20" height="20" valign="middle">)";
+
+QString toolGlyph(const char* fileName, int size = 18)
+{
+    return QStringLiteral("<img src=\":/img/material/black/%1.svg\" "
+                          "width=\"%2\" height=\"%2\" valign=\"middle\"> ")
+      .arg(QLatin1String(fileName), QString::number(size));
+}
 } // namespace
 
 WelcomeWizard::WelcomeWizard(QWidget* parent)
@@ -58,10 +66,14 @@ WelcomeWizard::WelcomeWizard(QWidget* parent)
     m_pages = new QStackedWidget(this);
     m_welcomePage = buildWelcomePage();
     m_pages->addWidget(m_welcomePage);
-    m_ropePage = buildRopePage();
-    m_pages->addWidget(m_ropePage);
     m_pages->addWidget(buildProviderPage());
     m_pages->addWidget(buildSignInPage());
+    m_translatePage = buildTranslatePage();
+    m_pages->addWidget(m_translatePage);
+    m_scrollPage = buildScrollPage();
+    m_pages->addWidget(m_scrollPage);
+    m_ropePage = buildPinRopePage();
+    m_pages->addWidget(m_ropePage);
     layout->addWidget(m_pages, 1);
 
     auto* footer = new QHBoxLayout();
@@ -84,13 +96,18 @@ WelcomeWizard::WelcomeWizard(QWidget* parent)
             [this](int) {
                 refreshFooter();
                 // Do not keep decoding frames for a page nobody can see.
+                const QWidget* current = m_pages->currentWidget();
                 if (m_tutorialMovie != nullptr) {
-                    m_tutorialMovie->setPaused(m_pages->currentWidget() !=
-                                               m_welcomePage);
+                    m_tutorialMovie->setPaused(current != m_welcomePage);
+                }
+                if (m_translateMovie != nullptr) {
+                    m_translateMovie->setPaused(current != m_translatePage);
+                }
+                if (m_scrollMovie != nullptr) {
+                    m_scrollMovie->setPaused(current != m_scrollPage);
                 }
                 if (m_ropeMovie != nullptr) {
-                    m_ropeMovie->setPaused(m_pages->currentWidget() !=
-                                           m_ropePage);
+                    m_ropeMovie->setPaused(current != m_ropePage);
                 }
             });
 
@@ -124,8 +141,8 @@ QWidget* WelcomeWizard::buildWelcomePage()
       tr("<ol>"
          "<li>Press <b>%1</b> and drag to select an area.</li>"
          "<li>Click <b>AI 搜</b> in the toolbar.</li>"
-         "<li>The screenshot is sent to DeepSeek or Doubao - keep chatting "
-         "in the AIShot window.</li>"
+         "<li>The screenshot goes to your AI - keep chatting in the AIShot "
+         "window.</li>"
          "</ol>")
         .arg(ConfigHandler()
                .shortcut(QString::fromLatin1(kHotkeyName))
@@ -143,12 +160,55 @@ QWidget* WelcomeWizard::buildWelcomePage()
     steps->setTextFormat(Qt::RichText);
     layout->addWidget(steps);
 
+    auto* toolsCaption = new QLabel(tr("Also in the toolbar:"), page);
+    layout->addSpacing(2);
+    layout->addWidget(toolsCaption);
+    layout->addWidget(buildToolStrip());
+
     if (QWidget* tutorial = buildTutorialSection()) {
         layout->addSpacing(4);
         layout->addWidget(tutorial, 0, Qt::AlignHCenter);
     }
     layout->addStretch(1);
     return page;
+}
+
+QWidget* WelcomeWizard::buildToolStrip()
+{
+    // A compact row of the toolbar entries a first-time user would otherwise
+    // have to discover by hovering: real glyphs plus their short names.
+    struct Entry
+    {
+        const char* icon;
+        const char* label;
+    };
+    const Entry entries[] = {
+        { ":/img/app/ai-search-button.svg", QT_TR_NOOP("AI Search") },
+        { ":/img/material/black/translate.svg", QT_TR_NOOP("Translate") },
+        { ":/img/material/black/ocr.svg", QT_TR_NOOP("Text recognition") },
+        { ":/img/material/black/scroll-down.svg", QT_TR_NOOP("Scroll capture") },
+        { ":/img/material/black/pin.svg", QT_TR_NOOP("Pin") },
+        { ":/img/material/black/move_up.svg", QT_TR_NOOP("Rope") },
+    };
+    auto* strip = new QWidget();
+    auto* row = new QHBoxLayout(strip);
+    row->setContentsMargins(0, 0, 0, 0);
+    row->setSpacing(2);
+    for (const Entry& entry : entries) {
+        auto* cell = new QWidget(strip);
+        auto* column = new QVBoxLayout(cell);
+        column->setContentsMargins(0, 0, 0, 0);
+        column->setSpacing(2);
+        auto* glyph = new QLabel(cell);
+        glyph->setPixmap(QIcon(QString::fromLatin1(entry.icon)).pixmap(24, 24));
+        glyph->setAlignment(Qt::AlignCenter);
+        auto* name = new QLabel(tr(entry.label), cell);
+        name->setAlignment(Qt::AlignCenter);
+        column->addWidget(glyph);
+        column->addWidget(name);
+        row->addWidget(cell, 1, Qt::AlignTop);
+    }
+    return strip;
 }
 
 QWidget* WelcomeWizard::buildTutorialSection()
@@ -211,34 +271,140 @@ QWidget* WelcomeWizard::buildGifWidget(const QString& fileName,
     return label;
 }
 
-QWidget* WelcomeWizard::buildRopePage()
+QWidget* WelcomeWizard::buildTranslatePage()
 {
     auto* page = new QWidget();
     auto* layout = new QVBoxLayout(page);
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(10);
 
-    auto* title = new QLabel(tr("<h2>Keep a shot on the rope</h2>"), page);
+    auto* title =
+      new QLabel(tr("<h2>Translate and extract text</h2>"), page);
     layout->addWidget(title);
 
     auto* intro = new QLabel(
-      tr("The rope holds your screenshots at the top of the screen, always "
-         "within reach."),
+      tr("Two toolbar buttons work on the selected area - nothing has to be "
+         "saved first."),
+      page);
+    intro->setWordWrap(true);
+    layout->addWidget(intro);
+
+    auto* body = new QLabel(
+      tr("<p>%1 <b>Translate</b> — the translation is drawn in place over the "
+         "original text. Common directions are detected automatically "
+         "(Chinese ↔ English, Japanese → Chinese); set a fixed direction or "
+         "enable auto-translate after capture in Settings → Translation.</p>"
+         "<p>%2 <b>Text recognition</b> — a panel opens on the right with the "
+         "recognized text; copy everything with one click.</p>")
+        .arg(toolGlyph("translate"), toolGlyph("ocr")),
+      page);
+    body->setWordWrap(true);
+    body->setTextFormat(Qt::RichText);
+    layout->addWidget(body);
+
+    auto* privacy = new QLabel(
+      tr("Both run locally by default: the screenshot and the recognized text "
+         "stay on this PC. In Settings → Translation you can switch translation "
+         "to the DeepSeek API - OCR stays local and only the recognized text "
+         "is sent."),
+      page);
+    privacy->setWordWrap(true);
+    layout->addWidget(privacy);
+
+    if (QWidget* gif = buildGifWidget(QStringLiteral("translate.gif"),
+                                      &m_translateMovie)) {
+        layout->addSpacing(4);
+        layout->addWidget(gif, 0, Qt::AlignHCenter);
+    }
+    layout->addStretch(1);
+    return page;
+}
+
+QWidget* WelcomeWizard::buildScrollPage()
+{
+    auto* page = new QWidget();
+    auto* layout = new QVBoxLayout(page);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(10);
+
+    auto* title =
+      new QLabel(tr("<h2>Capture a long scrolling page</h2>"), page);
+    layout->addWidget(title);
+
+    auto* intro = new QLabel(
+      tr("Stitch a web page or document taller than the screen into one long "
+         "image."),
       page);
     intro->setWordWrap(true);
     layout->addWidget(intro);
 
     auto* steps = new QLabel(
       tr("<ol>"
-         "<li>Click <b>↑</b> in the toolbar and the shot flies onto the "
-         "rope.</li>"
-         "<li>Or pin the shot first, then drag the picture up to the "
-         "rope.</li>"
-         "</ol>"),
+         "<li>Capture and select the area to scroll (keep the selection "
+         "inside one monitor).</li>"
+         "<li>Click <b>Scroll capture</b> in the toolbar (%1).</li>"
+         "<li>Use the mouse wheel inside the area to scroll up or down and "
+         "AIShot stitches each step; or switch the control bar to auto to let "
+         "AIShot scroll.</li>"
+         "<li>Click <b>Finish</b> to get the long image: copy it or save as "
+         "PNG. The control bar shows a live preview and keeps fixed top and "
+         "bottom bars once.</li>"
+         "</ol>")
+        .arg(toolGlyph("scroll-down")),
       page);
     steps->setWordWrap(true);
     steps->setTextFormat(Qt::RichText);
     layout->addWidget(steps);
+
+    auto* tip = new QLabel(
+      tr("Tip: keep the pointer outside the selection while scrolling so hover "
+         "highlights are not stitched in. If a frame cannot be matched, AIShot "
+         "keeps what it already has - scroll a little slower and continue."),
+      page);
+    tip->setWordWrap(true);
+    layout->addWidget(tip);
+
+    if (QWidget* gif = buildGifWidget(QStringLiteral("scroll.gif"),
+                                      &m_scrollMovie)) {
+        layout->addSpacing(4);
+        layout->addWidget(gif, 0, Qt::AlignHCenter);
+    }
+    layout->addStretch(1);
+    return page;
+}
+
+QWidget* WelcomeWizard::buildPinRopePage()
+{
+    auto* page = new QWidget();
+    auto* layout = new QVBoxLayout(page);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(10);
+
+    auto* title =
+      new QLabel(tr("<h2>Keep a shot within reach</h2>"), page);
+    layout->addWidget(title);
+
+    auto* intro = new QLabel(
+      tr("Pin a screenshot on the desktop while you work, or hang it on the "
+         "rope at the top of the screen."),
+      page);
+    intro->setWordWrap(true);
+    layout->addWidget(intro);
+
+    auto* body = new QLabel(
+      tr("<p>%1 <b>Pin</b> — click <b>Pin</b> in the toolbar to stick the shot "
+         "on the desktop. Drag to move it, drag any edge to resize, and use "
+         "the pin button on its title bar to keep it on top.</p>"
+         "<p>%2 <b>Rope</b> — click <b>Hang on rope</b> and the shot flies "
+         "onto the rope at the top of the screen. Move the pointer to the top "
+         "edge to pull the rope down; single-click a card to open it, "
+         "double-click to copy it, or drag it into any chat window. Use the "
+         "switch below to turn the rope on or off.</p>")
+        .arg(toolGlyph("pin"), toolGlyph("move_up")),
+      page);
+    body->setWordWrap(true);
+    body->setTextFormat(Qt::RichText);
+    layout->addWidget(body);
 
     m_ropeCheck = new QCheckBox(tr("Enable the rope"), page);
     m_ropeCheck->setChecked(
@@ -295,6 +461,14 @@ QWidget* WelcomeWizard::buildProviderPage()
     intro->setWordWrap(true);
     layout->addWidget(intro);
 
+    auto* customHint = new QLabel(
+      tr("Want another AI? Add any chat website in Settings → AI. A newly "
+         "added site starts on the left as the default, and you sign in to it "
+         "once on the next page."),
+      page);
+    customHint->setWordWrap(true);
+    layout->addWidget(customHint);
+
     m_providerGroup = new QButtonGroup(page);
     m_providerGroup->setExclusive(true);
     const QVector<AiProviderSpec> providers = ai::allProviders();
@@ -346,8 +520,8 @@ QWidget* WelcomeWizard::buildSignInPage()
     layout->addWidget(title);
 
     auto* intro = new QLabel(
-      tr("AIShot uses the official web pages, so you sign in once inside the "
-         "AIShot window. The session is remembered for the next screenshots."),
+      tr("You sign in to the selected AI website once inside the AIShot "
+         "window. The session is remembered, so later screenshots reuse it."),
       page);
     intro->setWordWrap(true);
     layout->addWidget(intro);
