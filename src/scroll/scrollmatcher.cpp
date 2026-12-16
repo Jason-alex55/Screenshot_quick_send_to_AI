@@ -8,6 +8,8 @@
 #include <QStringList>
 
 #include <algorithm>
+#include <cmath>
+#include <cstring>
 #include <limits>
 
 namespace scroll {
@@ -79,25 +81,43 @@ struct OverlapVerdict
     int trailingBad{ 0 };
     qreal residual{ 255.0 };
     qreal contentResidual{ 255.0 };
+    // Robust evidence: only rows with structure >= structureFloor count, and the
+    // worst maxOutlierRatio share of those may be ignored (hover highlight,
+    // tooltip, caret, animation). See MatchParams.
+    int informative{ 0 };
+    int informativeGood{ 0 };
+    qreal robustResidual{ 255.0 };
+    int informativeThirds{ 0 };
+    int inlierThirds{ 0 };
 
     qreal agreement() const { return rows > 0 ? qreal(rows - bad) / rows : 0.0; }
+    qreal informativeAgreement() const
+    {
+        return informative > 0 ? qreal(informativeGood) / informative : 0.0;
+    }
     bool edgesOnly() const { return bad > 0 && bad <= leadingBad + trailingBad; }
 };
 
 // Compares frame rows [yLo, yHi) against picture rows (anchor + y).
 OverlapVerdict compareOverlap(const RowSignature& frame,
                               const RowSignature& picture,
+                              const QVector<quint8>& informative,
+                              const MatchParams& params,
                               int yLo,
                               int yHi,
-                              int anchor,
-                              qreal tolerance)
+                              int anchor)
 {
     OverlapVerdict verdict;
     if (yHi <= yLo) {
         return verdict;
     }
+    const qreal tolerance = params.rowTolerance;
     verdict.rows = yHi - yLo;
     QVector<qreal> differences(verdict.rows);
+    QVector<qreal> informativeDiffs;
+    informativeDiffs.reserve(verdict.rows);
+    bool thirdHasInfo[3] = { false, false, false };
+    bool thirdHasInlier[3] = { false, false, false };
     qint64 sum = 0;
     int firstBad = -1;
     int lastBad = -1;
@@ -107,15 +127,48 @@ OverlapVerdict compareOverlap(const RowSignature& frame,
           rowPairDifference(frame.row(y), picture.row(anchor + y), frame.columns, 1);
         differences[i] = difference;
         sum += difference;
-        if (difference > tolerance) {
+        const bool good = difference <= tolerance;
+        if (!good) {
             if (firstBad < 0) {
                 firstBad = i;
             }
             lastBad = i;
             ++verdict.bad;
         }
+        if (y < informative.size() && informative.at(y)) {
+            ++verdict.informative;
+            informativeDiffs.append(difference);
+            const int third = qMin(2, (i * 3) / verdict.rows);
+            thirdHasInfo[third] = true;
+            if (good) {
+                ++verdict.informativeGood;
+                thirdHasInlier[third] = true;
+            }
+        }
     }
     verdict.residual = qreal(sum) / verdict.rows;
+    for (int t = 0; t < 3; ++t) {
+        if (thirdHasInfo[t]) {
+            ++verdict.informativeThirds;
+        }
+        if (thirdHasInlier[t]) {
+            ++verdict.inlierThirds;
+        }
+    }
+    if (verdict.informative > 0) {
+        const int count = int(informativeDiffs.size());
+        const int keep = qBound(1, int(std::llround(count * (1.0 - params.maxOutlierRatio))), count);
+        if (keep < count) {
+            std::nth_element(informativeDiffs.begin(),
+                             informativeDiffs.begin() + keep,
+                             informativeDiffs.end());
+        }
+        qreal robustSum = 0;
+        for (int i = 0; i < keep; ++i) {
+            robustSum += informativeDiffs.at(i);
+        }
+        verdict.robustResidual = robustSum / keep;
+    }
     if (verdict.bad == 0) {
         verdict.contentResidual = verdict.residual;
         return verdict;
@@ -297,6 +350,44 @@ QImage makeNoise(int width, int height, quint64 seed)
     return image;
 }
 
+// Simulates a :hover / selection highlight sitting on a fixed screen band while
+// the page scrolls underneath: the tint is blended over whatever happens to be
+// there in each grab, so the same content row is tinted in one frame and clean in
+// the next (the text stays readable, so those rows remain structured - this is a
+// colour change, not a missing block).
+QImage tintedBand(const QImage& frame,
+                  int yLo,
+                  int yHi,
+                  const QColor& tint,
+                  int alpha)
+{
+    QImage out = frame.convertToFormat(QImage::Format_RGB32);
+    QPainter painter(&out);
+    painter.fillRect(QRect(0, yLo, out.width(), qMax(0, yHi - yLo)),
+                     QColor(tint.red(), tint.green(), tint.blue(), alpha));
+    painter.end();
+    return out;
+}
+
+// Grows a picture the way the session's canvas does: new rows at the bottom.
+QImage appendRows(const QImage& picture, const QImage& rows)
+{
+    if (picture.isNull() || rows.isNull() || rows.width() != picture.width()) {
+        return picture;
+    }
+    QImage grown(picture.width(), picture.height() + rows.height(),
+                 QImage::Format_RGB32);
+    const int bytes = picture.width() * 4;
+    for (int y = 0; y < picture.height(); ++y) {
+        std::memcpy(grown.scanLine(y), picture.constScanLine(y), bytes);
+    }
+    for (int y = 0; y < rows.height(); ++y) {
+        std::memcpy(grown.scanLine(picture.height() + y), rows.constScanLine(y),
+                    bytes);
+    }
+    return grown;
+}
+
 } // namespace
 
 QString CanvasMatchResult::statusName() const
@@ -469,6 +560,32 @@ CanvasMatchResult matchFrameToCanvas(const QImage& frame,
     // place the frame can be recognised by uncovered. Within its band each probe is
     // the row with the most structure: a row of solid colour matches every row of a
     // blank page equally well and would bury the real answer in noise.
+    // Evidence rows, once for every row: horizontal detail AND a real vertical
+    // difference from a neighbour. A plate of solid colour (blank margin, a flat
+    // image band) can be horizontally detailed yet identical for dozens of rows,
+    // and would otherwise match every nearby offset at zero cost - enough to pad a
+    // trimmed score or tie the true anchor with a bogus one. Blank rows and flat
+    // runs cannot say *where* a frame sits, so they neither vote nor count as
+    // outliers; text, edges, photos and hover-tinted rows keep both properties.
+    QVector<quint8> informative(H, 0);
+    for (int y = 0; y < H; ++y) {
+        if (rowStructure(signature.row(y), columns) < params.structureFloor) {
+            continue;
+        }
+        qreal vertical = 0;
+        if (y > 0) {
+            vertical =
+              rowPairDifference(signature.row(y), signature.row(y - 1), columns, 1);
+        }
+        if (y + 1 < H) {
+            vertical = qMax(vertical, rowPairDifference(signature.row(y),
+                                                        signature.row(y + 1), columns,
+                                                        1));
+        }
+        if (vertical >= params.verticalFloor) {
+            informative[y] = 1;
+        }
+    }
     QVector<int> probes;
     {
         constexpr int kBands = 12;
@@ -479,14 +596,18 @@ CanvasMatchResult matchFrameToCanvas(const QImage& frame,
                                            : qMin(H - bottom, lo + step);
             int bestRow = -1;
             qreal bestStructure = 0;
-            for (int y = lo; y < hi; y += 2) {
-                const qreal structure = rowStructure(signature.row(y), columns);
+            for (int y = lo; y < hi; ++y) {
+                if (!informative.at(y)) {
+                    continue;
+                }
+                const qreal structure =
+                  rowStructure(signature.row(y), columns);
                 if (structure > bestStructure) {
                     bestStructure = structure;
                     bestRow = y;
                 }
             }
-            if (bestRow >= 0 && bestStructure >= 4.0) {
+            if (bestRow >= 0) {
                 probes.append(bestRow);
             }
         }
@@ -511,20 +632,29 @@ CanvasMatchResult matchFrameToCanvas(const QImage& frame,
         return result;
     }
 
+    // Robust mean over the overlap's informative rows, each row's difference
+    // capped at outlierCap. Blank rows and flat runs prove nothing (a wrong offset
+    // that hits a flat block must not score well), while a capped outlier still
+    // costs something: a bogus anchor matching half the rows by coincidence can
+    // never tie a true match, and one hover band cannot outweigh everything else.
     auto mediumScore = [&](int anchor) {
         const int lo = qMax(top, -anchor);
         const int hi = qMin(H - bottom, N - anchor);
         if (hi - lo < minOverlap) {
             return 255.0;
         }
-        qint64 sum = 0;
+        qreal sum = 0;
         int count = 0;
-        for (int y = lo; y < hi; y += 2) {
-            sum += rowPairDifference(
-              signature.row(y), picture.row(anchor + y), columns, 2);
+        for (int y = lo; y < hi; ++y) {
+            if (!informative.at(y)) {
+                continue;
+            }
+            const qreal diff = rowPairDifference(signature.row(y),
+                                                 picture.row(anchor + y), columns, 2);
+            sum += qMin(diff, params.outlierCap);
             ++count;
         }
-        return count > 0 ? qreal(sum) / count : 255.0;
+        return count > 0 ? sum / count : 255.0;
     };
 
     // Candidate anchors, ranked by how well *all* the probes that can apply agree
@@ -628,6 +758,7 @@ CanvasMatchResult matchFrameToCanvas(const QImage& frame,
         // Refine every cluster at full column sampling: the coarse pass looked at
         // every other column and can be a row off.
         QVector<QPair<int, qreal>> scored;
+        constexpr qreal kScoreFloor = 0.25;
         for (const Seed& cluster : clusters) {
             for (int anchor = cluster.anchor - 5; anchor <= cluster.anchor + 5;
                  ++anchor) {
@@ -656,36 +787,61 @@ CanvasMatchResult matchFrameToCanvas(const QImage& frame,
             }
         }
         best.runnerUp = runnerUp;
+        // Additive floor: two anchors that both score at the floor (two exact
+        // alignments on a periodic page, or two equally good coincidences) yield a
+        // ratio near one and are refused, instead of dividing zero by zero into
+        // "infinitely confident".
         best.confidence =
-          best.bestScore > 0.001 ? runnerUp / best.bestScore : 999.0;
+          (runnerUp + kScoreFloor) / (best.bestScore + kScoreFloor);
         const int yLo = qMax(top, -best.anchor);
         const int yHi = qMin(H - bottom, N - best.anchor);
         best.verdict = compareOverlap(signature,
                                       picture,
+                                      informative,
+                                      params,
                                       yLo,
                                       yHi,
-                                      best.anchor,
-                                      params.rowTolerance);
+                                      best.anchor);
         return best;
+    };
+
+    // Strict path, unchanged: every overlapping row has to agree (with the
+    // established edge-run relaxation for fixed bars).
+    auto verdictExact = [&](const OverlapVerdict& verdict) {
+        const bool residualOk = verdict.residual <= params.maxResidual;
+        const bool chromeResidualOk = verdict.contentResidual <= params.chromeResidualLimit;
+        const bool strong = residualOk || (verdict.edgesOnly() && chromeResidualOk);
+        const bool agreeEnough = verdict.agreement() >= params.minRowMatchRatio;
+        const bool chromeOnly = verdict.edgesOnly() && chromeResidualOk &&
+                                verdict.agreement() >= params.minRowMatchRatioWithChrome;
+        return strong && (agreeEnough || chromeOnly);
+    };
+
+    // Hover-tolerant path: a bounded minority of structured rows may disagree
+    // (CSS :hover paint, a tooltip, an animation, or a highlight strip already
+    // baked into the picture). The untouched rest still has to agree tightly,
+    // across at least two thirds of the overlap - so this tolerates noise in a
+    // few bands, not a rough or different page.
+    auto verdictFuzzy = [&](const OverlapVerdict& verdict) {
+        if (verdict.informative < params.minFuzzyRows) {
+            return false;
+        }
+        if (verdict.informativeAgreement() < params.fuzzyMinInlierRatio) {
+            return false;
+        }
+        if (verdict.robustResidual > params.fuzzyResidualLimit) {
+            return false;
+        }
+        return verdict.inlierThirds >= qMin(2, verdict.informativeThirds);
     };
 
     // "Would this attempt be accepted?" - used only to decide whether the hinted
     // window was good enough, never to accept a frame.
     auto acceptable = [&](const Attempt& candidate) {
-        if (!candidate.placed) {
+        if (!candidate.placed || candidate.confidence < params.minConfidence) {
             return false;
         }
-        const bool residualOk = candidate.verdict.residual <= params.maxResidual;
-        const bool chromeResidualOk =
-          candidate.verdict.contentResidual <= params.chromeResidualLimit;
-        const bool strong =
-          (residualOk || (candidate.verdict.edgesOnly() && chromeResidualOk)) &&
-          candidate.confidence >= params.minConfidence;
-        const bool agree = candidate.verdict.agreement() >=
-                           (candidate.verdict.edgesOnly()
-                              ? params.minRowMatchRatioWithChrome
-                              : params.minRowMatchRatio);
-        return strong && agree;
+        return verdictExact(candidate.verdict) || verdictFuzzy(candidate.verdict);
     };
 
     const bool narrowed = searchLo > anchorLo || searchHi < anchorHi;
@@ -707,22 +863,21 @@ CanvasMatchResult matchFrameToCanvas(const QImage& frame,
     result.confidence = chosen.confidence;
     result.edgeTop = chosen.verdict.leadingBad;
     result.edgeBottom = chosen.verdict.trailingBad;
+    result.informativeRows = chosen.verdict.informative;
+    result.inlierRatio = chosen.verdict.informativeAgreement();
+    result.robustResidual = chosen.verdict.robustResidual;
 
-    const bool residualOk = chosen.verdict.residual <= params.maxResidual;
-    const bool chromeResidualOk =
-      chosen.verdict.contentResidual <= params.chromeResidualLimit;
-    const bool strong = chosen.placed &&
-                        (residualOk || (chosen.verdict.edgesOnly() && chromeResidualOk)) &&
-                        chosen.confidence >= params.minConfidence;
-    const bool agreeEnough =
-      chosen.verdict.agreement() >= params.minRowMatchRatio;
-    const bool chromeOnly = chosen.verdict.edgesOnly() && chromeResidualOk &&
-                            chosen.verdict.agreement() >=
-                              params.minRowMatchRatioWithChrome;
+    const bool exactOk = chosen.placed && verdictExact(chosen.verdict) &&
+                         chosen.confidence >= params.minConfidence;
+    const bool fuzzyOk = chosen.placed && verdictFuzzy(chosen.verdict) &&
+                         chosen.confidence >= params.minConfidence;
+    result.fuzzy = !exactOk && fuzzyOk;
 
     auto describe = [&]() {
         return QStringLiteral("anchor=%1 overlap=%2 residual=%3 rows=%4 "
-                              "confidence=%5 (needs %6/1, %7 rows, %8)")
+                              "confidence=%5 (needs %6/1, %7 rows, %8) "
+                              "informative=%9 inliers=%10 robust=%11 "
+                              "thirds=%12/%13")
           .arg(chosen.anchor)
           .arg(chosen.verdict.rows)
           .arg(chosen.verdict.residual, 0, 'f', 2)
@@ -730,7 +885,12 @@ CanvasMatchResult matchFrameToCanvas(const QImage& frame,
           .arg(chosen.confidence, 0, 'f', 2)
           .arg(params.minRowMatchRatio, 0, 'f', 2)
           .arg(params.minConfidence, 0, 'f', 2)
-          .arg(params.maxResidual, 0, 'f', 1);
+          .arg(params.maxResidual, 0, 'f', 1)
+          .arg(chosen.verdict.informative)
+          .arg(chosen.verdict.informativeAgreement(), 0, 'f', 3)
+          .arg(chosen.verdict.robustResidual, 0, 'f', 2)
+          .arg(chosen.verdict.inlierThirds)
+          .arg(chosen.verdict.informativeThirds);
     };
 
     if (!chosen.placed) {
@@ -741,21 +901,23 @@ CanvasMatchResult matchFrameToCanvas(const QImage& frame,
                           .arg(minOverlap);
         return result;
     }
-    if (!(strong && (agreeEnough || chromeOnly))) {
+    if (!exactOk && !fuzzyOk) {
         result.status = CanvasMatchResult::CannotPlace;
         result.detail = describe();
         return result;
     }
 
+    const QString fuzzyText =
+      result.fuzzy ? QStringLiteral(" (hover-tolerant)") : QString();
     result.place = placeFrame(chosen.anchor, H, N, top, bottom);
     if (result.place.newRows() == 0) {
         result.status = CanvasMatchResult::NoChange;
-        result.detail = describe() +
+        result.detail = describe() + fuzzyText +
                         QStringLiteral(" (the frame is already in the picture)");
         return result;
     }
     result.status = CanvasMatchResult::Matched;
-    result.detail = describe() +
+    result.detail = describe() + fuzzyText +
                     QStringLiteral(" prepend=%1 append=%2")
                       .arg(result.place.prependRows)
                       .arg(result.place.appendRows);
@@ -1381,6 +1543,116 @@ int scrollMatcherSelfTest(QStringList* report)
                 .arg(viaView.place.appendRows)
                 .arg(viaOwned.anchor)
                 .arg(viaOwned.place.appendRows));
+    }
+
+    // 16. Hover highlight. A pointer resting over the region lets :hover repaint a
+    //     screen-fixed band in every grab, so the content scrolling underneath is
+    //     tinted in the frame while the earlier copy baked into the picture is not
+    //     (and the picture's own strip from the first frame stays tinted for good).
+    //     The overlap therefore disagrees on a minority of rows - on the first
+    //     step two bands, the current highlight and the stale one - while the rest
+    //     is still pixel-identical. The matcher has to place the frame through the
+    //     robust path instead of refusing the whole capture.
+    {
+        const QColor hover(40, 90, 180);
+        QImage picture =
+          tintedBand(page.copy(0, 1000, W, H), 216, 276, hover, 120);
+        int frameTop = 1000;
+        int badSteps = 0;
+        int fuzzySteps = 0;
+        QString firstProblem;
+        for (int step = 1; step <= 8; ++step) {
+            frameTop += 180;
+            const QImage frame =
+              tintedBand(page.copy(0, frameTop, W, H), 216, 276, hover, 120);
+            const CanvasMatchResult result =
+              matchFrameToCanvas(frame, buildSignature(picture, defaults.columns));
+            if (!result.matched() || result.anchor != step * 180 ||
+                result.place.appendRows != 180 || result.place.prependRows != 0) {
+                ++badSteps;
+                if (firstProblem.isEmpty()) {
+                    firstProblem = QStringLiteral("step %1: %2 (%3)")
+                                     .arg(step)
+                                     .arg(result.statusName(), result.detail);
+                }
+            } else if (result.fuzzy) {
+                ++fuzzySteps;
+            }
+            if (result.matched() && result.place.appendRows > 0) {
+                picture = appendRows(
+                  picture,
+                  frame.copy(0, frame.height() - result.place.appendRows,
+                             frame.width(), result.place.appendRows));
+            }
+        }
+        check(QStringLiteral("hover highlight band -> placed every step"),
+              badSteps == 0 && fuzzySteps > 0,
+              firstProblem.isEmpty()
+                ? QStringLiteral("8 steps, fuzzy=%1").arg(fuzzySteps)
+                : firstProblem);
+    }
+
+    // 16b. Heavier hover: the stale highlight already in the picture and the live
+    //      one together cover about a third of the first overlap. Still a bounded
+    //      minority of structured rows, so it must place.
+    {
+        const QColor hover(180, 70, 40);
+        QImage picture = tintedBand(page.copy(0, 1000, W, H), 210, 280, hover, 130);
+        const QImage frame =
+          tintedBand(page.copy(0, 1200, W, H), 210, 280, hover, 130);
+        const CanvasMatchResult result =
+          matchFrameToCanvas(frame, buildSignature(picture, defaults.columns));
+        check(QStringLiteral("hover covering ~1/3 of overlap -> placed"),
+              result.matched() && result.anchor == 200 &&
+                result.place.appendRows == 200,
+              result.detail);
+    }
+
+    // 16c. Bounded tolerance: replace half of the overlap's rows with unrelated
+    //      noise - a different page or a modal covering half the region is not
+    //      "hover noise" and must still be refused.
+    {
+        const QImage previous = page.copy(0, 1000, W, H);
+        const QImage next = page.copy(0, 1400, W, H); // overlap = frame rows 0..200
+        QImage corrupted = next.convertToFormat(QImage::Format_RGB32);
+        const QImage noise = makeNoise(W, 110, 77);
+        const int bytes = W * 4;
+        for (int y = 0; y < noise.height(); ++y) {
+            std::memcpy(corrupted.scanLine(y), noise.constScanLine(y), bytes);
+        }
+        const CanvasMatchResult result = place(previous, corrupted);
+        check(QStringLiteral("half the overlap replaced by noise -> refused"),
+              !result.matched(),
+              QStringLiteral("%1 (%2)").arg(result.statusName(), result.detail));
+    }
+
+    // 16d. A different page is not rescued by a hover tint either.
+    {
+        const QImage other = makePage(W, 3000, 20261216);
+        const QImage previous = page.copy(0, 1000, W, H);
+        const QImage stranger =
+          tintedBand(other.copy(0, 1300, W, H), 210, 270, QColor(40, 90, 180), 120);
+        const CanvasMatchResult result = place(previous, stranger);
+        check(QStringLiteral("hover-tinted different page -> refused"),
+              !result.matched(),
+              QStringLiteral("%1 (%2)").arg(result.statusName(), result.detail));
+    }
+
+    // 16e. Periodic texture is still ambiguous under a hover band: a run of
+    //      matching rows that repeats everywhere must not pass on the robust path.
+    {
+        const QImage tiled = makePage(W, 3000, 7, 0, 0, true);
+        const QImage previous =
+          tintedBand(tiled.copy(0, 1000, W, H), 200, 260, QColor(40, 90, 180), 120);
+        const QImage next =
+          tintedBand(tiled.copy(0, 1240, W, H), 200, 260, QColor(40, 90, 180), 120);
+        const CanvasMatchResult result = place(previous, next);
+        check(QStringLiteral("periodic texture with hover -> refused or exact"),
+              !result.matched() || (result.anchor % 120) == 0,
+              QStringLiteral("%1 anchor=%2 (%3)")
+                .arg(result.statusName())
+                .arg(result.anchor)
+                .arg(result.detail));
     }
 
     return failures;

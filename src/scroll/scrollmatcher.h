@@ -133,6 +133,38 @@ struct MatchParams
     // neatly it lines up the edges.
     qreal chromeResidualLimit{ 8.0 };
     qreal rowTolerance{ 10.0 };
+
+    // --- Hover-tolerant ("fuzzy") matching ---------------------------------
+    //
+    // A pointer resting over the region lets CSS :hover repaint whatever sits
+    // under it. The highlighted screen band therefore shows different content in
+    // every grab, and the strip of the picture baked from an earlier grab keeps
+    // its highlight for good. Comparing frame against picture then disagrees on a
+    // minority of rows - sometimes two bands (the current highlight and the stale
+    // one already in the picture) - while the rest is still pixel-identical.
+    //
+    // These rows are evidence too, just the other way round: a row is informative
+    // only if it has horizontal detail AND differs from its neighbours vertically
+    // (a blank line, or the interior of a solid block/photo-like band that looks
+    // the same for dozens of offsets, proves nothing about position). Fuzzy
+    // matching is judged only on informative rows. If at most `maxOutlierRatio` of
+    // them disagree, the rest agree within `rowTolerance` at an overwhelming share
+    // (`fuzzyMinInlierRatio`), their mean difference is tiny (`fuzzyResidualLimit`),
+    // they cover at least two thirds of the overlap, and the anchor still beats
+    // every runner-up by `minConfidence`, the frame is placed - "fuzzy" only in
+    // tolerating known hover noise, never in accepting a rough or ambiguous
+    // alignment.
+    qreal structureFloor{ 4.0 };
+    qreal verticalFloor{ 3.0 };
+    // When ranking candidate anchors an informative row's difference is capped
+    // here: a hovered band still costs something (so "matches half the rows by
+    // coincidence" never ties a true match), while one grossly repainted band is
+    // not allowed to outweigh every row that still agrees.
+    qreal outlierCap{ 30.0 };
+    qreal maxOutlierRatio{ 0.40 };
+    qreal fuzzyMinInlierRatio{ 0.58 };
+    qreal fuzzyResidualLimit{ 5.0 };
+    int minFuzzyRows{ 12 };
     // The best offset must beat the best *unrelated* offset by this factor. This is
     // what rejects repeated textures (rows of identical icons, tiled backgrounds),
     // where several offsets score equally well.
@@ -200,6 +232,14 @@ struct CanvasMatchResult
     qreal rowMatchRatio{ 0 };   // share of overlap rows that agree (see params)
     qreal contentResidual{ 0 }; // difference between the fixed edge runs, if any
     qreal confidence{ 0 };      // runner-up residual / winner residual
+    // Robust (hover-tolerant) evidence: computed on informative rows only (rows
+    // with horizontal detail and vertical variation). When `fuzzy` is true the
+    // frame passed through that path instead of the strict every-row gate; the
+    // strict numbers above are still reported for the log.
+    bool fuzzy{ false };
+    int informativeRows{ 0 };
+    qreal inlierRatio{ 0 };     // agreeing informative rows / informative rows
+    qreal robustResidual{ 0 };  // mean difference of the best (1 - outlier) rows
     // Edge runs of the winning offset: rows at the top of the frame that disagree
     // with everything, i.e. a bar that does not scroll. Reported so the caller can
     // stop them from being prepended again at every seam.

@@ -9,6 +9,7 @@
 #include "scroll/scrolltheme.h"
 
 #include <QApplication>
+#include <QCursor>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QEventLoop>
@@ -88,6 +89,22 @@ public:
         setAttribute(Qt::WA_OpaquePaintEvent);
     }
 
+    // Hover scenario: repaint the item sitting under the pointer with a highlight
+    // tint, the way a CSS :hover / list-row selection would. Only the left half is
+    // tinted: the decoder reads columns at 55/70/85%, while the matcher samples all
+    // the way across, so the test gets a real recoloured band without corrupting
+    // the colour code it proves the stitch with.
+    void setHoverEnabled(bool enabled)
+    {
+        m_hoverEnabled = enabled;
+        update();
+    }
+
+    // A 56 logical px card/row: big enough that the two stale/live highlight
+    // bands clear the strict every-row gate on the first step and the robust
+    // path is what keeps the capture going, small enough to stay a minority.
+    static constexpr int kHoverItemLogical = 56;
+
     void paintEvent(QPaintEvent* event) override
     {
         QPainter painter(this);
@@ -119,8 +136,21 @@ public:
                              Qt::AlignLeft | Qt::AlignTop,
                              text.trimmed());
         }
+        if (m_hoverEnabled) {
+            const QPoint local = mapFromGlobal(QCursor::pos());
+            if (rect().contains(local)) {
+                const int itemTop =
+                  (local.y() / kHoverItemLogical) * kHoverItemLogical;
+                painter.fillRect(
+                  QRect(0, itemTop, int(width() * 0.5), kHoverItemLogical),
+                  QColor(40, 120, 230, 150));
+            }
+        }
         painter.end();
     }
+
+private:
+    bool m_hoverEnabled{ false };
 };
 
 // ---------------------------------------------------------------------------
@@ -769,6 +799,125 @@ void runPlainScrolling(Harness& harness,
           QDir::tempPath() +
           QStringLiteral("/aishot-scroll-e2e-%1.png").arg(autoMode ? QStringLiteral("auto")
                                                                    : QStringLiteral("manual"));
+        outcome.image.save(file);
+        harness.note(QStringLiteral("saved %1").arg(file));
+    }
+    closeResultWindows();
+    rig.destroy();
+}
+
+// The pointer rests over the region while the page scrolls, so whatever item sits
+// under it is painted in its :hover state in every grab: the first grab bakes a
+// highlighted strip into the picture, every later grab highlights different
+// content, and the overlap disagrees on a minority of rows (two bands on the first
+// step). The capture has to keep placing frames through the robust path instead of
+// stopping with "对不上".
+void runHover(Harness& harness, const QRect& screen, qreal dpr)
+{
+    const QString tag = QStringLiteral("manual / hover highlight");
+    Rig rig = buildRig(screen, 2000, false, true);
+    CaptureRegion region;
+    QString error;
+    const QRect client =
+      QRect(rig.window->mapToGlobal(QPoint(0, 0)), rig.window->size())
+        .adjusted(2, 2, -2, -2);
+    if (!resolveRegion(client, &region, &error)) {
+        harness.check(tag + QStringLiteral(" region"), false, error);
+        rig.destroy();
+        return;
+    }
+    reportRegion(harness, region);
+    const QPoint savedCursor = QCursor::pos();
+    QCursor::setPos(region.logical.center());
+    rig.page->setHoverEnabled(true);
+    // A real page re-hovers whatever scrolls under the pointer, repainting the
+    // old and the new hovered item. QScrollArea only repaints the newly exposed
+    // strip on scroll, which would leave the first highlight scrolling away with
+    // the content; force a repaint so the fixture behaves like a browser.
+    QObject::connect(rig.area->verticalScrollBar(), &QScrollBar::valueChanged,
+                     rig.page, [page = rig.page](int) { page->update(); });
+    QApplication::processEvents();
+    settle(400);
+    const quintptr onTop = scrollTargetAt(region, false);
+    const quintptr ours = static_cast<quintptr>(rig.window->winId());
+    if (onTop != ours) {
+        QCursor::setPos(savedCursor);
+        rig.page->setHoverEnabled(false);
+        harness.check(tag + QStringLiteral(" target is on screen"), false,
+                      QStringLiteral("the region is covered by another window "
+                                     "(hwnd %1, ours %2)")
+                        .arg(onTop)
+                        .arg(ours));
+        rig.destroy();
+        return;
+    }
+
+    ScrollSession::Startup startup;
+    startup.logicalRect = region.logical;
+    startup.firstFrame = grabRegion(region);
+    startup.origin = QStringLiteral("e2e");
+    ScrollSession* session = ScrollSession::start(startup);
+    if (session == nullptr) {
+        QCursor::setPos(savedCursor);
+        rig.page->setHoverEnabled(false);
+        harness.check(tag + QStringLiteral(" start"), false,
+                      QStringLiteral("session refused the region"));
+        rig.destroy();
+        return;
+    }
+    const quintptr target = scrollTargetAt(region, false);
+    ScrollTrace trace;
+    ScrollWatcher watcher(rig.area, &trace);
+    const Outcome outcome =
+      driveSession(session, false, target, 90000, 700, 3, 8);
+    watcher.stop();
+    QCursor::setPos(savedCursor);
+    rig.page->setHoverEnabled(false);
+    harness.note(QStringLiteral("target scrolled: %1").arg(trace.describe()));
+    const int bandPixels = qRound(kBandLogical * dpr);
+    const StitchReport report = analyse(outcome.image, bandPixels, maxBandOf(rig));
+    const QString noticeText = outcome.notices.join(QStringLiteral(" | "));
+
+    harness.check(tag + QStringLiteral(" finished"), outcome.finished,
+                  QStringLiteral("rows=%1").arg(outcome.rows));
+    harness.check(tag + QStringLiteral(" hover did not stop the capture"),
+                  !noticeText.contains(QStringLiteral("对不上")),
+                  noticeText.isEmpty() ? QStringLiteral("no notices") : noticeText);
+    harness.check(tag + QStringLiteral(" width is region width"),
+                  !outcome.image.isNull() &&
+                    outcome.image.width() == region.physical.width(),
+                  QStringLiteral("%1 vs %2")
+                    .arg(outcome.image.width())
+                    .arg(region.physical.width()));
+    harness.check(tag + QStringLiteral(" grew well past one screen"),
+                  !outcome.image.isNull() &&
+                    outcome.image.height() > region.physical.height() + 600,
+                  QStringLiteral("%1 rows, viewport %2")
+                    .arg(outcome.image.height())
+                    .arg(region.physical.height()));
+    harness.check(tag + QStringLiteral(" band order strictly increasing"),
+                  report.orderOk && report.repeats <= 2,
+                  QStringLiteral("bands=%1 repeats=%2 %3")
+                    .arg(report.bands)
+                    .arg(report.repeats)
+                    .arg(report.detail));
+    harness.check(tag + QStringLiteral(" every band one band tall"),
+                  report.lengthOk,
+                  QStringLiteral("band=%1px worstDeviation=%2")
+                    .arg(bandPixels)
+                    .arg(report.worstDeviation));
+    const int covered = report.lastBand - report.firstBand + 1;
+    harness.check(tag + QStringLiteral(" covered most of the page"),
+                  report.bands > 0 && covered >= 120,
+                  QStringLiteral("bands %1..%2 (%3 of %4)")
+                    .arg(report.firstBand)
+                    .arg(report.lastBand)
+                    .arg(covered)
+                    .arg(rig.contentHeight / kBandLogical));
+    reportOutcome(harness, outcome);
+    if (outcome.finished && !outcome.image.isNull()) {
+        const QString file =
+          QDir::tempPath() + QStringLiteral("/aishot-scroll-e2e-hover.png");
         outcome.image.save(file);
         harness.note(QStringLiteral("saved %1").arg(file));
     }
@@ -1514,6 +1663,9 @@ int runScrollE2E()
     }
     if (wanted("sticky")) {
         runStickyBar(harness, screen->geometry(), dpr);
+    }
+    if (wanted("hover")) {
+        runHover(harness, screen->geometry(), dpr);
     }
     if (wanted("topbar")) {
         runStickyTopBar(harness, screen->geometry(), dpr);
