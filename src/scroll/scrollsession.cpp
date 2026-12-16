@@ -882,7 +882,9 @@ void ScrollSession::onPreviewTick()
     if (m_window == nullptr || m_canvas == nullptr) {
         return;
     }
-    m_window->setPreview(m_canvas->view(), m_canvas->rows());
+    // Bars are tiny images kept aside; passing them along costs nothing and the
+    // window scales them into the thumbnail without copying the canvas.
+    m_window->setPreview(m_canvas->view(), m_canvas->rows(), m_topBar, m_bottomBar);
 }
 
 void ScrollSession::requestFinish()

@@ -141,6 +141,7 @@ void ScrollWindow::buildUi()
     auto* previewLayout = new QVBoxLayout(previewFrame);
     previewLayout->setContentsMargins(6, 6, 6, 6);
     m_preview = new QLabel(previewFrame);
+    m_preview->setObjectName(QStringLiteral("scrollPreview"));
     m_preview->setAlignment(Qt::AlignCenter);
     // Fixed, so the pixmap inside is centred instead of dragging the bar around while
     // the picture grows.
@@ -323,36 +324,79 @@ void ScrollWindow::refreshButtons()
     m_cancelButton->setEnabled(!done);
 }
 
-void ScrollWindow::setPreview(const QImage& longImage, int totalRows)
+void ScrollWindow::setPreview(const QImage& content,
+                              int totalRows,
+                              const QImage& topBar,
+                              const QImage& bottomBar)
 {
     if (m_preview == nullptr) {
         return;
     }
-    if (longImage.isNull()) {
+    if (content.isNull()) {
         m_preview->clear();
         m_previewCaption->setText(tr("尚无内容"));
         return;
     }
     // The *whole* picture, scaled to fit the box - not the last screenful cropped out
-    // of it. A crop always looks the same, so the preview said nothing about how far
-    // the capture had gone; fitted, a short shot fills the box and a 20,000 row one
-    // becomes a thin strip while the box keeps its height. That is the growth curve,
-    // at a glance, for the price of one nearest-neighbour resample of the output.
+    // of it. The scrolling canvas stays untouched: the fixed top/bottom bars (kept
+    // aside by the session from one grab) are scaled into the same tiny thumbnail at
+    // their proportional heights, so the preview shows the same "window with a
+    // taller middle" as the finished result without copying or cropping the canvas
+    // on every refresh. Cost is one nearest-neighbour resample of the output plus
+    // two tiny bar strips.
+    const int topH = topBar.isNull() ? 0 : topBar.height();
+    const int bottomH = bottomBar.isNull() ? 0 : bottomBar.height();
+    const int contentH = content.height();
+    const int fullHeight = contentH + topH + bottomH;
     const QSize box(kPreviewWidth - 12, kPreviewBoxHeight - 12);
-    const QSize target = fittedSize(longImage.size(), box);
-    const QImage shown =
-      longImage.scaled(target, Qt::IgnoreAspectRatio, Qt::FastTransformation);
+    const QSize target = fittedSize(QSize(content.width(), qMax(1, fullHeight)), box);
+    if (target.isEmpty()) {
+        m_preview->clear();
+        return;
+    }
+    const int targetW = target.width();
+    const int targetH = target.height();
+    auto mapY = [&](int sourceY) {
+        return qBound(0, int(qint64(sourceY) * targetH / qMax(1, fullHeight)),
+                      targetH);
+    };
+    const int topRows = mapY(topH);
+    const int contentRows = mapY(topH + contentH) - topRows;
+    const int bottomRows = targetH - mapY(topH + contentH);
+
+    QImage shown(target, QImage::Format_RGB32);
+    shown.fill(palette().color(QPalette::Window));
+    {
+        QPainter painter(&shown);
+        int y = 0;
+        auto blit = [&](const QImage& strip, int rows) {
+            if (strip.isNull() || rows <= 0) {
+                return;
+            }
+            const QImage scaled =
+              strip.scaled(targetW, rows, Qt::IgnoreAspectRatio,
+                           Qt::FastTransformation);
+            if (!scaled.isNull()) {
+                painter.drawImage(0, y, scaled);
+                y += scaled.height();
+            }
+        };
+        blit(topBar, topRows);
+        blit(content, contentRows);
+        blit(bottomBar, bottomRows);
+    }
     m_preview->setPixmap(QPixmap::fromImage(shown));
 
-    const qreal width = qMax(1, longImage.width());
-    const qreal height = qMax(1, longImage.height());
+    const int displayRows = fullHeight > 0 ? fullHeight : totalRows;
+    const qreal width = qMax(1, content.width());
+    const qreal height = qMax(1, displayRows);
     const QString shape = height >= width
                             ? tr("高:宽 1:%1").arg(height / width, 0, 'f', 1)
                             : tr("宽:高 1:%1").arg(width / height, 0, 'f', 1);
     m_previewCaption->setText(tr("已拼接 %1 行 · %2 × %3 px · %4")
-                                .arg(totalRows)
-                                .arg(longImage.width())
-                                .arg(totalRows)
+                                .arg(displayRows)
+                                .arg(content.width())
+                                .arg(displayRows)
                                 .arg(shape));
 }
 

@@ -629,7 +629,11 @@ static int runScrollUiTest()
                                    .arg(y / 46));
             }
         }
-        bar.setPreview(content, content.height());
+        QImage topBar(420, 40, QImage::Format_RGB32);
+        topBar.fill(QColor(0, 127, 224));
+        QImage bottomBar(420, 48, QImage::Format_RGB32);
+        bottomBar.fill(QColor(220, 40, 40));
+        bar.setPreview(content, content.height(), topBar, bottomBar);
         bar.show();
         QApplication::processEvents();
         const QPixmap barShot = bar.grab();
@@ -647,6 +651,25 @@ static int runScrollUiTest()
                 .arg(preview != nullptr ? preview->width() : -1)
                 .arg(preview != nullptr ? preview->height() : -1)
                 .arg(barFile));
+        auto* thumb = bar.findChild<QLabel*>(QStringLiteral("scrollPreview"));
+        const QImage thumbImage = thumb != nullptr ? thumb->pixmap().toImage() : QImage();
+        const QColor topPixel = !thumbImage.isNull()
+                                  ? thumbImage.pixelColor(thumbImage.width() / 2, 0)
+                                  : QColor();
+        const QColor bottomPixel =
+          !thumbImage.isNull()
+            ? thumbImage.pixelColor(thumbImage.width() / 2, thumbImage.height() - 1)
+            : QColor();
+        check(QStringLiteral("preview includes the fixed top and bottom bars once"),
+              !thumbImage.isNull() &&
+                qAbs(topPixel.red() - 0) <= 8 && qAbs(topPixel.green() - 127) <= 8 &&
+                qAbs(topPixel.blue() - 224) <= 8 &&
+                qAbs(bottomPixel.red() - 220) <= 8 &&
+                qAbs(bottomPixel.green() - 40) <= 8 &&
+                qAbs(bottomPixel.blue() - 40) <= 8,
+              QStringLiteral("thumb %1x%2 top=%3 bottom=%4")
+                .arg(thumbImage.width()).arg(thumbImage.height())
+                .arg(topPixel.name(), bottomPixel.name()));
         bar.close();
 
         QImage result(596, 2600, QImage::Format_RGB32);

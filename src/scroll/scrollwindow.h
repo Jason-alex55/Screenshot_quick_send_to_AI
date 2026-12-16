@@ -33,7 +33,15 @@ public:
     explicit ScrollWindow(const CaptureRegion& region, QWidget* parent = nullptr);
 
     void setStatus(const QString& text);
-    void setPreview(const QImage& longImage, int totalRows);
+    // `content` is the scrolling area only; topBar / bottomBar are the fixed
+    // bars kept aside by the session and are drawn once at the ends of the
+    // preview thumbnail. No full-size composition is done here - only the tiny
+    // scaled strips are combined, so the preview follows the final picture's
+    // aspect without cropping/copying the canvas.
+    void setPreview(const QImage& content,
+                    int totalRows,
+                    const QImage& topBar = QImage(),
+                    const QImage& bottomBar = QImage());
     void setState(ScrollSession::State state, ScrollSession::Mode mode);
     // Reflected into the spin boxes without emitting bandsChanged.
     void setIgnoreBands(int top, int bottom);
