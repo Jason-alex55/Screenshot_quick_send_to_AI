@@ -57,10 +57,11 @@ WebView2 不会替你补 `WasShown` 这一步，必须自己发 CDP `Page.bringT
 | `createController()` | `put_IsVisible(TRUE)` 全文件**只出现这一次** | 任何地方再调 `put_IsVisible(...)` | 白屏，CDP 永久无响应 |
 | `hideEvent()` | **只写日志**，不碰 controller | 加 `put_IsVisible(FALSE)` | 切一次标签就白屏 |
 | `showEvent()` | 只 `NotifyParentWindowPositionChanged()` + `resizeController()` | 加 `put_IsVisible(TRUE)`（无意义且危险）、加 `Reload`/`Navigate` | 白屏 / 对话被清空 |
-| `injectFile()` | ① `activatePage()` ② 若距上次 restoreSurface < 400ms 则等剩余时间 ③ `findAndInject()` | 去掉 `activatePage()`、去掉 400ms 等待 | 后台标签注入挂起 / 刚重开时注入丢失 |
-| `findAndInject()` | 每次尝试 `++m_injectTicket` + 1200ms 看门狗；回调校验 ticket | 去掉看门狗、去掉 ticket 校验 | 失败时静默无日志；旧回调污染新状态 |
-| `setFileInputFiles()` | 3s 超时**只告警 + emit error**，不重试 | 加自动重试 | 豆包上传**两张**重复图 |
-| `setFileInputFiles()` | **不手动 dispatch change** | 加 `dispatchEvent(new Event('change'))` | 同上，重复上传 |
+| `injectFile()` | ① `activatePage()` ② 若距上次 restoreSurface < 400ms 则等剩余时间 ③ `beginImageInjection()`（内置站点先走 CDP 文件输入；自定义站点失败后依次 JS 文件输入 / 合成粘贴拖放 / 剪贴板图片 Ctrl+V / 上传按钮拦截文件选择框） | 去掉 `activatePage()`、去掉 400ms 等待；在回退链里 `hide()` / `Navigate` / `Reload` | 后台标签注入挂起 / 刚重开时注入丢失 / 白屏或清空对话 |
+| `startCdpInputLookup()` | 每次尝试 `++m_injectTicket` + 1200ms 看门狗；回调校验 ticket；耗尽后进回退链 | 去掉看门狗、去掉 ticket 校验 | 失败时静默无日志；旧回调污染新状态 |
+| `runImageStep()` / 回退链 | 每次 `injectFile` 递增 `m_injectRun`，所有异步步骤校验 run + 单次完成锁；任一步成功即停，不重复上传 | 去掉 run 校验/完成锁、或成功后继续尝试下一步 | 旧截图回调注入新页面 / 同一张图上传两次 |
+| `sendSetFileInputFiles()` | 3s 超时或 CDP 错误 → 告警并进入下一步；**不重试同一次 setFileInputFiles** | 对同一次 `DOM.setFileInputFiles` 自动重试 | 豆包上传**两张**重复图 |
+| `sendSetFileInputFiles()` | **不手动 dispatch change**（JS 文件输入回退才派发一次 change） | 在 CDP 路径加 `dispatchEvent(new Event('change'))` | 同上，重复上传 |
 | `restoreSurface()` | 顺序固定：`NotifyParentWindowPositionChanged` → `resizeController` → `activatePage` → `forceRepaint` | 调换顺序（尤其先 visible 后 bounds） | 恢复后白屏 |
 | `notifyHostMoved()` | `NotifyParentWindowPositionChanged()` | 删掉或忘记调用 | 移到屏幕外再回来，surface 位置错，白屏 |
 | — | **本类没有 hide / suspend / resume 方法** | 新增这类方法 | 迟早被误用，重回白屏 |

@@ -2,6 +2,8 @@ target_sources(
   flameshot
   PRIVATE
   ailogging.h
+  aiproviders.h
+  aiproviders.cpp
   aisession.h
   aisession.cpp
   aiconversationwindow.h

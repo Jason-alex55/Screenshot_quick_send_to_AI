@@ -14,10 +14,11 @@
 
 ```cpp
 struct WebProvider {
-    QString id;              // 稳定键，如 "deepseek"、"doubao"
-    QString name;            // 标签名，如 "DeepSeek"、"豆包"
-    QString url;             // 官方聊天页
+    QString id;              // 稳定键："deepseek"、"doubao"、"custom-<hex>"
+    QString name;            // 标签名，如 "DeepSeek"、"豆包"、自定义名称
+    QString url;             // 聊天页地址
     QString userDataFolder;  // 隔离的 WebView2 数据目录
+    bool custom{false};      // 用户新增的自定义网站（可移除、使用多路注入回退）
 };
 ```
 
@@ -25,9 +26,12 @@ struct WebProvider {
 
 | 方法 | 说明 |
 |---|---|
-| `registerWebProvider(WebProvider)` | 注册一个 Web 服务商（创建其标签页，可重复调用） |
-| `openWebProvider(providerId)` | **主链路入口**：首次创建 WebView2 并导航；已加载则只复用、绝不重新导航（保留对话历史） |
-| `reopenWebProvider(providerId)` | 销毁重建并导航，**仅供用户主动点 Refresh**；自动路径禁止调用 |
+| `registerWebProvider(WebProvider)` | 注册一个 Web 服务商（创建其标签页，可重复调用；内置与自定义站点都走这里） |
+| `webProviderIds()` / `hasWebProvider(id)` | 当前已注册服务商 tab 列表 / 判断是否存在（`AiSession::reloadProviders()` 增删对比用） |
+| `updateWebProviderName(id, name)` | 更新自定义站点显示名（不重建 WebView2） |
+| `removeWebProvider(id)` | 仅允许移除 `custom` 站点：摘掉标签、同步销毁 `WebView2Host`、清掉隔离 profile，不触发切标签重发 |
+| `openWebProvider(providerId)` | **主链路入口**：首次创建 WebView2 并导航（先切到该标签并显示窗口，确保 host 生于可见页面；`loaded` 等 `navigationCompleted` 才置真）；已加载则只复用、绝不重新导航（保留对话历史） |
+| `reopenWebProvider(providerId)` | 销毁重建并导航，**仅供用户主动点 Refresh**；自动路径禁止调用。重建后 `loaded=false`，等导航完成再注入 |
 | `ensureWebProviderLoaded(providerId)` | 已加载则只切到该标签，未加载则完整打开 |
 | `injectWebFile(filePath)` | 把文件注入**当前**服务商的 file input（CDP） |
 | `injectWebFileTo(providerId, filePath)` | 注入指定服务商（直接发 CDP） |

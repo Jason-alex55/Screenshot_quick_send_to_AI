@@ -28,7 +28,7 @@ AIShot 只有**一种** AI 传输方式：**Web 模式**。截图通过 CDP 注�
 | [INVARIANTS.md](INVARIANTS.md) | —（跨文件硬约束） | **不可破坏契约**：白屏根因、逐条禁令、改动前检查清单、冒烟验证 |
 | [ESC-HANDLING.md](ESC-HANDLING.md) | `src/widgets/capture/capturewidget.h` | **Esc 退出契约实现说明**（全局钩子 + 取消信号 + 分流） |
 | [LOCALIZATION.md](LOCALIZATION.md) | —（跨目录约定） | **界面汉化说明**：三套文案来源、运行时加载条件、新增 `tr()` 文案的流程 |
-| [aisession.md](aisession.md) | `src/ai/aisession.h` | 截图→发送的流水线：落盘、去重、注入时机、临时文件生命周期、窗口所有权 |
+| [aisession.md](aisession.md) | `src/ai/aisession.h`、`src/ai/aiproviders.h` | 截图→发送的流水线 + 内置/自定义站点注册与配置解析 |
 | [webview2host.md](webview2host.md) | `src/ai/webview2host.h` | WebView2 控件封装（含 CDP 注入） |
 | [aiconversationwindow.md](aiconversationwindow.md) | `src/ai/aiconversationwindow.h` | 对话窗（每站点一标签 + 浏览标签 + 贴顶/缩放/离屏驻留） |
 | [aisearchtool.md](aisearchtool.md) | `src/tools/aisearch/aisearchtool.h` | 截图工具栏"AI 搜"按钮 |
@@ -74,8 +74,12 @@ AIShot 只有**一种** AI 传输方式：**Web 模式**。截图通过 CDP 注�
    `webFileInjected` / `webProviderSwitched` / `pinToggled` 四个信号。
    前三个由 `AiSession` 接，`pinToggled` 留在 `Flameshot`（它要关截图浮层）。
 4. **配置走 ConfigHandler**：AI 相关键是 `General/defaultAiProvider`、
-   `General/aiScreenshotPrompt`、`General/preloadAiWeb`、
-   `General/trimInactiveWebMemory`。
+   `General/customAiProviders`（JSON 数组：`[{id,name,url}]`，由设置页增删）、
+   `General/aiScreenshotPrompt`、`General/autoSendAiScreenshot`、
+   `General/preloadAiWeb`、`General/trimInactiveWebMemory`。
+   站点描述/URL 校验与自定义 JSON 解析在 `src/ai/aiproviders.{h,cpp}`；
+   设置页 `AiConfigWidget` 负责增删自定义网站并调用
+   `Flameshot::reloadAiProviders()` / `setDefaultAiProvider()` 热更新窗口。
 
 ## 五、关键约定（跨接口）
 

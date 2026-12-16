@@ -41,6 +41,11 @@ public:
     // page while it sits offscreen. Idempotent.
     void init();
 
+    // Re-applies General/defaultAiProvider + General/customAiProviders to the
+    // live window: newly added sites appear as tabs, removed ones are dropped,
+    // and the default send target is kept valid. Called after Settings edits.
+    void reloadProviders();
+
     // Destroys the window while QApplication is still alive, so WebView2 can
     // close its controller and release the per-provider user data folder.
     // Idempotent.

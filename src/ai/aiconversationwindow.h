@@ -25,10 +25,11 @@ class WebView2Host;
 // cookies are never shared.
 struct WebProvider
 {
-    QString id;              // stable key, e.g. "deepseek", "doubao"
+    QString id;              // stable key, e.g. "deepseek", "doubao", "custom-..."
     QString name;            // tab label, e.g. "DeepSeek", "豆包"
     QString url;             // official chat page
     QString userDataFolder;  // isolated WebView2 profile directory
+    bool custom{ false };    // user-added website (not a built-in provider)
 };
 
 // Always-on-top conversation window. One tab per web provider (DeepSeek,
@@ -102,6 +103,14 @@ public:
 
     // Register a web provider (creates its tab). Safe to call repeatedly.
     void registerWebProvider(const WebProvider& provider);
+
+    // Ids of every registered provider tab (built-in and custom).
+    QStringList webProviderIds() const;
+    bool hasWebProvider(const QString& providerId) const;
+    // Removes a custom provider tab and its isolated profile. Built-in tabs
+    // are never removable. Used when Settings deletes a custom AI website.
+    void removeWebProvider(const QString& providerId);
+    void updateWebProviderName(const QString& providerId, const QString& name);
 
     // Open `providerId`: create + navigate only on first use, otherwise just
     // reuse the existing page so its conversation history is preserved.

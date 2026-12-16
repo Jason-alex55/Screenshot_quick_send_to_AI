@@ -3,6 +3,7 @@
 
 #include "aisession.h"
 
+#include "ai/aiproviders.h"
 #include "ai/aiconversationwindow.h"
 #include "ai/ailogging.h"
 #include "utils/confighandler.h"
@@ -15,6 +16,7 @@
 #include <QTimer>
 #include <QUuid>
 #include <QtGlobal>
+#include <algorithm>
 
 namespace {
 // How long an injected screenshot stays on disk after CDP attached it. The
@@ -57,28 +59,6 @@ void AiSession::init()
     // (one environment per folder is a WebView2 rule).
     QDir(base + QStringLiteral("/webview/tabs")).removeRecursively();
 
-    const WebProvider deepSeekProvider = {
-        QStringLiteral("deepseek"),
-        QStringLiteral("DeepSeek"),
-        QStringLiteral("https://chat.deepseek.com"),
-        base + QStringLiteral("/webview/deepseek")
-    };
-    const WebProvider doubaoProvider = { QStringLiteral("doubao"),
-                                         QStringLiteral("豆包"),
-                                         QStringLiteral("https://www.doubao.com/chat/"),
-                                         base + QStringLiteral("/webview/doubao") };
-
-    const bool doubaoFirst = ConfigHandler().defaultAiProvider() ==
-                             QStringLiteral("doubao");
-    m_window->registerWebProvider(doubaoFirst ? doubaoProvider
-                                              : deepSeekProvider);
-    m_window->registerWebProvider(doubaoFirst ? deepSeekProvider
-                                              : doubaoProvider);
-    // The tab order was just built, so the default target is overridden rather
-    // than re-moved: moving a tab at runtime hides a WebView2 host.
-    m_window->setDefaultWebProvider(doubaoFirst ? QStringLiteral("doubao")
-                                                : QStringLiteral("deepseek"));
-
     connect(m_window.get(),
             &AiConversationWindow::webNavigationCompleted,
             this,
@@ -92,6 +72,11 @@ void AiSession::init()
             this,
             &AiSession::onFileInjected);
 
+    // Built-ins + custom sites from Settings; the resolved default is
+    // registered first so it owns the leftmost tab. Tabs are never reordered
+    // at runtime because that hides a WebView2 host.
+    reloadProviders();
+
     // Warm the default provider while the process sits in the tray. Creating
     // the WebView2 environment and loading a chat page takes seconds, and the
     // first screenshot used to pay for all of it. Delayed so the tray icon,
@@ -102,6 +87,78 @@ void AiSession::init()
 
     cleanupStaleTempFiles();
 }
+
+void AiSession::reloadProviders()
+{
+    if (!m_window) {
+        return;
+    }
+    const QString base =
+      QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
+    const QVector<AiProviderSpec> specs = ai::allProviders();
+
+    QStringList desiredIds;
+    for (const AiProviderSpec& spec : specs) {
+        desiredIds.append(spec.id);
+    }
+
+    // A custom provider removed in Settings loses its tab and profile. A
+    // removed provider must not keep receiving screenshots.
+    const QStringList currentIds = m_window->webProviderIds();
+    for (const QString& id : currentIds) {
+        if (!desiredIds.contains(id)) {
+            m_window->removeWebProvider(id);
+            m_sentProviders.remove(id);
+            AiLog::info(QStringLiteral("provider removed: %1").arg(id));
+        }
+    }
+
+    QString defaultId = ConfigHandler().defaultAiProvider();
+    if (!desiredIds.contains(defaultId)) {
+        defaultId = desiredIds.contains(QStringLiteral("doubao"))
+                      ? QStringLiteral("doubao")
+                      : (desiredIds.isEmpty() ? QString() : desiredIds.constFirst());
+        if (!defaultId.isEmpty()) {
+            ConfigHandler().setDefaultAiProvider(defaultId);
+        }
+        AiLog::warn(QStringLiteral("default AI provider missing, fell back to %1")
+                      .arg(defaultId));
+    }
+
+    // On startup the default provider is registered first: the leftmost tab is
+    // the default send target. Runtime additions append at the end (never
+    // reorder live WebView2 hosts) and select the default via the override.
+    QVector<AiProviderSpec> order = specs;
+    if (m_window->webProviderIds().isEmpty()) {
+        std::stable_sort(order.begin(),
+                         order.end(),
+                         [&defaultId](const AiProviderSpec& a,
+                                      const AiProviderSpec& b) {
+                             return a.id == defaultId && b.id != defaultId;
+                         });
+    }
+
+    for (const AiProviderSpec& spec : order) {
+        if (!m_window->hasWebProvider(spec.id)) {
+            WebProvider provider;
+            provider.id = spec.id;
+            provider.name = spec.name;
+            provider.url = spec.url;
+            provider.userDataFolder =
+              base + QStringLiteral("/webview/") + spec.id;
+            provider.custom = !spec.builtIn;
+            m_window->registerWebProvider(provider);
+            AiLog::info(QStringLiteral("provider registered: %1 (%2)")
+                          .arg(spec.id, AiLog::safeUrl(spec.url)));
+        } else {
+            m_window->updateWebProviderName(spec.id, spec.name);
+        }
+    }
+    if (!defaultId.isEmpty()) {
+        m_window->setDefaultWebProvider(defaultId);
+    }
+}
+
 
 void AiSession::release()
 {

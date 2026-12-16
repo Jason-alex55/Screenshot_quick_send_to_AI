@@ -4,7 +4,9 @@
 #pragma once
 
 #include <QDialog>
+#include <QList>
 
+class QButtonGroup;
 class QCheckBox;
 class QLabel;
 class QMovie;
@@ -27,7 +29,7 @@ class WelcomeWizard : public QDialog
 public:
     explicit WelcomeWizard(QWidget* parent = nullptr);
 
-    // "deepseek" or "doubao" - the service picked on page 2.
+    // Provider id picked on page 3 (a built-in or a custom AI website).
     QString selectedProviderId() const;
     QString selectedProviderName() const;
 
@@ -65,8 +67,8 @@ private:
     QMovie* m_tutorialMovie = nullptr;
     QMovie* m_ropeMovie = nullptr;
     QCheckBox* m_ropeCheck = nullptr;
-    QRadioButton* m_deepSeekRadio = nullptr;
-    QRadioButton* m_doubaoRadio = nullptr;
+    QButtonGroup* m_providerGroup = nullptr;
+    QList<QRadioButton*> m_providerRadios;
     QLabel* m_hotkeyValue = nullptr;
     QLabel* m_signInHint = nullptr;
     QPushButton* m_signInButton = nullptr;

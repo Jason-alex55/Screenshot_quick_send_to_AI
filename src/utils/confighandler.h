@@ -121,6 +121,9 @@ public:
     // Optional question/instruction typed into the chat box together with the
     // screenshot ("prompt"). Empty = send the image on its own.
     CONFIG_GETTER_SETTER(aiScreenshotPrompt, setAiScreenshotPrompt, QString)
+    // JSON array of user-added AI websites:
+    // [{"id":"custom-ab12cd34ef","name":"...","url":"https://..."}].
+    CONFIG_GETTER_SETTER(customAiProviders, setCustomAiProviders, QString)
     // Local OCR and in-place translation (see confighandler.cpp for the defaults).
     CONFIG_GETTER_SETTER(translateAutoAfterCapture, setTranslateAutoAfterCapture, bool)
     CONFIG_GETTER_SETTER(translatePreloadOcr, setTranslatePreloadOcr, bool)

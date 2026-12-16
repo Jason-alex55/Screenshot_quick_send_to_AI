@@ -44,6 +44,8 @@
 #include <QVBoxLayout>
 #include <QWindow>
 
+#include <memory>
+
 namespace {
 constexpr auto kGeometryKey = "conversationWindow/geometry";
 constexpr auto kSizeKey = "conversationWindow/size";
@@ -636,6 +638,65 @@ void AiConversationWindow::registerWebProvider(const WebProvider& provider)
     updateTabIcon(tab); // built-in badge until the page reports its favicon
 }
 
+QStringList AiConversationWindow::webProviderIds() const
+{
+    return m_webTabs.keys();
+}
+
+bool AiConversationWindow::hasWebProvider(const QString& providerId) const
+{
+    return m_webTabs.contains(providerId);
+}
+
+void AiConversationWindow::updateWebProviderName(const QString& providerId,
+                                                 const QString& name)
+{
+    WebTab* tab = webTabForProvider(providerId);
+    if (!tab || name.isEmpty() || tab->provider.name == name) {
+        return;
+    }
+    tab->provider.name = name;
+    const int index = m_tabs->indexOf(tab->widget);
+    if (index >= 0) {
+        m_tabs->setTabText(index, name);
+        updateTabIcon(tab);
+    }
+}
+
+void AiConversationWindow::removeWebProvider(const QString& providerId)
+{
+    WebTab* tab = webTabForProvider(providerId);
+    if (!tab || !tab->provider.custom) {
+        return; // built-in providers are permanent
+    }
+    AiLog::info(QStringLiteral("removeWebProvider: %1").arg(providerId));
+    const QString folder = tab->provider.userDataFolder;
+    const int index = m_tabs->indexOf(tab->widget);
+    if (index >= 0) {
+        // Removing a tab changes the current widget if it was selected; treat
+        // that as a programmatic switch so no re-send is triggered.
+        m_programmaticSwitch = true;
+        m_tabs->removeTab(index);
+        m_programmaticSwitch = false;
+    }
+    if (tab->webView) {
+        tab->widget->layout()->removeWidget(tab->webView);
+        delete tab->webView; // synchronous: releases its user data folder
+        tab->webView = nullptr;
+    }
+    m_webTabs.remove(providerId);
+    if (m_defaultProviderOverride == providerId) {
+        m_defaultProviderOverride.clear();
+    }
+    tab->widget->deleteLater();
+    delete tab;
+    if (!folder.isEmpty()) {
+        QDir(folder).removeRecursively(); // best effort
+    }
+    applyMemoryTargets();
+    updateSpinnerTimer();
+}
+
 void AiConversationWindow::rebuildWebView(const QString& providerId)
 {
     rebuildWebView(webTabForProvider(providerId));
@@ -653,6 +714,10 @@ void AiConversationWindow::rebuildWebView(WebTab* tab)
         tab->webView = nullptr;
     }
     tab->favicon = QPixmap(); // the new page reports its own icon
+    // A freshly (re)built host is not "loaded" until its navigation finishes;
+    // a screenshot sent meanwhile waits for navigationCompleted and injects
+    // from there instead of firing CDP into about:blank.
+    tab->loaded = false;
 
     tab->webView = new WebView2Host(tab->provider.userDataFolder, tab->widget);
     static_cast<QVBoxLayout*>(tab->widget->layout())->addWidget(tab->webView, 1);
@@ -743,25 +808,50 @@ void AiConversationWindow::attachWebViewSignals(WebTab* tab)
                 }
                 // The question that travels with the screenshot. Typed a beat
                 // after the injection so the site has finished attaching the
-                // image and stopped re-rendering the composer.
+                // image and stopped re-rendering the composer. Wait for the
+                // prompt ladder to finish (typed or verified failed) before
+                // auto-send: a custom site can take a few fallback attempts.
                 const QString prompt = ConfigHandler().aiScreenshotPrompt();
-                if (!prompt.isEmpty()) {
-                    QTimer::singleShot(250, host, [host, prompt]() {
-                        if (!host.isNull()) {
-                            host->insertPrompt(prompt);
-                        }
-                    });
-                }
-                // "Send it for me" mode: the page's own Send control is
-                // pressed once the image has settled. Failures do nothing -
-                // the screenshot is still sitting in the composer, which is
-                // exactly the old manual behaviour.
-                if (!ConfigHandler().autoSendAiScreenshot()) {
+                if (prompt.isEmpty()) {
+                    if (ConfigHandler().autoSendAiScreenshot()) {
+                        QTimer::singleShot(700, host, [host]() {
+                            if (!host.isNull()) {
+                                host->autoSend();
+                            }
+                        });
+                    }
                     return;
                 }
-                QTimer::singleShot(700, host, [host]() {
+                auto fired = std::make_shared<bool>(false);
+                auto sendOnce = [host, fired]() {
+                    if (*fired) {
+                        return;
+                    }
+                    *fired = true;
+                    if (host.isNull() || !ConfigHandler().autoSendAiScreenshot()) {
+                        return;
+                    }
+                    QTimer::singleShot(350, host, [host]() {
+                        if (!host.isNull()) {
+                            host->autoSend();
+                        }
+                    });
+                };
+                auto conn = std::make_shared<QMetaObject::Connection>();
+                *conn = connect(host,
+                                &WebView2Host::promptInserted,
+                                host,
+                                [conn, sendOnce](bool) {
+                                    QObject::disconnect(*conn);
+                                    sendOnce();
+                                });
+                QTimer::singleShot(3000, host, [conn, sendOnce]() {
+                    QObject::disconnect(*conn);
+                    sendOnce();
+                });
+                QTimer::singleShot(250, host, [host, prompt]() {
                     if (!host.isNull()) {
-                        host->autoSend();
+                        host->insertPrompt(prompt);
                     }
                 });
             });
@@ -1144,9 +1234,14 @@ void AiConversationWindow::openWebProvider(const QString& providerId)
     // screenshots across multiple captures. Only the very first open (or an
     // explicit Refresh click) may create/navigate a page.
     if (!tab->webView) {
+        // A WebView2 host must be born inside a visible page: switch to the
+        // tab and map the window before creating the controller. This matters
+        // for custom providers added while the app is running (not preloaded).
+        switchToProvider(providerId);
+        showForRequest();
         rebuildWebView(providerId);
         tab->webView->navigate(tab->provider.url);
-        tab->loaded = true;
+        return;
     }
     switchToProvider(providerId);
     showForRequest();
@@ -1281,7 +1376,6 @@ void AiConversationWindow::reopenWebProvider(const QString& providerId)
     // This DESTROYS the current conversation on the page. It exists only as a
     // manual recovery action for the user; no automatic code path may call it.
     rebuildWebView(providerId);
-    tab->loaded = true;
     tab->webView->navigate(tab->provider.url);
     switchToProvider(providerId);
     showForRequest();
@@ -1298,7 +1392,7 @@ void AiConversationWindow::injectWebFileTo(const QString& providerId,
 {
     WebTab* tab = webTabForProvider(providerId);
     if (tab && tab->webView) {
-        tab->webView->injectFile(filePath);
+        tab->webView->injectFile(filePath, tab->provider.custom);
     }
 }
 
@@ -1328,7 +1422,7 @@ void AiConversationWindow::injectWebFile(const QString& filePath)
 {
     WebTab* tab = currentWebTab();
     if (tab && tab->webView) {
-        tab->webView->injectFile(filePath);
+        tab->webView->injectFile(filePath, tab->provider.custom);
     }
 }
 

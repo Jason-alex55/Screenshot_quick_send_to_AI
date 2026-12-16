@@ -1259,9 +1259,13 @@ int main(int argc, char* argv[])
     // AISHOT_AIPIN_DIAG=1 exercises the AI window's pin button unattended.
     const bool aiPinDiag =
       aiWebArg && qEnvironmentVariableIsSet("AISHOT_AIPIN_DIAG");
+    // AISHOT_AI_INJECT_DIAG=1 sends one test screenshot to the default
+    // provider (local test pages / custom-site injection diagnostics).
+    const bool aiInjectDiag =
+      aiWebArg && qEnvironmentVariableIsSet("AISHOT_AI_INJECT_DIAG");
     const bool aiWeb =
       aiWebArg &&
-      (aiSmoke || escDiag || browseDiag || aiPinDiag ||
+      (aiSmoke || escDiag || browseDiag || aiPinDiag || aiInjectDiag ||
        qEnvironmentVariableIsSet("AISHOT_AI_WEB_DIAG"));
     // Automated monitor-crossing check for the pinned window (see
     // runPinDpiTest above). Kept out of the normal switches on purpose.
@@ -1496,6 +1500,10 @@ int main(int argc, char* argv[])
         if (aiPinDiag) {
             // Let the provider page settle, then drive the pin button.
             QTimer::singleShot(7000, c, &Flameshot::runAiPinDiagnostic);
+        }
+        if (aiInjectDiag) {
+            // Give the default custom page time to load, then send one shot.
+            QTimer::singleShot(5500, c, &Flameshot::runAiInjectDiagnostic);
         }
         if (qEnvironmentVariableIsSet("AISHOT_PIN_DIAG")) {
             // Diagnostic: build a pinned image, press its own buttons and save

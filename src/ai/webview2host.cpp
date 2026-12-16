@@ -6,12 +6,17 @@
 
 #ifdef Q_OS_WIN
 
+#include <QApplication>
+#include <QClipboard>
 #include <QElapsedTimer>
 #include <QFile>
 #include <QHideEvent>
+#include <QImage>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QJsonParseError>
+#include <QMimeData>
 #include <QResizeEvent>
 #include <QShowEvent>
 #include <QTimer>
@@ -297,6 +302,45 @@ void WebView2Host::createController()
                           return S_OK;
                       }).Get(),
                     nullptr);
+
+                  // CDP event used by the custom-provider upload-button
+                  // fallback: Page.setInterceptFileChooserDialog turns a file
+                  // chooser into Page.fileChooserOpened with a backendNodeId,
+                  // which DOM.setFileInputFiles can fill without opening a
+                  // native dialog.
+                  Microsoft::WRL::ComPtr<
+                    ICoreWebView2DevToolsProtocolEventReceiver>
+                    chooserReceiver;
+                  if (SUCCEEDED(m_webView->GetDevToolsProtocolEventReceiver(
+                        L"Page.fileChooserOpened", &chooserReceiver)) &&
+                      chooserReceiver) {
+                      chooserReceiver->add_DevToolsProtocolEventReceived(
+                        Callback<
+                          ICoreWebView2DevToolsProtocolEventReceivedEventHandler>(
+                          [this](ICoreWebView2*,
+                                 ICoreWebView2DevToolsProtocolEventReceivedEventArgs*
+                                   args) -> HRESULT {
+                              if (args == nullptr) {
+                                  return S_OK;
+                              }
+                              LPWSTR json = nullptr;
+                              if (SUCCEEDED(
+                                    args->get_ParameterObjectAsJson(&json)) &&
+                                  json != nullptr) {
+                                  m_fileChooserEventJson =
+                                    QString::fromWCharArray(json);
+                                  CoTaskMemFree(json);
+                                  handleFileChooserEvent();
+                              }
+                              return S_OK;
+                          }).Get(),
+                        nullptr);
+                      Microsoft::WRL::ComPtr<IUnknown> keepAlive;
+                      if (SUCCEEDED(chooserReceiver.As(&keepAlive)) &&
+                          keepAlive) {
+                          m_fileChooserReceiver = keepAlive;
+                      }
+                  }
                   return S_OK;
               });
           return m_environment->CreateCoreWebView2Controller(
@@ -378,15 +422,489 @@ bool WebView2Host::isAllowedInjectionTarget() const
         }
         return false;
     }
-    const QString host = QUrl(QString::fromWCharArray(uri)).host();
+    const QString host = QUrl(QString::fromWCharArray(uri)).host().toLower();
     CoTaskMemFree(uri);
     // The page may route inside the SPA, but it must stay on the provider's
-    // own host. A screenshot must never be injected into a third-party page
-    // reached via an external link or a redirect.
-    return !m_expectedHost.isEmpty() && host == m_expectedHost;
+    // own host family. Allow the bare/www/subdomain aliases a custom site may
+    // redirect through (example.com <-> www.example.com <-> chat.example.com),
+    // never an unrelated third-party domain reached via an external link.
+    const QString expected = m_expectedHost.toLower();
+    if (expected.isEmpty() || host.isEmpty()) {
+        return false;
+    }
+    return host == expected || host == QStringLiteral("www.") + expected ||
+           expected == QStringLiteral("www.") + host ||
+           host.endsWith(QStringLiteral(".") + expected) ||
+           expected.endsWith(QStringLiteral(".") + host);
 }
 
-void WebView2Host::injectFile(const QString& filePath)
+namespace {
+
+QString compactJson(const QJsonObject& object)
+{
+    return QString::fromUtf8(
+      QJsonDocument(object).toJson(QJsonDocument::Compact));
+}
+
+QString jsStringLiteral(const QString& text)
+{
+    QJsonArray array;
+    array.append(text);
+    QString encoded =
+      QString::fromUtf8(QJsonDocument(array).toJson(QJsonDocument::Compact));
+    if (encoded.size() >= 2 && encoded.startsWith(QLatin1Char('[')) &&
+        encoded.endsWith(QLatin1Char(']'))) {
+        encoded = encoded.mid(1, encoded.size() - 2);
+    }
+    return encoded;
+}
+
+QMimeData* cloneMimeData(const QMimeData* source)
+{
+    if (source == nullptr) {
+        return nullptr;
+    }
+    auto* copy = new QMimeData();
+    const QStringList formats = source->formats();
+    for (const QString& format : formats) {
+        copy->setData(format, source->data(format));
+    }
+    return copy;
+}
+
+void restoreClipboardLater(QObject* context,
+                           std::shared_ptr<QMimeData> backup,
+                           int delayMs)
+{
+    if (!backup) {
+        return;
+    }
+    auto restore = [backup]() {
+        QClipboard* clipboard = QApplication::clipboard();
+        if (clipboard != nullptr && clipboard->ownsClipboard()) {
+            if (QMimeData* copy = cloneMimeData(backup.get())) {
+                clipboard->setMimeData(copy);
+            }
+        }
+    };
+    if (context != nullptr) {
+        QTimer::singleShot(delayMs, context, restore);
+    } else {
+        QTimer::singleShot(delayMs, restore);
+    }
+}
+
+// Deep DOM helpers shared by the injection and prompt scripts. Third-party
+// chat pages put their real editor / file input in Shadow DOM, inside
+// same-origin iframes, or far away from the visible upload button; a plain
+// document.querySelector misses all three. Everything is bundled as an IIFE
+// with a try/catch in each script so a broken page can never wedge CDP.
+const char* const kDeepDomPrelude = R"AISHOT(
+  function __aishotDocs(doc, out){
+    out.push(doc);
+    try{
+      var frames=doc.querySelectorAll('iframe');
+      for(var i=0;i<frames.length;i++){
+        try{var d=frames[i].contentDocument; if(d) __aishotDocs(d,out);}catch(e){}
+      }
+    }catch(e){}
+    return out;
+  }
+  function __aishotShadowWalk(root,out){
+    if(!root||!root.querySelectorAll) return;
+    var all=root.querySelectorAll('*');
+    for(var i=0;i<all.length;i++){
+      var el=all[i];
+      if(el.shadowRoot){ out.push(el.shadowRoot); __aishotShadowWalk(el.shadowRoot,out); }
+    }
+  }
+  function __aishotRoots(){
+    var docs=__aishotDocs(document,[]); var roots=[];
+    for(var i=0;i<docs.length;i++){
+      roots.push(docs[i]); var sh=[]; __aishotShadowWalk(docs[i],sh);
+      for(var j=0;j<sh.length;j++) roots.push(sh[j]);
+    }
+    return roots;
+  }
+  function __aishotAll(sel){
+    var roots=__aishotRoots(); var out=[]; var seen=[];
+    for(var i=0;i<roots.length;i++){
+      var list;
+      try{list=roots[i].querySelectorAll(sel);}catch(e){continue;}
+      for(var j=0;j<list.length;j++){ if(seen.indexOf(list[j])<0){seen.push(list[j]);out.push(list[j]);} }
+    }
+    return out;
+  }
+  function __aishotVisible(el){
+    try{
+      if(!el||!el.isConnected) return false;
+      var r=el.getBoundingClientRect();
+      if(r.width<2||r.height<2) return false;
+      var st=(el.ownerDocument.defaultView||window).getComputedStyle(el);
+      if(st.display==='none'||st.visibility==='hidden'||parseFloat(st.opacity||'1')<0.02) return false;
+      return true;
+    }catch(e){return false;}
+  }
+  function __aishotAncestors(el){
+    var out=[]; var x=el; var guard=0;
+    while(x && guard++<80){
+      out.push(x);
+      if(x.parentElement){ x=x.parentElement; }
+      else { var rn=x.getRootNode?x.getRootNode():null; if(rn&&rn.host) x=rn.host; else break; }
+    }
+    return out;
+  }
+  function __aishotDomDistance(a,b){
+    var aa=__aishotAncestors(a), bb=__aishotAncestors(b);
+    var best=99;
+    for(var i=0;i<aa.length;i++){
+      var j=bb.indexOf(aa[i]);
+      if(j>=0){ best=Math.min(best,i+j); break; }
+    }
+    return best;
+  }
+  function __aishotEditors(){
+    var candidates=[];
+    var els=__aishotAll('textarea,input,[contenteditable],[role="textbox"]');
+    for(var i=0;i<els.length;i++){
+      var el=els[i];
+      var tag=el.tagName;
+      var editable=el.isContentEditable===true||el.getAttribute('contenteditable')==='true'||el.getAttribute('contenteditable')==='';
+      var textInput=(tag==='TEXTAREA')||(tag==='INPUT'&&/^(text|search|)$/i.test(el.getAttribute('type')||'text'));
+      if(!editable&&!textInput&&el.getAttribute('role')!=='textbox') continue;
+      if(el.disabled||el.readOnly) continue;
+      if(!__aishotVisible(el)) continue;
+      candidates.push(el);
+    }
+    var scored=[];
+    for(var k=0;k<candidates.length;k++){
+      var e=candidates[k]; var sc=0; var r=e.getBoundingClientRect();
+      sc += Math.min(40, (r.width*r.height)/2500);
+      if(e.isContentEditable) sc+=45;
+      if(e.tagName==='TEXTAREA') sc+=35;
+      if(e.getAttribute('role')==='textbox') sc+=12;
+      var hint=((e.id||'')+' '+(typeof e.className==='string'?e.className:'')+' '+(e.getAttribute('aria-label')||'')+' '+(e.getAttribute('placeholder')||'')+' '+(e.getAttribute('data-placeholder')||'')+' '+(e.getAttribute('data-testid')||'')).toLowerCase();
+      if(/prompt|chat|message|composer|ask|question|editor|reply|input|对话|提问|消息|输入/.test(hint)) sc+=25;
+      if(/search|搜索|filter|筛选|email|邮箱|username|用户名|password|密码|login|登录/.test(hint)) sc-=90;
+      if(e.closest&&e.closest('header,nav,[role="banner"]')) sc-=40;
+      sc += Math.max(0, r.top/Math.max(1, innerHeight))*12;
+      if(sc>0) scored.push({el:e,sc:sc});
+    }
+    scored.sort(function(a,b){return b.sc-a.sc;});
+    return scored.map(function(x){return x.el;});
+  }
+  function __aishotPrepareEditor(){
+    var el=window.__aishotPromptEditor;
+    if(!el||!el.isConnected){ var eds=__aishotEditors(); el=eds.length?eds[0]:null; window.__aishotPromptEditor=el; }
+    if(!el) return null;
+    try{el.scrollIntoView({block:'nearest'});}catch(e){}
+    try{el.focus({preventScroll:true});}catch(e){try{el.focus();}catch(e2){}}
+    try{
+      if(el.tagName==='TEXTAREA'||el.tagName==='INPUT'){
+        var len=(el.value||'').length; try{el.setSelectionRange(len,len);}catch(e){}
+      } else {
+        var doc=el.ownerDocument; var sel=doc.getSelection?doc.getSelection():null;
+        if(sel){try{var range=doc.createRange(); range.selectNodeContents(el); range.collapse(false); sel.removeAllRanges(); sel.addRange(range);}catch(e){}}
+      }
+    }catch(e){}
+    return el;
+  }
+  function __aishotPickInput(){
+    var inputs=__aishotAll('input[type=file]');
+    for(var i=0;i<inputs.length;i++){ try{inputs[i].removeAttribute('data-aishot-file-pick');}catch(e){} }
+    if(!inputs.length) return null;
+    var editors=__aishotEditors();
+    var best=null, bestScore=-1e9;
+    for(var j=0;j<inputs.length;j++){
+      var inp=inputs[j]; if(inp.disabled) continue;
+      var s=0;
+      var accept=(inp.getAttribute('accept')||'').toLowerCase();
+      if(accept){ if(/image|\.jpe?g|\.png|\.webp|\*/.test(accept)) s+=25; else s-=45; } else s+=10;
+      if(inp.hasAttribute('multiple')) s+=3;
+      if(inp.hasAttribute('capture')) s-=35;
+      var hint=((inp.id||'')+' '+(inp.name||'')+' '+(typeof inp.className==='string'?inp.className:'')+' '+(inp.getAttribute('aria-label')||'')+' '+(inp.getAttribute('title')||'')+' '+(inp.getAttribute('data-testid')||'')).toLowerCase();
+      if(/upload|attach|file|image|photo|pic|media|chat|prompt|message|composer|附件|图片|上传/.test(hint)) s+=15;
+      if(/avatar|profile|cover|banner|icon|头像|封面|背景/.test(hint)) s-=55;
+      var p=inp.parentElement, depth=0;
+      while(p && depth++<6){
+        var pt=((typeof p.className==='string'?p.className:'')+' '+(p.id||'')+' '+(p.getAttribute('aria-label')||'')).toLowerCase();
+        if(/avatar|profile|cover|icon|头像|封面/.test(pt)){ s-=30; break; }
+        if(/upload|attach|chat|composer|prompt|message|editor|输入/.test(pt)) s+=10;
+        p=p.parentElement;
+      }
+      if(inp.closest&&inp.closest('header,nav,[role="banner"]')) s-=30;
+      if(editors.length){
+        var md=99;
+        for(var m=0;m<Math.min(editors.length,3);m++){ md=Math.min(md,__aishotDomDistance(inp,editors[m])); }
+        s+=Math.max(0, 28 - md*2);
+      }
+      if(s>bestScore){ bestScore=s; best=inp; }
+    }
+    if(!best) return null;
+    try{best.setAttribute('data-aishot-file-pick','1');}catch(e){}
+    window.__aishotPickedInput=best;
+    return {el:best, score:bestScore};
+  }
+)AISHOT";
+
+QString wrappedScript(const QString& body)
+{
+    return QStringLiteral("(function(){") + QString::fromLatin1(kDeepDomPrelude) +
+           QStringLiteral("try{") + body +
+           QStringLiteral("}catch(e){return JSON.stringify({ok:false,reason:String(e)});}})()");
+}
+
+QString buildPickInputScript()
+{
+    return wrappedScript(QStringLiteral(
+      "var p=__aishotPickInput(); if(!p) return JSON.stringify({ok:false});"
+      "var el=p.el;"
+      "return JSON.stringify({ok:true,score:p.score,desc:((el.id||'')+' '+(el.name||'')+' '+(typeof el.className==='string'?el.className:'')).slice(0,120)});"));
+}
+
+QString buildJsInputScript(const QString& base64)
+{
+    return wrappedScript(
+      QStringLiteral(
+        "var el=window.__aishotPickedInput;"
+        "if(!el||!el.isConnected) return JSON.stringify({ok:false,reason:'no-input'});"
+        "var W=el.ownerDocument.defaultView||window;"
+        "var bin=atob('") +
+      base64 +
+      QStringLiteral(
+        "'); var n=bin.length; var u=new Uint8Array(n);"
+        "for(var i=0;i<n;i++) u[i]=bin.charCodeAt(i);"
+        "var file=new W.File([u],'screenshot.jpg',{type:'image/jpeg'});"
+        "var dt=new W.DataTransfer(); dt.items.add(file);"
+        "try{el.files=dt.files;}catch(e){return JSON.stringify({ok:false,reason:'assign:'+e});}"
+        "var cnt=el.files?el.files.length:0;"
+        "if(cnt<1) return JSON.stringify({ok:false,reason:'empty-files'});"
+        "try{el.dispatchEvent(new W.Event('input',{bubbles:true,composed:true}));}catch(e){}"
+        "try{el.dispatchEvent(new W.Event('change',{bubbles:true,composed:true}));}catch(e){}"
+        "return JSON.stringify({ok:true,files:cnt});"));
+}
+
+QString buildPasteDropScript(const QString& base64)
+{
+    return wrappedScript(
+      QStringLiteral(
+        "var bin=atob('") +
+      base64 +
+      QStringLiteral(
+        "'); var n=bin.length; var u=new Uint8Array(n);"
+        "for(var i=0;i<n;i++) u[i]=bin.charCodeAt(i);"
+        "var editors=__aishotEditors();"
+        "var target=editors.length?editors[0]:(document.activeElement||document.body||document.documentElement);"
+        "if(editors.length){try{editors[0].focus();}catch(e){}}"
+        "var W=(target.ownerDocument&&target.ownerDocument.defaultView)||window;"
+        "var file=new W.File([u],'screenshot.jpg',{type:'image/jpeg'});"
+        "var dt=new W.DataTransfer(); dt.items.add(file);"
+        "function mk(type){"
+        " var ev=null;"
+        " try{ if(type==='paste') ev=new W.ClipboardEvent(type,{bubbles:true,cancelable:true,composed:true,clipboardData:dt});"
+        "      else ev=new W.DragEvent(type,{bubbles:true,cancelable:true,composed:true,dataTransfer:dt}); }catch(e){ev=null;}"
+        " if(!ev) ev=new W.Event(type,{bubbles:true,cancelable:true,composed:true});"
+        " try{ if(type==='paste'){ if(!ev.clipboardData) Object.defineProperty(ev,'clipboardData',{value:dt}); }"
+        "      else { if(!ev.dataTransfer) Object.defineProperty(ev,'dataTransfer',{value:dt}); } }catch(e){}"
+        " return ev;"
+        "}"
+        "var pasteOk=false; try{pasteOk=!target.dispatchEvent(mk('paste'));}catch(e){}"
+        "var dropOk=false;"
+        "if(!pasteOk){ try{ target.dispatchEvent(mk('dragenter')); target.dispatchEvent(mk('dragover')); dropOk=!target.dispatchEvent(mk('drop')); }catch(e){} }"
+        "return JSON.stringify({ok:pasteOk||dropOk,paste:pasteOk,drop:dropOk,editor:!!editors.length});"));
+}
+
+QString buildClickUploadScript()
+{
+    return wrappedScript(QStringLiteral(
+      "var els=__aishotAll('button,[role=\"button\"],label,[role=\"menuitem\"]');"
+      "var pos=/upload|attach|add image|add photo|add file|image|photo|picture|file|media|附件|图片|上传|文件|添加图片/i;"
+      "var neg=/send|submit|发送|提交|voice|mic|语音|emoji|表情|settings|设置|menu|more|更多|new chat|新对话|search|搜索|close|关闭|cancel|取消|delete|删除/i;"
+      "var best=null,bestScore=0,bestDesc='';"
+      "for(var i=0;i<els.length;i++){"
+      " var el=els[i]; if(!__aishotVisible(el)) continue;"
+      " if(el.tagName==='BUTTON'&&(el.type==='submit')) continue;"
+      " var txt=((el.getAttribute('aria-label')||'')+' '+(el.getAttribute('title')||'')+' '+(el.getAttribute('data-testid')||'')+' '+(el.id||'')+' '+(typeof el.className==='string'?el.className:'')+' '+(el.innerText||el.textContent||'')).trim().toLowerCase();"
+      " if(txt.length>160) txt=txt.slice(0,160);"
+      " if(!pos.test(txt)||neg.test(txt)) continue;"
+      " var sc=10;"
+      " if(/upload|attach|图片|上传|附件/.test(txt)) sc+=20;"
+      " if(el.tagName==='BUTTON'||el.getAttribute('role')==='button'||el.tagName==='LABEL') sc+=10;"
+      " var eds=__aishotEditors(); if(eds.length) sc+=Math.max(0,18-__aishotDomDistance(el,eds[0])*2);"
+      " if(sc>bestScore){bestScore=sc;best=el;bestDesc=txt.slice(0,80);}"
+      "}"
+      "if(!best) return JSON.stringify({ok:false,reason:'no-upload-control'});"
+      "try{best.scrollIntoView({block:'nearest'});}catch(e){}"
+      "try{best.click();}catch(e){return JSON.stringify({ok:false,reason:'click:'+e});}"
+      "return JSON.stringify({ok:true,desc:bestDesc});"));
+}
+
+QString buildFocusEditorScript(const QString& text)
+{
+    return wrappedScript(QStringLiteral("window.__aishotPromptText=") +
+                         jsStringLiteral(text) +
+                         QStringLiteral(
+                           ";var el=__aishotPrepareEditor();"
+                           "if(!el) return JSON.stringify({ok:false,reason:'no-editor'});"
+                           "return JSON.stringify({ok:true,kind:(el.isContentEditable?'contenteditable':el.tagName.toLowerCase())});"));
+}
+
+QString buildPromptExecScript(const QString& text)
+{
+    const QString literal = jsStringLiteral(text);
+    return wrappedScript(
+      QStringLiteral("window.__aishotPromptText=") + literal +
+      QStringLiteral(
+        ";var el=__aishotPrepareEditor();"
+        "if(!el) return JSON.stringify({ok:false,reason:'no-editor'});"
+        "var t=String((el.value!==undefined&&el.value!==null)?el.value:(el.innerText||el.textContent||''));"
+        "function norm(s){return String(s||'').replace(/\\s+/g,' ').trim();}"
+        "if(norm(t).indexOf(norm(") +
+      literal +
+      QStringLiteral(
+        "))>=0) return JSON.stringify({ok:true,already:true});"
+        "var ok=false; try{ok=el.ownerDocument.execCommand('insertText',false,") +
+      literal +
+      QStringLiteral(");}catch(e){} return JSON.stringify({ok:ok!==false,cmd:!!ok});"));
+}
+
+QString buildPromptValueScript(const QString& text)
+{
+    const QString literal = jsStringLiteral(text);
+    return wrappedScript(
+      QStringLiteral("window.__aishotPromptText=") + literal +
+      QStringLiteral(
+        ";var el=__aishotPrepareEditor();"
+        "if(!el) return JSON.stringify({ok:false,reason:'no-editor'});"
+        "var W=el.ownerDocument.defaultView||window;"
+        "var t=String((el.value!==undefined&&el.value!==null)?el.value:(el.innerText||el.textContent||''));"
+        "function norm(s){return String(s||'').replace(/\\s+/g,' ').trim();}"
+        "if(norm(t).indexOf(norm(") +
+      literal +
+      QStringLiteral(
+        "))>=0) return JSON.stringify({ok:true,already:true});"
+        "var tag=el.tagName;"
+        "if(tag==='TEXTAREA'||tag==='INPUT'){"
+        " var proto=(tag==='TEXTAREA')?W.HTMLTextAreaElement.prototype:W.HTMLInputElement.prototype;"
+        " var desc=Object.getOwnPropertyDescriptor(proto,'value');"
+        " if(desc&&desc.set){ desc.set.call(el,(el.value||'')+") +
+      literal +
+      QStringLiteral(
+        "); } else { el.value=(el.value||'')+") +
+      literal +
+      QStringLiteral(
+        "); }"
+        " try{el.dispatchEvent(new W.InputEvent('input',{bubbles:true,composed:true,inputType:'insertText',data:") +
+      literal +
+      QStringLiteral(
+        "}));}catch(e){try{el.dispatchEvent(new W.Event('input',{bubbles:true}));}catch(e2){}}"
+        " try{el.dispatchEvent(new W.Event('change',{bubbles:true}));}catch(e){}"
+        "} else {"
+        " var doc=el.ownerDocument; var sel=doc.getSelection?doc.getSelection():null; var done=false;"
+        " try{ var range=doc.createRange(); range.selectNodeContents(el); range.collapse(false);"
+        "      if(sel){sel.removeAllRanges();sel.addRange(range);}"
+        "      var node=doc.createTextNode(") +
+      literal +
+      QStringLiteral(
+        "); range.insertNode(node);"
+        "      if(sel){range.setStartAfter(node);range.collapse(true);sel.removeAllRanges();sel.addRange(range);}"
+        "      done=true; }catch(e){}"
+        " if(!done) return JSON.stringify({ok:false,reason:'dom-insert-failed'});"
+        " try{el.dispatchEvent(new W.InputEvent('input',{bubbles:true,composed:true,inputType:'insertText',data:") +
+      literal +
+      QStringLiteral(
+        "}));}catch(e){try{el.dispatchEvent(new W.Event('input',{bubbles:true}));}catch(e2){}}"
+        "}"
+        "return JSON.stringify({ok:true});"));
+}
+
+QString buildPromptPasteScript(const QString& text)
+{
+    const QString literal = jsStringLiteral(text);
+    return wrappedScript(
+      QStringLiteral("window.__aishotPromptText=") + literal +
+      QStringLiteral(
+        ";var el=__aishotPrepareEditor();"
+        "if(!el) return JSON.stringify({ok:false,reason:'no-editor'});"
+        "var t=String((el.value!==undefined&&el.value!==null)?el.value:(el.innerText||el.textContent||''));"
+        "function norm(s){return String(s||'').replace(/\\s+/g,' ').trim();}"
+        "if(norm(t).indexOf(norm(") +
+      literal +
+      QStringLiteral(
+        "))>=0) return JSON.stringify({ok:true,already:true});"
+        "var W=el.ownerDocument.defaultView||window;"
+        "var dt=new W.DataTransfer(); dt.setData('text/plain',") +
+      literal +
+      QStringLiteral(
+        ");"
+        "var ev=null; try{ev=new W.ClipboardEvent('paste',{bubbles:true,cancelable:true,composed:true,clipboardData:dt});}catch(e){}"
+        "if(!ev) ev=new W.Event('paste',{bubbles:true,cancelable:true,composed:true});"
+        "try{if(!ev.clipboardData) Object.defineProperty(ev,'clipboardData',{value:dt});}catch(e){}"
+        "var accepted=false; try{accepted=!el.dispatchEvent(ev);}catch(e){}"
+        "return JSON.stringify({ok:true,accepted:accepted});"));
+}
+
+const char* const kPasteWatchScript = R"AISHOT(
+(function(){try{
+  window.__aishotPasteMutations=0;
+  if(window.__aishotPasteObserver){try{window.__aishotPasteObserver.disconnect();}catch(e){}}
+  var el=window.__aishotPromptEditor;
+  window.__aishotPasteBeforeHtml=el?(el.innerHTML||'').length:-1;
+  window.__aishotPasteBeforeText=el?String(el.value!==undefined?el.value:(el.innerText||'')).length:-1;
+  window.__aishotPasteBeforeBlobs=document.querySelectorAll('img[src^="blob:"],[class*="attachment"],[class*="upload"]').length;
+  var obs=new MutationObserver(function(list){ window.__aishotPasteMutations += list.length; });
+  obs.observe(document.documentElement||document,{subtree:true,childList:true});
+  window.__aishotPasteObserver=obs;
+  return JSON.stringify({ok:true});
+}catch(e){return JSON.stringify({ok:false});}})()
+)AISHOT";
+
+const char* const kPasteCheckScript = R"AISHOT(
+(function(){try{
+  var el=window.__aishotPromptEditor;
+  var mut=window.__aishotPasteMutations||0;
+  var htmlChanged=false;
+  if(el&&el.isConnected&&window.__aishotPasteBeforeHtml>=0){
+    htmlChanged=((el.innerHTML||'').length!==window.__aishotPasteBeforeHtml);
+  }
+  var textChanged=false;
+  if(el&&el.isConnected&&window.__aishotPasteBeforeText>=0){
+    var t=String(el.value!==undefined?el.value:(el.innerText||''));
+    textChanged=(t.length!==window.__aishotPasteBeforeText);
+  }
+  var blobs=document.querySelectorAll('img[src^="blob:"],[class*="attachment"],[class*="upload"]').length;
+  var blobsChanged=(window.__aishotPasteBeforeBlobs>=0&&blobs!==window.__aishotPasteBeforeBlobs);
+  return JSON.stringify({ok:true,changed:(mut>0||htmlChanged||textChanged||blobsChanged),mut:mut});
+}catch(e){return JSON.stringify({ok:false,changed:false});}})()
+)AISHOT";
+
+const char* const kVerifyPromptScript = R"AISHOT(
+(function(){try{
+  var el=window.__aishotPromptEditor;
+  var text=window.__aishotPromptText||'';
+  if(!el||!el.isConnected) return JSON.stringify({ok:false,reason:'editor-gone'});
+  var t=(el.value!==undefined&&el.value!==null)?String(el.value):(el.innerText||el.textContent||'');
+  function norm(s){return String(s||'').replace(/\s+/g,' ').trim();}
+  var nt=norm(t), nn=norm(text);
+  var ok=false;
+  if(nn.length>0){
+    if(nt.indexOf(nn)>=0) ok=true;
+    else if(nn.length>18 && nt.indexOf(nn.slice(0,18))>=0) ok=true;
+  }
+  return JSON.stringify({ok:ok,len:t.length});
+}catch(e){return JSON.stringify({ok:false,reason:String(e)});}})()
+)AISHOT";
+
+QString nativePathForCdp(const QString& path)
+{
+    QString native = path;
+    native.replace(QLatin1Char('/'), QLatin1Char('\\'));
+    return native;
+}
+
+} // namespace
+
+void WebView2Host::injectFile(const QString& filePath, bool custom)
 {
     if (!m_webView) {
         AiLog::warn(QStringLiteral("injectFile: no webView (controller gone)"));
@@ -406,64 +924,398 @@ void WebView2Host::injectFile(const QString& filePath)
     // previous image to finish uploading.
     ++m_autoSendTicket;
 
-    // A control that was just re-shown (the user closed and re-opened the
-    // conversation window) is still allocating a new composition surface.
-    // DOM commands issued in that gap are dropped, so let it settle first.
+    // A control that was just re-shown is still allocating a new composition
+    // surface. DOM commands issued in that gap are dropped, so let it settle.
     constexpr int kReshowSettleMs = 400;
     if (m_reshownAt.isValid() && m_reshownAt.elapsed() < kReshowSettleMs) {
         const int wait = kReshowSettleMs - static_cast<int>(m_reshownAt.elapsed());
         AiLog::info(
           QStringLiteral("injectFile: waiting %1ms for the re-shown surface")
             .arg(wait));
-        QTimer::singleShot(wait, this, [this, filePath]() {
+        QTimer::singleShot(wait, this, [this, filePath, custom]() {
             activatePage();
-            findAndInject(filePath, 10);
+            beginImageInjection(filePath, custom);
         });
         return;
     }
-    findAndInject(filePath, 10);
+    beginImageInjection(filePath, custom);
 }
 
-void WebView2Host::findAndInject(const QString& filePath, int retriesLeft)
+void WebView2Host::beginImageInjection(const QString& filePath, bool custom)
 {
-    if (!m_webView || retriesLeft <= 0) {
-        // Info level: a frozen/blank renderer shows up here as ten silent
-        // nodeId=0 retries, so this must be visible without AISHOT_AI_DEBUG.
-        AiLog::warn(QStringLiteral(
-          "injectFile: retry exhausted (file input never appeared)"));
-        emit fileInjected(QStringLiteral("{\"error\":\"retry exhausted\"}"));
+    if (!m_webView) {
+        return;
+    }
+    if (!m_injectFinished && m_chooserIntercepting) {
+        enableFileChooserInterception(false, m_injectRun);
+    }
+    m_waitingForFileChooser = false;
+    ++m_injectRun;
+    ++m_injectTicket;
+    m_injectFinished = false;
+    m_injectCustom = custom;
+    m_injectFilePath = filePath;
+    m_imageStep = 0;
+    m_imageJsPicked = false;
+    m_fileChooserEventJson.clear();
+    AiLog::info(QStringLiteral("injectFile: begin custom=%1")
+                  .arg(custom ? QStringLiteral("true") : QStringLiteral("false")));
+    runImageStep(m_injectRun);
+}
+
+void WebView2Host::advanceImageStep(quint64 run, const QString& reason)
+{
+    if (run != m_injectRun || m_injectFinished) {
+        return;
+    }
+    AiLog::info(QStringLiteral("injectFile: step %1 -> next (%2)")
+                  .arg(m_imageStep)
+                  .arg(reason));
+    ++m_imageStep;
+    runImageStep(run);
+}
+
+void WebView2Host::runImageStep(quint64 run)
+{
+    if (!m_webView || run != m_injectRun || m_injectFinished) {
+        return;
+    }
+    switch (m_imageStep) {
+        case 0:
+            startCdpInputLookup(run, m_injectCustom ? 2 : 10);
+            return;
+        case 1: {
+            // JavaScript file input: assign a File via DataTransfer and dispatch
+            // input/change. Works for hidden inputs in Shadow DOM and for sites
+            // whose upload handler only reads input.files.
+            if (!m_imageJsPicked) {
+                evalJson(buildPickInputScript(), [this, run](const QString& raw) {
+                    if (run != m_injectRun || m_injectFinished) {
+                        return;
+                    }
+                    const QJsonObject obj =
+                      QJsonDocument::fromJson(raw.toUtf8()).object();
+                    if (!obj.value(QStringLiteral("ok")).toBool(false)) {
+                        advanceImageStep(run, QStringLiteral("no file input for JS assignment"));
+                        return;
+                    }
+                    m_imageJsPicked = true;
+                    AiLog::info(QStringLiteral("injectFile: JS selected input (%1)")
+                                  .arg(obj.value(QStringLiteral("desc")).toString()));
+                    QTimer::singleShot(0, this, [this, run]() {
+                        runImageStep(run);
+                    });
+                });
+                return;
+            }
+            const QString base64 = imageBase64();
+            if (base64.isEmpty()) {
+                advanceImageStep(run, QStringLiteral("cannot read image file"));
+                return;
+            }
+            evalJson(buildJsInputScript(base64), [this, run](const QString& raw) {
+                if (run != m_injectRun || m_injectFinished) {
+                    return;
+                }
+                const QJsonObject obj =
+                  QJsonDocument::fromJson(raw.toUtf8()).object();
+                if (obj.value(QStringLiteral("ok")).toBool(false)) {
+                    finishImageSuccess(run,
+                                       QStringLiteral("js-file-input"),
+                                       compactJson(
+                                         QJsonObject{ { QStringLiteral("method"),
+                                                        QStringLiteral("js-file-input") } }));
+                } else {
+                    AiLog::debug(QStringLiteral("injectFile: JS file input failed: %1")
+                                   .arg(raw));
+                    advanceImageStep(run, QStringLiteral("JS file input failed"));
+                }
+            });
+            return;
+        }
+        case 2: {
+            // Synthetic paste / drop of an image File into the best editor.
+            const QString base64 = imageBase64();
+            if (base64.isEmpty()) {
+                advanceImageStep(run, QStringLiteral("cannot read image file"));
+                return;
+            }
+            evalJson(buildPasteDropScript(base64), [this, run](const QString& raw) {
+                if (run != m_injectRun || m_injectFinished) {
+                    return;
+                }
+                const QJsonObject obj =
+                  QJsonDocument::fromJson(raw.toUtf8()).object();
+                if (obj.value(QStringLiteral("ok")).toBool(false)) {
+                    AiLog::info(QStringLiteral(
+                                  "injectFile: synthetic paste/drop accepted (paste=%1 drop=%2)")
+                                  .arg(obj.value(QStringLiteral("paste")).toBool(false) ? "true" : "false")
+                                  .arg(obj.value(QStringLiteral("drop")).toBool(false) ? "true" : "false"));
+                    finishImageSuccess(run,
+                                       QStringLiteral("synthetic-paste"),
+                                       compactJson(
+                                         QJsonObject{ { QStringLiteral("method"),
+                                                        QStringLiteral("synthetic-paste") } }));
+                } else {
+                    advanceImageStep(run, QStringLiteral("synthetic paste/drop not handled"));
+                }
+            });
+            return;
+        }
+        case 3: {
+            // Put the image on the system clipboard and send a trusted Ctrl+V.
+            QImage image;
+            if (!image.load(m_injectFilePath)) {
+                advanceImageStep(run, QStringLiteral("cannot decode image"));
+                return;
+            }
+            auto backup = std::shared_ptr<QMimeData>(
+              cloneMimeData(QApplication::clipboard()->mimeData()));
+            QApplication::clipboard()->setImage(image);
+            evalJson(buildFocusEditorScript(QString()),
+                     [this, run, backup, image](const QString& raw) {
+                         if (run != m_injectRun || m_injectFinished) {
+                             restoreClipboardLater(this, backup, 0);
+                             return;
+                         }
+                         const QJsonObject obj =
+                           QJsonDocument::fromJson(raw.toUtf8()).object();
+                         if (!obj.value(QStringLiteral("ok")).toBool(false)) {
+                             restoreClipboardLater(this, backup, 0);
+                             advanceImageStep(run, QStringLiteral("no editor for clipboard paste"));
+                             return;
+                         }
+                         evalJson(QString::fromLatin1(kPasteWatchScript),
+                                  [this, run, backup, image](const QString&) {
+                                      if (run != m_injectRun || m_injectFinished) {
+                                          restoreClipboardLater(this, backup, 0);
+                                          return;
+                                      }
+                                      QTimer::singleShot(40, this, [this, run, backup, image]() {
+                                          if (run != m_injectRun || m_injectFinished) {
+                                              restoreClipboardLater(this, backup, 0);
+                                              return;
+                                          }
+                                          dispatchCtrlKey('v', 86);
+                                          QTimer::singleShot(420, this, [this, run, backup, image]() {
+                                              if (run != m_injectRun || m_injectFinished) {
+                                                  restoreClipboardLater(this, backup, 0);
+                                                  return;
+                                              }
+                                              evalJson(QString::fromLatin1(kPasteCheckScript),
+                                                       [this, run, backup](const QString& checkRaw) {
+                                                           if (run != m_injectRun || m_injectFinished) {
+                                                               restoreClipboardLater(this, backup, 0);
+                                                               return;
+                                                           }
+                                                           const QJsonObject check =
+                                                             QJsonDocument::fromJson(checkRaw.toUtf8()).object();
+                                                           const bool changed =
+                                                             check.value(QStringLiteral("changed")).toBool(false);
+                                                           restoreClipboardLater(this, backup, 700);
+                                                           if (changed) {
+                                                               finishImageSuccess(
+                                                                 run,
+                                                                 QStringLiteral("clipboard-paste"),
+                                                                 compactJson(QJsonObject{
+                                                                   { QStringLiteral("method"),
+                                                                     QStringLiteral("clipboard-paste") } }));
+                                                           } else {
+                                                               advanceImageStep(run, QStringLiteral("clipboard paste made no page change"));
+                                                           }
+                                                       });
+                                          });
+                                      });
+                                  });
+                     });
+            return;
+        }
+        case 4: {
+            // Last resort: click an upload/attachment control while CDP
+            // intercepts the file chooser, then fill the chooser's node.
+            enableFileChooserInterception(
+              true, run, [this, run](bool interceptionOk) {
+                  if (run != m_injectRun || m_injectFinished) {
+                      return;
+                  }
+                  if (!interceptionOk) {
+                      finishImageFailure(run, QStringLiteral("file chooser interception unavailable"));
+                      return;
+                  }
+                  m_waitingForFileChooser = true;
+                  m_fileChooserRun = run;
+                  m_fileChooserEventJson.clear();
+                  evalJson(buildClickUploadScript(),
+                           [this, run](const QString& raw) {
+                               if (run != m_injectRun || m_injectFinished) {
+                                   return;
+                               }
+                               const QJsonObject obj =
+                                 QJsonDocument::fromJson(raw.toUtf8()).object();
+                               if (!obj.value(QStringLiteral("ok")).toBool(false)) {
+                                   if (m_waitingForFileChooser) {
+                                       m_waitingForFileChooser = false;
+                                       enableFileChooserInterception(false, run);
+                                       finishImageFailure(
+                                         run,
+                                         QStringLiteral("no upload control (%1)")
+                                           .arg(obj.value(QStringLiteral("reason")).toString()));
+                                   }
+                                   return;
+                               }
+                               AiLog::info(QStringLiteral("injectFile: clicked upload control (%1)")
+                                             .arg(obj.value(QStringLiteral("desc")).toString()));
+                               QTimer::singleShot(1500, this, [this, run]() {
+                                   if (run != m_injectRun || m_injectFinished ||
+                                       !m_waitingForFileChooser ||
+                                       m_fileChooserRun != run) {
+                                       return;
+                                   }
+                                   m_waitingForFileChooser = false;
+                                   enableFileChooserInterception(false, run);
+                                   AiLog::warn(QStringLiteral(
+                                     "injectFile: upload control opened no file chooser"));
+                                   // Dismiss any menu the click opened.
+                                   auto sendKey = [this](const QString& type) {
+                                       if (!m_webView) {
+                                           return;
+                                       }
+                                       QJsonObject params{
+                                           { QStringLiteral("type"), type },
+                                           { QStringLiteral("key"), QStringLiteral("Escape") },
+                                           { QStringLiteral("code"), QStringLiteral("Escape") },
+                                           { QStringLiteral("windowsVirtualKeyCode"), 27 },
+                                           { QStringLiteral("nativeVirtualKeyCode"), 27 }
+                                       };
+                                       m_webView->CallDevToolsProtocolMethod(
+                                         L"Input.dispatchKeyEvent",
+                                         compactJson(params).toStdWString().c_str(),
+                                         nullptr);
+                                   };
+                                   sendKey(QStringLiteral("keyDown"));
+                                   sendKey(QStringLiteral("keyUp"));
+                                   // Maybe the click created a file input without
+                                   // opening the chooser; try JS assignment once.
+                                   QTimer::singleShot(150, this, [this, run]() {
+                                       if (run != m_injectRun || m_injectFinished) {
+                                           return;
+                                       }
+                                       evalJson(buildPickInputScript(),
+                                                [this, run](const QString& pickRaw) {
+                                                    if (run != m_injectRun || m_injectFinished) {
+                                                        return;
+                                                    }
+                                                    const QJsonObject pick =
+                                                      QJsonDocument::fromJson(pickRaw.toUtf8()).object();
+                                                    if (!pick.value(QStringLiteral("ok")).toBool(false)) {
+                                                        finishImageFailure(run, QStringLiteral("no file input or upload control"));
+                                                        return;
+                                                    }
+                                                    m_imageJsPicked = true;
+                                                    const QString base64 = imageBase64();
+                                                    if (base64.isEmpty()) {
+                                                        finishImageFailure(run, QStringLiteral("cannot read image file"));
+                                                        return;
+                                                    }
+                                                    evalJson(buildJsInputScript(base64),
+                                                             [this, run](const QString& jsRaw) {
+                                                                 if (run != m_injectRun || m_injectFinished) {
+                                                                     return;
+                                                                 }
+                                                                 const QJsonObject js =
+                                                                   QJsonDocument::fromJson(jsRaw.toUtf8()).object();
+                                                                 if (js.value(QStringLiteral("ok")).toBool(false)) {
+                                                                     finishImageSuccess(
+                                                                       run,
+                                                                       QStringLiteral("click-upload-js-input"),
+                                                                       compactJson(QJsonObject{
+                                                                         { QStringLiteral("method"),
+                                                                           QStringLiteral("click-upload-js-input") } }));
+                                                                 } else {
+                                                                     finishImageFailure(run, QStringLiteral("all methods failed"));
+                                                                 }
+                                                             });
+                                                });
+                                   });
+                               });
+                           },
+                           true);
+              });
+            return;
+        }
+        default:
+            finishImageFailure(run, QStringLiteral("no method accepted the image"));
+            return;
+    }
+}
+
+void WebView2Host::startCdpInputLookup(quint64 run, int retriesLeft)
+{
+    if (!m_webView || run != m_injectRun || m_injectFinished) {
+        return;
+    }
+    if (retriesLeft <= 0) {
+        AiLog::info(QStringLiteral("injectFile: file input not found, trying fallbacks"));
+        advanceImageStep(run, QStringLiteral("input not found"));
+        return;
+    }
+    const quint64 ticket = ++m_injectTicket;
+
+    if (m_injectCustom) {
+        // Custom page: let JS rank every file input (avatar/profile inputs are
+        // common on third-party sites) and mark the composer one, then use the
+        // trusted CDP path on that node.
+        evalJson(buildPickInputScript(), [this, run, retriesLeft](const QString& raw) {
+            if (!m_webView || run != m_injectRun || m_injectFinished) {
+                return;
+            }
+            const QJsonObject obj = QJsonDocument::fromJson(raw.toUtf8()).object();
+            if (!obj.value(QStringLiteral("ok")).toBool(false)) {
+                if (retriesLeft > 1) {
+                    QTimer::singleShot(300, this, [this, run, retriesLeft]() {
+                        if (run == m_injectRun && !m_injectFinished) {
+                            startCdpInputLookup(run, retriesLeft - 1);
+                        }
+                    });
+                } else {
+                    advanceImageStep(run, QStringLiteral("no file input found"));
+                }
+                return;
+            }
+            m_imageJsPicked = true;
+            AiLog::info(QStringLiteral("injectFile: JS selected input (%1)")
+                          .arg(obj.value(QStringLiteral("desc")).toString()));
+            queryPickedInputNode(run, QString());
+        });
         return;
     }
 
-    const quint64 ticket = ++m_injectTicket;
-
-    // Watchdog. When the renderer is dormant the completion handler below is
-    // NEVER invoked - the device-tools call just disappears and the whole send
-    // dies silently, which is indistinguishable from "nothing happened". Give
-    // every attempt a hard deadline and re-arm the page when it expires.
-    QTimer::singleShot(1200, this, [this, filePath, retriesLeft, ticket]() {
-        if (ticket != m_injectTicket) {
-            return; // attempt already finished or was superseded
+    // Built-in pages: keep the original DOM.getDocument(pierce) +
+    // querySelector('input[type=file]') flow and retry cadence.
+    QTimer::singleShot(1200, this, [this, run, retriesLeft, ticket]() {
+        if (ticket != m_injectTicket || run != m_injectRun || m_injectFinished) {
+            return;
         }
-        AiLog::warn(QStringLiteral(
-                      "injectFile: CDP timed out (retries left=%1), re-activating page")
+        AiLog::warn(QStringLiteral("injectFile: lookup timed out (retries left=%1), re-activating page")
                       .arg(retriesLeft - 1));
         activatePage();
-        findAndInject(filePath, retriesLeft - 1);
+        startCdpInputLookup(run, retriesLeft - 1);
     });
-
-    // Step 1: get the document root node id. Use pierce so the search can
-    // reach into Shadow DOM (Doubao hides its file input there).
     auto docCallback =
       Callback<ICoreWebView2CallDevToolsProtocolMethodCompletedHandler>(
-        [this, filePath, retriesLeft, ticket](
-          HRESULT result, LPCWSTR returnObjectAsJson) -> HRESULT {
-            if (ticket != m_injectTicket) {
-                return S_OK; // stale attempt
+        [this, run, retriesLeft, ticket](HRESULT result,
+                                         LPCWSTR returnObjectAsJson) -> HRESULT {
+            if (ticket != m_injectTicket || run != m_injectRun || m_injectFinished) {
+                return S_OK;
             }
             if (FAILED(result) || !returnObjectAsJson) {
-                AiLog::warn(
-                  QStringLiteral("injectFile getDocument failed"));
+                AiLog::warn(QStringLiteral("injectFile getDocument failed"));
+                ++m_injectTicket;
+                QTimer::singleShot(300, this, [this, run, retriesLeft]() {
+                    if (run == m_injectRun && !m_injectFinished) {
+                        startCdpInputLookup(run, retriesLeft - 1);
+                    }
+                });
                 return result;
             }
             const QJsonDocument doc = QJsonDocument::fromJson(
@@ -475,111 +1327,345 @@ void WebView2Host::findAndInject(const QString& filePath, int retriesLeft)
                                  .toInt(-1);
             if (nodeId < 0) {
                 AiLog::warn(QStringLiteral("injectFile: bad root nodeId"));
-                return E_FAIL;
+                ++m_injectTicket;
+                QTimer::singleShot(300, this, [this, run, retriesLeft]() {
+                    if (run == m_injectRun && !m_injectFinished) {
+                        startCdpInputLookup(run, retriesLeft - 1);
+                    }
+                });
+                return S_OK;
             }
             const QJsonObject query = {
                 { QStringLiteral("nodeId"), nodeId },
                 { QStringLiteral("pierce"), true },
-                { QStringLiteral("selector"),
-                  QStringLiteral("input[type=file]") }
+                { QStringLiteral("selector"), QStringLiteral("input[type=file]") }
             };
-            const QString queryJson =
-              QString::fromUtf8(QJsonDocument(query).toJson(
-                QJsonDocument::Compact));
             auto queryCallback =
               Callback<ICoreWebView2CallDevToolsProtocolMethodCompletedHandler>(
-                [this, filePath, retriesLeft, ticket](
-                  HRESULT r2, LPCWSTR queryResult) -> HRESULT {
-                    if (ticket != m_injectTicket) {
-                        return S_OK; // stale attempt
+                [this, run, retriesLeft, ticket](HRESULT r2,
+                                                  LPCWSTR queryResult) -> HRESULT {
+                    if (ticket != m_injectTicket || run != m_injectRun || m_injectFinished) {
+                        return S_OK;
                     }
                     if (FAILED(r2) || !queryResult) {
-                        AiLog::warn(QStringLiteral(
-                          "injectFile querySelector failed"));
+                        AiLog::warn(QStringLiteral("injectFile querySelector failed"));
+                        ++m_injectTicket;
+                        QTimer::singleShot(300, this, [this, run, retriesLeft]() {
+                            if (run == m_injectRun && !m_injectFinished) {
+                                startCdpInputLookup(run, retriesLeft - 1);
+                            }
+                        });
                         return r2;
                     }
                     const QJsonDocument qd = QJsonDocument::fromJson(
                       QString::fromWCharArray(queryResult).toUtf8());
                     const int inputNodeId =
                       qd.object().value(QStringLiteral("nodeId")).toInt(-1);
-                    // nodeId 0 means the selector matched nothing. The page's
-                    // SPA may not have rendered the input yet (Doubao loads
-                    // slowly); retry after a short delay.
                     if (inputNodeId <= 0) {
                         AiLog::debug(QStringLiteral(
-                                       "injectFile: input not ready "
-                                       "(nodeId=%1), retries left=%2")
+                                       "injectFile: input not ready (nodeId=%1), retries left=%2")
                                        .arg(inputNodeId)
                                        .arg(retriesLeft - 1));
-                        ++m_injectTicket; // cancel this attempt's watchdog
-                        QTimer::singleShot(500, this, [this, filePath,
-                                                       retriesLeft]() {
-                            findAndInject(filePath, retriesLeft - 1);
+                        ++m_injectTicket;
+                        QTimer::singleShot(500, this, [this, run, retriesLeft]() {
+                            if (run == m_injectRun && !m_injectFinished) {
+                                startCdpInputLookup(run, retriesLeft - 1);
+                            }
                         });
                         return S_OK;
                     }
-                    AiLog::info(
-                      QStringLiteral("injectFile: input nodeId=%1")
-                        .arg(inputNodeId));
-                    ++m_injectTicket; // DOM step done; own watchdog below
-                    setFileInputFiles(filePath, QString::number(inputNodeId));
+                    AiLog::info(QStringLiteral("injectFile: input nodeId=%1")
+                                  .arg(inputNodeId));
+                    ++m_injectTicket;
+                    QJsonObject params{
+                        { QStringLiteral("nodeId"), inputNodeId },
+                        { QStringLiteral("files"),
+                          QJsonArray{ nativePathForCdp(m_injectFilePath) } }
+                    };
+                    sendSetFileInputFiles(compactJson(params),
+                                          run,
+                                          QStringLiteral("file-input"));
                     return S_OK;
                 });
             m_webView->CallDevToolsProtocolMethod(
-              L"DOM.querySelector", queryJson.toStdWString().c_str(),
+              L"DOM.querySelector",
+              compactJson(query).toStdWString().c_str(),
               queryCallback.Get());
             return S_OK;
         });
-    // getDocument with pierce=true so shadow DOM is reachable.
     m_webView->CallDevToolsProtocolMethod(
       L"DOM.getDocument", L"{\"pierce\":true}", docCallback.Get());
 }
 
-void WebView2Host::setFileInputFiles(const QString& filePath,
-                                     const QString& nodeId)
+void WebView2Host::queryPickedInputNode(quint64 run, const QString&)
 {
-    // CDP expects backslash-separated Windows paths.
-    QString nativePath = filePath;
-    nativePath.replace(QLatin1Char('/'), QLatin1Char('\\'));
-    const QJsonObject params = {
-        { QStringLiteral("nodeId"), nodeId.toInt() },
-        { QStringLiteral("files"), QJsonArray{ nativePath } }
-    };
-    const QString json =
-      QString::fromUtf8(QJsonDocument(params).toJson(QJsonDocument::Compact));
+    if (!m_webView || run != m_injectRun || m_injectFinished) {
+        return;
+    }
     const quint64 ticket = ++m_injectTicket;
-
-    // Report a dormant renderer instead of failing silently. Deliberately no
-    // retry here: re-issuing DOM.setFileInputFiles makes the page upload the
-    // same image twice (observed on Doubao).
-    QTimer::singleShot(3000, this, [this, ticket]() {
-        if (ticket != m_injectTicket) {
+    QTimer::singleShot(1500, this, [this, run, ticket]() {
+        if (ticket != m_injectTicket || run != m_injectRun || m_injectFinished) {
             return;
         }
-        AiLog::warn(QStringLiteral(
-          "injectFile: setFileInputFiles never completed - renderer is not "
-          "responding to CDP"));
-        emit fileInjected(
-          QStringLiteral("{\"error\":\"cdp timeout\"}"));
+        AiLog::warn(QStringLiteral("injectFile: picked input CDP lookup timed out"));
+        advanceImageStep(run, QStringLiteral("picked input lookup timeout"));
     });
-
-    auto done = Callback<ICoreWebView2CallDevToolsProtocolMethodCompletedHandler>(
-      [this, ticket](HRESULT result, LPCWSTR returnObjectAsJson) -> HRESULT {
-          if (ticket != m_injectTicket) {
-              return S_OK;
-          }
-          ++m_injectTicket; // cancel the timeout above
-          emit fileInjected(
-            QString::fromWCharArray(returnObjectAsJson ? returnObjectAsJson
-                                                       : L"{}"));
-          // Note: DOM.setFileInputFiles already fires the input's change event
-          // (it simulates the user choosing a file). Dispatching another change
-          // here would cause the page to upload the image twice (observed on
-          // Doubao as duplicate images). So we do NOT dispatch change manually.
-          return S_OK;
-      });
+    auto docCallback =
+      Callback<ICoreWebView2CallDevToolsProtocolMethodCompletedHandler>(
+        [this, run, ticket](HRESULT result, LPCWSTR raw) -> HRESULT {
+            if (ticket != m_injectTicket || run != m_injectRun || m_injectFinished) {
+                return S_OK;
+            }
+            if (FAILED(result) || !raw) {
+                ++m_injectTicket;
+                advanceImageStep(run, QStringLiteral("picked input getDocument failed"));
+                return result;
+            }
+            const QJsonDocument doc = QJsonDocument::fromJson(
+              QString::fromWCharArray(raw).toUtf8());
+            const int rootId = doc.object()
+                                 .value(QStringLiteral("root"))
+                                 .toObject()
+                                 .value(QStringLiteral("nodeId"))
+                                 .toInt(-1);
+            if (rootId < 0) {
+                ++m_injectTicket;
+                advanceImageStep(run, QStringLiteral("picked input bad root"));
+                return S_OK;
+            }
+            const QJsonObject query = {
+                { QStringLiteral("nodeId"), rootId },
+                { QStringLiteral("pierce"), true },
+                { QStringLiteral("selector"),
+                  QStringLiteral("[data-aishot-file-pick=\"1\"]") }
+            };
+            auto queryCallback =
+              Callback<ICoreWebView2CallDevToolsProtocolMethodCompletedHandler>(
+                [this, run, ticket](HRESULT r2, LPCWSTR qraw) -> HRESULT {
+                    if (ticket != m_injectTicket || run != m_injectRun || m_injectFinished) {
+                        return S_OK;
+                    }
+                    int nodeId = -1;
+                    if (SUCCEEDED(r2) && qraw) {
+                        const QJsonDocument qd = QJsonDocument::fromJson(
+                          QString::fromWCharArray(qraw).toUtf8());
+                        nodeId = qd.object().value(QStringLiteral("nodeId")).toInt(-1);
+                    }
+                    if (nodeId <= 0) {
+                        // Shadow DOM node the CDP query cannot see: step 1
+                        // assigns the file through JS on the already-picked
+                        // element instead.
+                        AiLog::debug(QStringLiteral(
+                          "injectFile: picked input not reachable by CDP, using JS assignment"));
+                        ++m_injectTicket;
+                        advanceImageStep(run, QStringLiteral("picked input not in CDP tree"));
+                        return S_OK;
+                    }
+                    AiLog::info(QStringLiteral("injectFile: picked input nodeId=%1")
+                                  .arg(nodeId));
+                    ++m_injectTicket;
+                    QJsonObject params{
+                        { QStringLiteral("nodeId"), nodeId },
+                        { QStringLiteral("files"),
+                          QJsonArray{ nativePathForCdp(m_injectFilePath) } }
+                    };
+                    sendSetFileInputFiles(compactJson(params),
+                                          run,
+                                          QStringLiteral("file-input"));
+                    return S_OK;
+                });
+            m_webView->CallDevToolsProtocolMethod(
+              L"DOM.querySelector",
+              compactJson(query).toStdWString().c_str(),
+              queryCallback.Get());
+            return S_OK;
+        });
     m_webView->CallDevToolsProtocolMethod(
-      L"DOM.setFileInputFiles", json.toStdWString().c_str(), done.Get());
+      L"DOM.getDocument", L"{\"pierce\":true}", docCallback.Get());
+}
+
+void WebView2Host::sendSetFileInputFiles(const QString& paramsJson,
+                                         quint64 run,
+                                         const QString& via)
+{
+    if (!m_webView || run != m_injectRun || m_injectFinished) {
+        return;
+    }
+    const quint64 ticket = ++m_injectTicket;
+    QTimer::singleShot(3000, this, [this, run, ticket, via]() {
+        if (ticket != m_injectTicket || run != m_injectRun || m_injectFinished) {
+            return;
+        }
+        AiLog::warn(QStringLiteral("injectFile: %1 setFileInputFiles timed out").arg(via));
+        advanceImageStep(run, QStringLiteral("%1 timeout").arg(via));
+    });
+    auto done =
+      Callback<ICoreWebView2CallDevToolsProtocolMethodCompletedHandler>(
+        [this, run, ticket, via](HRESULT result,
+                                 LPCWSTR returnObjectAsJson) -> HRESULT {
+            if (ticket != m_injectTicket || run != m_injectRun || m_injectFinished) {
+                return S_OK;
+            }
+            ++m_injectTicket; // cancel the timeout above
+            bool ok = SUCCEEDED(result);
+            QString raw = returnObjectAsJson
+                            ? QString::fromWCharArray(returnObjectAsJson)
+                            : QStringLiteral("{}");
+            const QJsonDocument doc = QJsonDocument::fromJson(raw.toUtf8());
+            if (ok && doc.isObject()) {
+                const QJsonObject obj = doc.object();
+                if (obj.contains(QStringLiteral("error")) ||
+                    obj.value(QStringLiteral("code")).isDouble()) {
+                    ok = false;
+                }
+            } else if (ok && !doc.isObject() && !raw.trimmed().isEmpty() &&
+                       raw.trimmed() != QStringLiteral("null")) {
+                // A non-object reply that is not {} is usually a CDP error.
+                if (raw.contains(QStringLiteral("error"))) {
+                    ok = false;
+                }
+            }
+            if (ok) {
+                finishImageSuccess(run, via, raw.trimmed().isEmpty() ? QStringLiteral("{}") : raw);
+            } else {
+                AiLog::warn(QStringLiteral("injectFile: %1 setFileInputFiles failed: %2")
+                              .arg(via, raw.left(200)));
+                advanceImageStep(run, QStringLiteral("%1 setFileInputFiles failed").arg(via));
+            }
+            return S_OK;
+        });
+    m_webView->CallDevToolsProtocolMethod(
+      L"DOM.setFileInputFiles", paramsJson.toStdWString().c_str(), done.Get());
+}
+
+QString WebView2Host::imageBase64() const
+{
+    QFile file(m_injectFilePath);
+    if (!file.open(QIODevice::ReadOnly)) {
+        return QString();
+    }
+    return QString::fromLatin1(file.readAll().toBase64());
+}
+
+void WebView2Host::enableFileChooserInterception(
+  bool enabled,
+  quint64 run,
+  const std::function<void(bool)>& done)
+{
+    Q_UNUSED(run)
+    if (!m_webView) {
+        if (enabled) {
+            m_chooserIntercepting = false;
+        }
+        if (done) {
+            done(false);
+        }
+        return;
+    }
+    const QJsonObject params{ { QStringLiteral("enabled"), enabled } };
+    const QString json = compactJson(params);
+    auto afterSet =
+      Callback<ICoreWebView2CallDevToolsProtocolMethodCompletedHandler>(
+        [this, enabled, done](HRESULT result, LPCWSTR raw) -> HRESULT {
+            bool ok = SUCCEEDED(result);
+            if (ok && raw != nullptr) {
+                const QString text = QString::fromWCharArray(raw).trimmed();
+                if (text.contains(QStringLiteral("error")) ||
+                    text.contains(QStringLiteral("\"code\""))) {
+                    ok = false;
+                }
+            }
+            if (!enabled || !ok) {
+                m_chooserIntercepting = false;
+            } else {
+                m_chooserIntercepting = true;
+            }
+            if (enabled) {
+                if (done) {
+                    done(ok);
+                }
+            }
+            return S_OK;
+        });
+    if (enabled) {
+        // Page events (fileChooserOpened) are delivered only while the Page
+        // domain is enabled.
+        m_webView->CallDevToolsProtocolMethod(L"Page.enable", L"{}", nullptr);
+    }
+    m_webView->CallDevToolsProtocolMethod(
+      L"Page.setInterceptFileChooserDialog",
+      json.toStdWString().c_str(),
+      afterSet.Get());
+}
+
+void WebView2Host::handleFileChooserEvent()
+{
+    if (!m_waitingForFileChooser) {
+        return;
+    }
+    const quint64 run = m_fileChooserRun;
+    m_waitingForFileChooser = false;
+    enableFileChooserInterception(false, run);
+    if (!m_webView || run != m_injectRun || m_injectFinished) {
+        return;
+    }
+    const QJsonObject obj =
+      QJsonDocument::fromJson(m_fileChooserEventJson.toUtf8()).object();
+    const int backendNodeId =
+      obj.value(QStringLiteral("backendNodeId")).toInt(-1);
+    if (backendNodeId <= 0) {
+        AiLog::warn(QStringLiteral("injectFile: file chooser event had no backendNodeId"));
+        finishImageFailure(run, QStringLiteral("file chooser event unusable"));
+        return;
+    }
+    AiLog::info(QStringLiteral("injectFile: file chooser intercepted backendNodeId=%1")
+                  .arg(backendNodeId));
+    QJsonObject params{
+        { QStringLiteral("files"),
+          QJsonArray{ nativePathForCdp(m_injectFilePath) } },
+        { QStringLiteral("backendNodeId"), backendNodeId }
+    };
+    sendSetFileInputFiles(compactJson(params),
+                          run,
+                          QStringLiteral("file-chooser-input"));
+}
+
+void WebView2Host::finishImageSuccess(quint64 run,
+                                      const QString& method,
+                                      const QString& resultJson)
+{
+    if (run != m_injectRun || m_injectFinished) {
+        return;
+    }
+    m_injectFinished = true;
+    ++m_injectTicket;
+    m_waitingForFileChooser = false;
+    if (m_chooserIntercepting) {
+        enableFileChooserInterception(false, run);
+    }
+    AiLog::info(QStringLiteral("injectFile: succeeded via %1").arg(method));
+    const QString json = resultJson.trimmed().isEmpty()
+                           ? compactJson(QJsonObject{ { QStringLiteral("method"),
+                                                        method } })
+                           : resultJson;
+    emit fileInjected(json);
+}
+
+void WebView2Host::finishImageFailure(quint64 run, const QString& reason)
+{
+    if (run != m_injectRun || m_injectFinished) {
+        return;
+    }
+    m_injectFinished = true;
+    ++m_injectTicket;
+    m_waitingForFileChooser = false;
+    if (m_chooserIntercepting) {
+        enableFileChooserInterception(false, run);
+    }
+    AiLog::warn(QStringLiteral("injectFile: all methods failed (%1)").arg(reason));
+    emit fileInjected(compactJson(
+      QJsonObject{ { QStringLiteral("error"),
+                     QStringLiteral("inject failed: %1").arg(reason) } }));
 }
 
 namespace {
@@ -632,17 +1718,20 @@ const char* const kFocusEditorScript = R"JS(
 
 void WebView2Host::evalJson(
   const QString& script,
-  const std::function<void(const QString&)>& done)
+  const std::function<void(const QString&)>& done,
+  bool userGesture)
 {
     if (!m_webView) {
         return;
     }
-    const QJsonObject params = {
+    QJsonObject params = {
         { QStringLiteral("expression"), script },
         { QStringLiteral("returnByValue"), true }
     };
-    const QString json =
-      QString::fromUtf8(QJsonDocument(params).toJson(QJsonDocument::Compact));
+    if (userGesture) {
+        params.insert(QStringLiteral("userGesture"), true);
+    }
+    const QString json = compactJson(params);
     auto handler =
       Callback<ICoreWebView2CallDevToolsProtocolMethodCompletedHandler>(
         [done](HRESULT result, LPCWSTR raw) -> HRESULT {
@@ -711,23 +1800,225 @@ void WebView2Host::insertPrompt(const QString& text)
     if (!m_webView || text.isEmpty()) {
         return;
     }
-    evalJson(QString::fromLatin1(kFocusEditorScript),
-             [this, text](const QString& focusResult) {
-                 if (!m_webView ||
-                     focusResult != QStringLiteral("focused")) {
-                     AiLog::warn(QStringLiteral(
-                       "insertPrompt: no composer to type into"));
+    const quint64 ticket = ++m_promptTicket;
+    AiLog::info(QStringLiteral("insertPrompt: trying input methods (%1 chars)")
+                  .arg(text.size()));
+    focusEditorForPrompt(text, ticket, 0);
+}
+
+void WebView2Host::focusEditorForPrompt(const QString& text,
+                                        quint64 ticket,
+                                        int nextAttempt)
+{
+    if (!m_webView || ticket != m_promptTicket) {
+        return;
+    }
+    evalJson(buildFocusEditorScript(text),
+             [this, text, ticket, nextAttempt](const QString& raw) {
+                 if (!m_webView || ticket != m_promptTicket) {
                      return;
                  }
-                 const QJsonObject params = { { QStringLiteral("text"),
-                                               text } };
-                 const QString json = QString::fromUtf8(
-                   QJsonDocument(params).toJson(QJsonDocument::Compact));
-                 m_webView->CallDevToolsProtocolMethod(
-                   L"Input.insertText", json.toStdWString().c_str(), nullptr);
-                 AiLog::info(QStringLiteral("insertPrompt: %1 chars")
-                               .arg(text.size()));
+                 const QJsonObject obj =
+                   QJsonDocument::fromJson(raw.toUtf8()).object();
+                 if (!obj.value(QStringLiteral("ok")).toBool(false)) {
+                     AiLog::debug(QStringLiteral(
+                                    "insertPrompt: no editor before method %1")
+                                    .arg(nextAttempt));
+                 }
+                 runPromptAttempt(nextAttempt, text, ticket);
              });
+}
+
+void WebView2Host::runPromptAttempt(int attempt,
+                                    const QString& text,
+                                    quint64 ticket)
+{
+    if (!m_webView || ticket != m_promptTicket) {
+        return;
+    }
+    if (attempt > 4) {
+        finishPromptAttempt(text, false, QStringLiteral("all-methods-failed"));
+        return;
+    }
+    switch (attempt) {
+        case 0: {
+            // Trusted input insertion via CDP (the original method).
+            const QJsonObject params{ { QStringLiteral("text"), text } };
+            auto done =
+              Callback<ICoreWebView2CallDevToolsProtocolMethodCompletedHandler>(
+                [this, text, ticket](HRESULT, LPCWSTR) -> HRESULT {
+                    if (!m_webView || ticket != m_promptTicket) {
+                        return S_OK;
+                    }
+                    QTimer::singleShot(160, this, [this, text, ticket]() {
+                        verifyPromptAttempt(0, text, ticket);
+                    });
+                    return S_OK;
+                });
+            m_webView->CallDevToolsProtocolMethod(
+              L"Input.insertText",
+              compactJson(params).toStdWString().c_str(),
+              done.Get());
+            return;
+        }
+        case 1:
+            evalJson(buildPromptExecScript(text),
+                     [this, text, ticket](const QString&) {
+                         if (!m_webView || ticket != m_promptTicket) {
+                             return;
+                         }
+                         QTimer::singleShot(130, this, [this, text, ticket]() {
+                             verifyPromptAttempt(1, text, ticket);
+                         });
+                     });
+            return;
+        case 2:
+            evalJson(buildPromptValueScript(text),
+                     [this, text, ticket](const QString&) {
+                         if (!m_webView || ticket != m_promptTicket) {
+                             return;
+                         }
+                         QTimer::singleShot(130, this, [this, text, ticket]() {
+                             verifyPromptAttempt(2, text, ticket);
+                         });
+                     });
+            return;
+        case 3:
+            evalJson(buildPromptPasteScript(text),
+                     [this, text, ticket](const QString&) {
+                         if (!m_webView || ticket != m_promptTicket) {
+                             return;
+                         }
+                         QTimer::singleShot(160, this, [this, text, ticket]() {
+                             verifyPromptAttempt(3, text, ticket);
+                         });
+                     });
+            return;
+        case 4: {
+            // Last resort: system clipboard text + trusted Ctrl+V.
+            evalJson(buildFocusEditorScript(text),
+                     [this, text, ticket](const QString& raw) {
+                         if (!m_webView || ticket != m_promptTicket) {
+                             return;
+                         }
+                         const QJsonObject obj =
+                           QJsonDocument::fromJson(raw.toUtf8()).object();
+                         if (!obj.value(QStringLiteral("ok")).toBool(false)) {
+                             finishPromptAttempt(text, false,
+                                                 QStringLiteral("clipboard-no-editor"));
+                             return;
+                         }
+                         QClipboard* clipboard = QApplication::clipboard();
+                         auto backup = std::shared_ptr<QMimeData>(
+                           cloneMimeData(clipboard->mimeData()));
+                         clipboard->setText(text);
+                         QTimer::singleShot(60, this, [this, text, ticket, backup]() {
+                             if (!m_webView || ticket != m_promptTicket) {
+                                 restoreClipboardLater(this, backup, 0);
+                                 return;
+                             }
+                             dispatchCtrlKey('v', 86);
+                             QTimer::singleShot(280, this, [this, text, ticket, backup]() {
+                                 restoreClipboardLater(this, backup, 900);
+                                 if (!m_webView || ticket != m_promptTicket) {
+                                     return;
+                                 }
+                                 verifyPromptAttempt(4, text, ticket);
+                             });
+                         });
+                     });
+            return;
+        }
+        default:
+            return;
+    }
+}
+
+void WebView2Host::verifyPromptAttempt(int attempt,
+                                       const QString& text,
+                                       quint64 ticket)
+{
+    if (!m_webView || ticket != m_promptTicket) {
+        return;
+    }
+    evalJson(QString::fromLatin1(kVerifyPromptScript),
+             [this, attempt, text, ticket](const QString& raw) {
+                 if (!m_webView || ticket != m_promptTicket) {
+                     return;
+                 }
+                 const QJsonObject obj =
+                   QJsonDocument::fromJson(raw.toUtf8()).object();
+                 static const char* const kMethods[] = {
+                     "input-insert-text",
+                     "exec-command",
+                     "value-setter",
+                     "synthetic-paste-text",
+                     "clipboard-ctrl-v",
+                 };
+                 if (obj.value(QStringLiteral("ok")).toBool(false)) {
+                     finishPromptAttempt(text, true,
+                                         QString::fromLatin1(kMethods[attempt]));
+                     return;
+                 }
+                 if (attempt >= 4) {
+                     finishPromptAttempt(text, false,
+                                         QStringLiteral("all-methods-failed"));
+                     return;
+                 }
+                 AiLog::debug(QStringLiteral(
+                                "insertPrompt: method %1 not verified (%2), trying next")
+                                .arg(attempt)
+                                .arg(raw.left(120)));
+                 QTimer::singleShot(60, this, [this, attempt, text, ticket]() {
+                     runPromptAttempt(attempt + 1, text, ticket);
+                 });
+             });
+}
+
+void WebView2Host::finishPromptAttempt(const QString& text,
+                                       bool ok,
+                                       const QString& method)
+{
+    ++m_promptTicket; // latch: late callbacks from this run become no-ops
+    if (ok) {
+        AiLog::info(QStringLiteral("insertPrompt: succeeded via %1 (%2 chars)")
+                      .arg(method)
+                      .arg(text.size()));
+    } else {
+        AiLog::warn(QStringLiteral("insertPrompt: all methods failed (%1)")
+                      .arg(method));
+    }
+    emit promptInserted(ok);
+}
+
+void WebView2Host::dispatchCtrlKey(char key, int virtualKey)
+{
+    if (!m_webView) {
+        return;
+    }
+    const QString keyText = QString(QChar(key));
+    const QString code = key == 'v'   ? QStringLiteral("KeyV")
+                         : key == 'c' ? QStringLiteral("KeyC")
+                                      : QStringLiteral("KeyA");
+    auto send = [this, keyText, code, virtualKey](const QString& type) {
+        if (!m_webView) {
+            return;
+        }
+        QJsonObject params{
+            { QStringLiteral("type"), type },
+            { QStringLiteral("modifiers"), 2 }, // Ctrl
+            { QStringLiteral("key"), keyText },
+            { QStringLiteral("code"), code },
+            { QStringLiteral("windowsVirtualKeyCode"), virtualKey },
+            { QStringLiteral("nativeVirtualKeyCode"), virtualKey }
+        };
+        m_webView->CallDevToolsProtocolMethod(
+          L"Input.dispatchKeyEvent",
+          compactJson(params).toStdWString().c_str(),
+          nullptr);
+    };
+    send(QStringLiteral("keyDown"));
+    QTimer::singleShot(40, this, [send]() { send(QStringLiteral("keyUp")); });
 }
 
 void WebView2Host::autoSend()

@@ -88,6 +88,70 @@
         <source>e.g. What is this error about?</source>
         <translation>例如：这个报错是什么意思？</translation>
     </message>
+    <message>
+        <source>Custom AI websites</source>
+        <translation>自定义 AI 网站</translation>
+    </message>
+    <message>
+        <source>Add any AI chat website. It gets its own tab in the AI window and profile; screenshots are injected by trying several methods (file input, upload button, paste/drop, clipboard).</source>
+        <translation>添加任意 AI 聊天网站。它会在 AI 窗口中拥有独立标签页和独立配置；截图会依次尝试多种注入方式（文件输入框、上传按钮、粘贴/拖放、剪贴板）。</translation>
+    </message>
+    <message>
+        <source>Name (optional)</source>
+        <translation>名称（可选）</translation>
+    </message>
+    <message>
+        <source>https://example.com/chat</source>
+        <translation>https://example.com/chat</translation>
+    </message>
+    <message>
+        <source>Add</source>
+        <translation>添加</translation>
+    </message>
+    <message>
+        <source>Remove</source>
+        <translation>移除</translation>
+    </message>
+    <message>
+        <source>No custom websites yet.</source>
+        <translation>还没有自定义网站。</translation>
+    </message>
+    <message>
+        <source>Open and sign in</source>
+        <translation>打开并登录</translation>
+    </message>
+    <message>
+        <source>No AI service is selected.</source>
+        <translation>尚未选择 AI 服务。</translation>
+    </message>
+    <message>
+        <source>This website is already in the list (%1).</source>
+        <translation>这个网站已经在列表里了（%1）。</translation>
+    </message>
+    <message>
+        <source>Remove custom AI</source>
+        <translation>移除自定义 AI</translation>
+    </message>
+    <message>
+        <source>Remove %1 from the AI services? Its login session and page tab will be deleted.</source>
+        <translation>要从 AI 服务中移除 %1 吗？它的登录会话和页面标签也会被删除。</translation>
+    </message>
+    <message>
+        <source>Please enter a website address</source>
+        <translation>请输入网站地址</translation>
+    </message>
+    <message>
+        <source>The address cannot contain spaces</source>
+        <translation>地址中不能包含空格</translation>
+    </message>
+    <message>
+        <source>That is not a valid website address</source>
+        <translation>这不是有效的网站地址</translation>
+    </message>
+    <message>
+        <source>Only http:// and https:// websites are supported</source>
+        <translation>只支持 http:// 或 https:// 开头的网站</translation>
+    </message>
 </context>
 <context>
     <name>AiConversationWindow</name>

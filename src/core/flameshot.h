@@ -80,6 +80,12 @@ public slots:
     // the AI window (used by the wizard and by the AI settings tab).
     void useWebProvider(const QString& providerId);
 
+    // Apply edited custom-provider settings to the live AI window (add / drop
+    // tabs) and make sure the configured default still exists.
+    void reloadAiProviders();
+    // Change the default screenshot target without opening/showing its page.
+    void setDefaultAiProvider(const QString& providerId);
+
     // Call right before QCoreApplication::quit(). The AI window normally
     // refuses to close (it parks offscreen so WebView2 survives), and that
     // refusal also cancels the shutdown - the process then stays alive after
@@ -113,6 +119,11 @@ public slots:
     // disappears, that pinning closes an open capture, and that a later
     // park/showForRequest (the next screenshot) still brings it back.
     void runAiPinDiagnostic();
+
+    // Unattended injection check (`--ai-web` + AISHOT_AI_INJECT_DIAG=1): sends
+    // one generated screenshot to the default provider so the multi-method
+    // image/prompt ladder can be exercised against a local test page.
+    void runAiInjectDiagnostic();
 
     // Escape (cancelled capture) decision: with the pin on, only the capture
     // goes away and the conversation window returns; otherwise both go.

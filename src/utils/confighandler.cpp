@@ -105,6 +105,8 @@ static QMap<class QString, QSharedPointer<ValueHandler>>
     // Text typed into the provider's chat box together with the screenshot.
     // Usually a question ("what does this error mean"). Empty is the default.
     OPTION("aiScreenshotPrompt"          ,String             (""             )),
+    // User-added AI websites (JSON array, written by the AI settings page).
+    OPTION("customAiProviders"           ,String             (""             )),
     // Local OCR and in-place translation.
     // Open the translation result window right after a capture is accepted and
     // run OCR + translation without another click (off: the toolbar button and

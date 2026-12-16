@@ -3,11 +3,13 @@
 
 #include "welcomewizard.h"
 
+#include "ai/aiproviders.h"
 #include "config/setshortcutwidget.h"
 #include "rope/ropewindow.h"
 #include "utils/confighandler.h"
 #include "utils/globalvalues.h"
 
+#include <QButtonGroup>
 #include <QCheckBox>
 #include <QCoreApplication>
 #include <QDesktopServices>
@@ -26,7 +28,6 @@
 #include <QVBoxLayout>
 
 namespace {
-const char* const kDeepSeekId = "deepseek";
 const char* const kDoubaoId = "doubao";
 const char* const kHotkeyName = "TAKE_SCREENSHOT";
 
@@ -294,16 +295,40 @@ QWidget* WelcomeWizard::buildProviderPage()
     intro->setWordWrap(true);
     layout->addWidget(intro);
 
-    m_deepSeekRadio = new QRadioButton(tr("DeepSeek"), page);
-    m_doubaoRadio = new QRadioButton(tr("Doubao (豆包)"), page);
-    layout->addWidget(m_deepSeekRadio);
-    layout->addWidget(m_doubaoRadio);
-
+    m_providerGroup = new QButtonGroup(page);
+    m_providerGroup->setExclusive(true);
+    const QVector<AiProviderSpec> providers = ai::allProviders();
     const QString configured = ConfigHandler().defaultAiProvider();
-    if (configured == QString::fromLatin1(kDoubaoId)) {
-        m_doubaoRadio->setChecked(true);
-    } else {
-        m_deepSeekRadio->setChecked(true);
+    QString toCheck = configured;
+    bool configuredExists = false;
+    for (const AiProviderSpec& spec : providers) {
+        if (spec.id == configured) {
+            configuredExists = true;
+            break;
+        }
+    }
+    if (!configuredExists) {
+        toCheck = QStringLiteral("doubao");
+    }
+    bool checkedAny = false;
+    for (const AiProviderSpec& spec : providers) {
+        const QString label = spec.id == QStringLiteral("doubao")
+                                ? tr("Doubao (豆包)")
+                                : spec.name;
+        auto* radio = new QRadioButton(label, page);
+        radio->setProperty("providerId", spec.id);
+        radio->setProperty("providerName", label);
+        radio->setToolTip(spec.url);
+        m_providerGroup->addButton(radio);
+        m_providerRadios.append(radio);
+        layout->addWidget(radio);
+        if (spec.id == toCheck && !checkedAny) {
+            radio->setChecked(true);
+            checkedAny = true;
+        }
+    }
+    if (!checkedAny && !m_providerRadios.isEmpty()) {
+        m_providerRadios.first()->setChecked(true);
     }
 
     layout->addStretch(1);
@@ -367,12 +392,11 @@ QWidget* WelcomeWizard::buildSignInPage()
     });
     // Keep the button label in sync with the radio buttons on the previous
     // page, even when the user steps forward and back.
-    connect(m_deepSeekRadio, &QRadioButton::toggled, this, [this](bool) {
-        refreshFooter();
-    });
-    connect(m_doubaoRadio, &QRadioButton::toggled, this, [this](bool) {
-        refreshFooter();
-    });
+    for (QRadioButton* radio : m_providerRadios) {
+        connect(radio, &QRadioButton::toggled, this, [this](bool) {
+            refreshFooter();
+        });
+    }
 
     layout->addStretch(1);
     return page;
@@ -384,16 +408,23 @@ QWidget* WelcomeWizard::buildSignInPage()
 
 QString WelcomeWizard::selectedProviderId() const
 {
-    return m_doubaoRadio != nullptr && m_doubaoRadio->isChecked()
-             ? QString::fromLatin1(kDoubaoId)
-             : QString::fromLatin1(kDeepSeekId);
+    for (QRadioButton* radio : m_providerRadios) {
+        if (radio != nullptr && radio->isChecked()) {
+            return radio->property("providerId").toString();
+        }
+    }
+    const QString configured = ConfigHandler().defaultAiProvider();
+    return configured.isEmpty() ? QString::fromLatin1(kDoubaoId) : configured;
 }
 
 QString WelcomeWizard::selectedProviderName() const
 {
-    return m_doubaoRadio != nullptr && m_doubaoRadio->isChecked()
-             ? tr("Doubao (豆包)")
-             : QStringLiteral("DeepSeek");
+    for (QRadioButton* radio : m_providerRadios) {
+        if (radio != nullptr && radio->isChecked()) {
+            return radio->property("providerName").toString();
+        }
+    }
+    return QStringLiteral("DeepSeek");
 }
 
 void WelcomeWizard::goNext()

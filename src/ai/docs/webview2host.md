@@ -23,7 +23,8 @@ WebView2Host(const QString& userDataFolder,   // 隔离的 User Data Folder（�
 | `navigate(const QString& url)` | 导航到 URL；控制器未就绪时缓存，就绪后自动导航（pendingUrl 机制） |
 | `reload()` | 重载当前页（恢复空白/失效页面） |
 | `executeScript(const QString& script)` | 在页面执行 JS；视图未就绪则忽略 |
-| `injectFile(const QString& filePath)` | 通过 CDP `DOM.setFileInputFiles` 把本地文件注入页面 `<input type=file>`；注入前先 `activatePage()` |
+| `injectFile(const QString& filePath, bool custom = false)` | 把本地文件注入页面。先走可信 CDP `DOM.setFileInputFiles`；`custom=true`（自定义 AI 网站）重试窗口更短，失败后依次回退：JS 文件输入（Shadow DOM / 同源 iframe 深度查找）→ 合成 `paste`/`drop` 图片 File → 系统剪贴板图片 + 真实 Ctrl+V → 点击上传按钮并拦截文件选择框。任意一种成功即 emit `fileInjected({...})`；全部失败 emit `fileInjected({"error":"inject failed: ..."})`。注入前先 `activatePage()` |
+| `insertPrompt(const QString& text)` | 向编辑器写入提示词并校验。依次尝试：CDP `Input.insertText` → JS `execCommand('insertText')` → 原生 value setter/文本节点 + `input` 事件 → 合成文本 `paste` → 系统剪贴板文本 + 真实 Ctrl+V；完成（无论成功失败）emit `promptInserted(ok)` |
 | `activatePage()` | 发 CDP `Page.bringToFront`，把页面标记为前台标签（浏览器 tab 激活语义）。**不导航、不重载、不清 DOM** |
 | `notifyHostMoved()` | 顶层窗口被移动（bounds 不变）后调用 `NotifyParentWindowPositionChanged()`。截图 park/restore 时必须调用 |
 | `restoreSurface()` | 窗口从离屏 / 最小化回来后重新武装控件：`NotifyParentWindowPositionChanged` → `put_Bounds(真实尺寸)` → `activatePage` → `forceRepaint`。**没有对应的 hide 方法** |
@@ -41,13 +42,23 @@ WebView2Host(const QString& userDataFolder,   // 隔离的 User Data Folder（�
 | `sourceChanged(const QString& url)` | 文档 URL 变化（`SourceChanged`），含 SPA 路由切换。地址栏刷新用 |
 | `faviconChanged(const QPixmap&)` | 站点图标（`ICoreWebView2_15::add_FaviconChanged` + `GetFavicon(PNG)`）。旧 runtime 没有 `_15` 时不会触发，调用方必须保留内置兜底 |
 | `newWindowRequested(const QString& url)` | 页面请求新窗口（`target="_blank"`、`window.open()`、Ctrl+点击、页面内搜索提交）。回调里**先 `put_Handled(TRUE)` 取消系统窗口**再发此信号；`url` 为空表示 `about:blank` 脚本弹窗（已被丢弃，不发信号） |
-| `fileInjected(const QString& resultJson)` | `injectFile` 完成，返回 CDP 结果 JSON |
+| `fileInjected(const QString& resultJson)` | `injectFile` 完成：成功为 CDP 结果或 `{"method":"js-file-input" \| "synthetic-paste" \| "clipboard-paste" \| "file-chooser-input" \| "click-upload-js-input"}`；失败为 `{"error":"..."}` |
+| `promptInserted(bool ok)` | `insertPrompt` 的所有尝试结束后触发一次：`true` 表示页面编辑器里已校验到提示词文本 |
 
 ## 内部实现要点
 
 - **异步创建**：环境/控制器经 WRL Callback 异步创建，`navigate` 在就绪前调用会被缓存（`m_pendingUrl`），就绪后真正导航。
 - **HWND 宿主**：用 `Qt::WA_NativeWindow` 强制原生窗口，直接以 `winId()` 作控制器宿主。
-- **CDP 注入**：`DOM.getDocument(pierce:true)` → `DOM.querySelector(pierce:true, "input[type=file]")` → `DOM.setFileInputFiles`。豆包把 file input 藏在 Shadow DOM，必须 `pierce`；SPA 渲染慢，找不到 input 时 500ms 重试最多 10 次。**不要手动 dispatch change**——`setFileInputFiles` 自身会触发 change，手动派发会让豆包上传两张图。
+- **CDP 注入（主路径，内置站点保持不变）**：`DOM.getDocument(pierce:true)` → `DOM.querySelector(pierce:true, "input[type=file]")` → `DOM.setFileInputFiles`。豆包把 file input 藏在 Shadow DOM，必须 `pierce`；SPA 渲染慢，找不到 input 时 500ms 重试最多 10 次（自定义站点只快试 2 次，然后进回退链）。**不要手动 dispatch change**——`setFileInputFiles` 自身会触发 change，手动派发会让豆包上传两张图。
+- **自定义站点多路注入（`injectFile(path, custom=true)`）**：
+  1. **CDP 文件输入（先选对框）**：JS 深度遍历 open Shadow DOM + 同源 iframe，给所有 `input[type=file]` 打分（`accept` 是否收图片、id/name/aria-label 像不像聊天附件、是否靠近编辑器、排除头像/封面、header/nav 扣分），只对最佳输入框打 `data-aishot-file-pick="1"` 并交给 CDP `setFileInputFiles`，避免把截图塞进头像上传框。Shadow DOM 里 CDP 查不到时自动落到下一步。
+  2. **JS 文件输入**：用 `DataTransfer` 把图片 File 赋给最佳 `input[type=file].files` 并派发 `input`/`change`（无需临时文件路径依赖，Shadow DOM/iframe 可用）。
+  3. **合成粘贴/拖放**：构造图片 `File` + `DataTransfer`，在最佳编辑器上派发 `ClipboardEvent('paste')`（若页面未 `preventDefault` 再试 `dragenter/dragover/drop`）；`preventDefault` 视为站点接受。
+  4. **系统剪贴板图片 + 真实 Ctrl+V**：`QClipboard::setImage` 后 CDP `Input.dispatchKeyEvent` 发 Ctrl+V（有 userGesture 语义）；前后用 `MutationObserver` + 编辑器/附件变化判断页面是否真的变了，没变继续下一步；剪贴板稍后恢复原内容（且只在仍由本应用占用时恢复）。
+  5. **上传按钮 + 文件选择框拦截**：先 CDP `Page.enable` + `Page.setInterceptFileChooserDialog(true)`（注册 `Page.fileChooserOpened` 事件接收器），再找带 upload/attach/图片/附件等文案的可见按钮并真实点击（`Runtime.evaluate` 带 `userGesture:true`）；事件带回 `backendNodeId` 后直接 `DOM.setFileInputFiles({backendNodeId, files})`，不弹系统文件框。若点击只创建了 input/菜单：等 1.5s 后关闭拦截、发 Esc 关菜单、再试一次 JS 文件输入。
+  - 每一步都带 run 令牌（`m_injectRun`）和超时/单次完成锁；旧步骤的回调不会污染新一次注入，也不会重复上传。结果/方法写日志 `injectFile: succeeded via ...`。
+- **提示词多路写入与校验（`insertPrompt`）**：先 JS 深度查找最佳编辑器（contenteditable/textarea/textbox，跨 Shadow DOM/同源 iframe，按面积、提示词类 class/id、位置靠下、排除搜索/登录框打分），聚焦并把光标放到末尾；依次尝试 ① CDP `Input.insertText` ② `execCommand('insertText')` ③ 原生 value setter（textarea/input）或文本节点插入（contenteditable）+ `InputEvent` ④ 合成文本 `ClipboardEvent('paste')` ⑤ 系统剪贴板文本 + Ctrl+V，每次 130–280ms 后用 `innerText/value` 校验提示词是否出现（规范化空白、允许开头片段匹配），成功即停。全部失败 emit `promptInserted(false)`；`AiConversationWindow` 等 `promptInserted`（或 3s 兜底）后再触发自动发送，确保提示词先于点击 Send。
+- **宿主校验放宽到同站家族**：`isAllowedInjectionTarget()` 使用 `get_Source()` 的 host 与 `navigate()` 记录的 host 比较，允许 `example.com ↔ www.example.com ↔ *.example.com` 这种自定义站点常见跳转别名；仍拒绝外部第三方域名。
 - **环境参数（辅助，非白屏解法）**：`createController()` 通过 SDK 本地 `ICoreWebView2EnvironmentOptions::put_AdditionalBrowserArguments` 传 `--disable-backgrounding-occluded-windows`、`--disable-renderer-backgrounding`、`--disable-background-timer-throttling`、`--disable-features=CalculateNativeWinOcclusion`。窗口 park 到屏幕外时可能被判 occluded，这些参数防止 Chromium 降频。**绝不传 `--disable-gpu*`**（软件合成会让 hide/show 后无法恢复画面）。
   - ⚠️ **不要用 `CoCreateInstance` + 硬编码 CLSID 创建 options**：本机实测 `REGDB_E_CLASSNOTREG (0x80040154)`，**参数全部静默失效**（历史上 `--disable-gpu` 其实从未生效过）。必须用 SDK 头文件 `WebView2EnvironmentOptions.h` 的本地类 `Microsoft::WRL::Make<CoreWebView2EnvironmentOptions>()`。
   - ⚠️ 该头用了 Clang 专属 `__attribute__((annotate(...)))`，MSVC 下 include 前后用 `#define __attribute__(x)` / `#undef` 中和。生效确认日志：`anti-backgrounding browser args enabled`（info）。
@@ -59,7 +70,8 @@ WebView2Host(const QString& userDataFolder,   // 隔离的 User Data Folder（�
 - **窗口移动通知**：`parkOffscreen()` / `restoreFromOffscreen()` 改的是顶层窗口位置，控制器 bounds 没变，必须调 `notifyHostMoved()`，否则 WebView2 仍按旧屏幕位置合成，恢复后是一片空白。
 - **注入诊断日志**：`injectFile` 无 webView、`retry exhausted`（10 次 nodeId=0）、`setWebLifecycleState(active) failed` 均为 warn 级，Release 也落盘——白屏时靠这几行区分 CDP 是否挂起。
 - **进程监控**：监听 `ProcessFailed` 事件记录渲染进程崩溃。
-- **注入目标校验**：`navigate()` 记下 `m_expectedHost`；`injectFile()` 先经 `isAllowedInjectionTarget()` 用 `get_Source()` 比对 host，不匹配则拒绝注入并 `emit fileInjected({"error":"blocked host"})`。禁止把截图注入到外链/重定向后的第三方页面。
+- **注入目标校验**：`navigate()` 记下 `m_expectedHost`；`injectFile()` 先经 `isAllowedInjectionTarget()` 用 `get_Source()` 比对 host（允许同站 www/子域别名），不匹配则拒绝注入并 `emit fileInjected({"error":"blocked host"})`。禁止把截图注入到外链/重定向后的第三方页面。
+- **诊断**：`--ai-web` + `AISHOT_AI_INJECT_DIAG=1` 会向默认站点发送一张测试图（加 `AISHOT_INJECT_DIAG_QUIT=1` 约 12s 后自动退出），用于搭配本地测试页验证各回退方式；日志按方法打印 `injectFile: step N -> next (...)` / `succeeded via ...` / `insertPrompt: succeeded via ...`。
 - **重绘合并**：`forceRepaint()` 仍用 `m_repaintPending` 合并同轮请求，但正常流程已无调用点；`resizeController` 仍拒绝 `isVisible()==false` 与退化尺寸（<200×100）。
 - **日志**：统一走 `ai/ailogging.h` 的 `AiLog`（分级、轮转、脱敏），本类不再自带 `logLine`。
 - **非 Windows 兜底**：`#ifdef Q_OS_WIN` 之外提供空实现，保证跨平台编译。

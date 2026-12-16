@@ -576,6 +576,25 @@ void Flameshot::attachDiagnosticCapture()
                                        : QStringLiteral("false")));
 }
 
+void Flameshot::runAiInjectDiagnostic()
+{
+    AiLog::info(QStringLiteral("INJECT-DIAG: sending test screenshot"));
+    if (!m_aiSession) {
+        AiLog::warn(QStringLiteral("INJECT-DIAG: no AI session"));
+        return;
+    }
+    QImage image(360, 220, QImage::Format_RGB888);
+    image.fill(QColor(60, 140, 210));
+    m_aiSession->submitScreenshot(image, QRect());
+    if (qEnvironmentVariableIsSet("AISHOT_INJECT_DIAG_QUIT")) {
+        QTimer::singleShot(6500, this, []() {
+            AiLog::info(QStringLiteral("INJECT-DIAG: quitting"));
+            Flameshot::instance()->prepareForQuit();
+            QCoreApplication::quit();
+        });
+    }
+}
+
 void Flameshot::runAiPinDiagnostic()
 {
     AiLog::info(QStringLiteral("AIPIN-DIAG: begin"));
@@ -1471,6 +1490,24 @@ void Flameshot::useWebProvider(const QString& providerId)
     m_aiConversationWindow->setDefaultWebProvider(providerId);
     m_aiConversationWindow->openWebProvider(providerId);
     m_aiConversationWindow->showForRequest();
+}
+
+void Flameshot::reloadAiProviders()
+{
+    if (m_aiSession) {
+        m_aiSession->reloadProviders();
+    }
+}
+
+void Flameshot::setDefaultAiProvider(const QString& providerId)
+{
+    if (providerId.isEmpty()) {
+        return;
+    }
+    ConfigHandler().setDefaultAiProvider(providerId);
+    if (m_aiConversationWindow != nullptr) {
+        m_aiConversationWindow->setDefaultWebProvider(providerId);
+    }
 }
 
 void Flameshot::info()
