@@ -102,7 +102,10 @@ public:
     bool isCaptureActive() const { return m_captureActive; }
 
     // Register a web provider (creates its tab). Safe to call repeatedly.
-    void registerWebProvider(const WebProvider& provider);
+    // `leftmost` inserts the new tab in front of every existing tab (used for
+    // a newly added default site): it only shifts indices, existing pages and
+    // their WebView2 hosts are not touched.
+    void registerWebProvider(const WebProvider& provider, bool leftmost = false);
 
     // Ids of every registered provider tab (built-in and custom).
     QStringList webProviderIds() const;
@@ -141,11 +144,9 @@ public:
     // Empty if none registered.
     QString defaultWebProviderId() const;
 
-    // Override the default send target without touching the tab order. The
-    // welcome wizard uses it so the service the user just picked receives the
-    // next screenshot, even though the tab bar was built at startup. A tab is
-    // never moved: reordering at runtime would hide a WebView2 host and that
-    // permanently kills its renderer (see INVARIANTS.md).
+    // Make `providerId` the leftmost tab, i.e. the default send target. The
+    // default provider is always the first tab; callers persist the choice in
+    // General/defaultAiProvider (a user drag persists it too via tabMoved).
     void setDefaultWebProvider(const QString& providerId);
 
     // The id of the leftmost tab (the default send target).
@@ -378,7 +379,6 @@ private:
     QTimer* m_spinnerTimer = nullptr;
     int m_spinnerFrame = 0;
     int m_browserSeq = 0;              // names browser profiles per session
-    QString m_defaultProviderOverride; // see setDefaultWebProvider()
     bool m_programmaticSwitch = false; // suppress webProviderSwitched during
                                        // programmatic setCurrentWidget
     bool m_parked = false;             // window is offscreen for a capture

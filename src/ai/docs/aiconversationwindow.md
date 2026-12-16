@@ -39,6 +39,8 @@ struct WebProvider {
 | `parkOffscreen()` / `restoreFromOffscreen(generation)` | 截图时把**仍可见**的窗口移出虚拟桌面 / 移回；**绝不调用 `hide()`**。`generation` 防止上一轮截图迟到的 `destroyed` 回调误恢复本轮 park |
 | `parkGeneration()` / `isParked()` | 供 `Flameshot::gui()` 绑定恢复代次 |
 | `defaultWebProviderId()` | 返回最左 Web 标签的服务商 ID（默认发送目标） |
+| `setDefaultWebProvider(providerId)` | 把该服务商标签移到最左（`QTabBar::moveTab(index, 0)`），最左 = 默认发送目标；新增默认站点则由 `registerWebProvider(provider, true)` 直接 `insertTab(0)` |
+| `registerWebProvider(provider, leftmost)` | `leftmost=true` 时插到标签栏最前，只影响索引不碰已有页面；默认追加到末尾 |
 | `defaultTargetId()` / `isDefaultTargetChat()` | 最左标签的目标 ID / 是否为 API 模式 |
 | `activateWebProvider(providerId)` | 激活指定服务商标签 |
 | `showForRequest()` | 先 `restoreFromOffscreen()`，再显示/前置窗口；**必须在任何 CDP 注入之前调用**。不刷新、不唤醒。会顺带清除 `dismissed` 状态（用户主动要看，就重新打开） |

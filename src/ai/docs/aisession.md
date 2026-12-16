@@ -32,7 +32,7 @@ restore / dismiss / 托盘 / 诊断）与**截图调度**。
 | 方法 | 触发者 | 行为 |
 |---|---|---|
 | `init()` | `Flameshot::initAi()` | 建窗口、连接信号、调用 `reloadProviders()` 注册内置站点 + 配置里的自定义站点（默认站点排在最左）、900ms 后预热默认站点 |
-| `reloadProviders()` | 设置页增删自定义站点 / 切默认 / 启动 | 比较 `General/customAiProviders` 与窗口已注册 tab：新增站点注册新 tab（运行时追加，绝不重排已有 tab），移除的站点销毁 tab 并清 profile；若 `General/defaultAiProvider` 失效则回退到 `doubao`；最后 `setDefaultWebProvider()` 保持发送目标一致 |
+| `reloadProviders()` | 设置页增删自定义站点 / 切默认 / 启动 | 比较 `General/customAiProviders` 与窗口已注册 tab：新增站点中若为默认站点用 `registerWebProvider(..., true)` 插到最左，其余追加到末尾（不重排已有 tab）；移除的站点销毁 tab 并清 profile；若 `General/defaultAiProvider` 失效则回退到 `doubao`；最后 `setDefaultWebProvider()` 把默认站点标签移到最左，保证最左 = 发送目标 |
 | `release()` | `Flameshot::releaseAi()` | 销毁窗口 + 强删本进程留下的所有临时截图（幂等） |
 | `submitScreenshot(image, anchor)` | `CaptureWidget::aiSearchRequested` | 落盘 JPEG → 把窗口摆到选区旁边 → 发给默认目标 |
 | `presentDefaultProvider()` | 托盘 / 全局热键 | 不发图，只把默认站点页面摆出来 |

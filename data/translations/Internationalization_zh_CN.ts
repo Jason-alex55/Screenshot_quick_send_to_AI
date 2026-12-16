@@ -3036,8 +3036,8 @@ Custom key bindings will be lost.</source>
     </message>
     <message>
         <location line="+4"/>
-        <source>Screenshots are sent to this service by default. You can still switch tabs at any time, and change this later in the configuration window.</source>
-        <translation>截图默认发送到这个服务。你随时可以在窗口里切换标签，之后也能在配置窗口里改。</translation>
+        <source>In the AI Search window, screenshots are sent to the AI on the far left. You can drag the AI tabs left or right at any time to change the default AI.</source>
+        <translation>在AI搜窗口中，截图默认发给最左边的AI，你随时可以在窗口里左右拖动AI标签页以切换默认AI</translation>
     </message>
     <message>
         <location line="+7"/>

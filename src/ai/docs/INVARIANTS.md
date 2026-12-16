@@ -354,7 +354,7 @@ capture destroyed: superseded by a newer capture             ← 必须出现，
 |---|---|---|---|
 | 触发点 | `Flameshot::initAi()` 末尾 `QTimer::singleShot(900, ...)`；另在 `gui()` 建好浮层后 150 ms 兜底一次（与框选并行） | 在构造里同步调用（启动卡住）；在 `gui()` 里同步调用（浮层要等 WebView2 才出现） | 启动变慢 / Alt+S 不出浮层 |
 | 预热几个 | 遍历所有 web tab，**发送目标排第一**，其余随后，同一轮循环里全部 `navigate()`（不做错峰）；已存在 `webView` 的跳过 | 每次都重建；或把顺序写死成豆包优先 | 刷新掉对话 / 用户换了默认却预热错的页 |
-| 默认是哪个先预热 | `defaultWebProviderId()`：欢迎向导的 override 优先，用户拖过标签后 `QTabBar::tabMoved` 会清掉 override → 取**最左**的 provider | 用固定索引 | 用户把 DeepSeek 拖到左边后，预热/发送目标还是豆包 |
+| 默认是哪个先预热 | `defaultWebProviderId()`：读当前 tab 顺序的**最左** web provider（没有 override；选默认/新增默认会把该标签插/移到最左，拖动标签也会写回配置） | 用固定索引；或保留一个「默认 override 但标签不排第一」的分叉状态 | 默认 AI 不是第一个标签（用户新建的默认 AI 跑到最右） |
 | 非当前标签 | 页面 widget 被 QTabWidget 隐藏、controller 保持 visible（`WebView2Host::hideEvent` 明确不翻转 IsVisible），等价于"用户切走的后台标签" | 为了"预热"给隐藏标签 `put_IsVisible(FALSE)` | 渲染进程被杀 → 切过去永久白屏 |
 | 预热时窗口状态 | `parkOffscreen()` → `show()`（`WA_ShowWithoutActivating` 只在这一次 show 期间置位）→ `setTaskbarEntryVisible(false)` | 只 `new WebView2Host` 不 show；或 `hide()` 后再 show | 宿主 HWND 从未可见 → 白屏 / 渲染进程不启动 |
 | 预热后的语义 | `m_dismissed = true`：等同于"用户还没打开过这个窗口" | 不设（保持 false） | 任何一次普通截图结束，`restoreFromOffscreen()` 都会把 AI 窗口弹到屏幕上 |

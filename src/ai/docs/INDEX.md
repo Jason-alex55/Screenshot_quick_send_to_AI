@@ -83,10 +83,12 @@ AIShot 只有**一种** AI 传输方式：**Web 模式**。截图通过 CDP 注�
 
 ## 五、关键约定（跨接口）
 
-- **站点注册**：在 `AiSession::init()` 里。每个站点一个标签 + 独立 WebView2
-  User Data Folder（Cookie 不互串）。欢迎向导选中的站点注册在最前，因此它占据
-  最左标签 = 默认发送目标。**运行时不重排标签**（重排会隐藏 WebView2 宿主，
-  永久杀死渲染进程）。
+- **站点注册与顺序**：在 `AiSession::init()` 里。每个站点一个标签 + 独立 WebView2
+  User Data Folder（Cookie 不互串）。**最左标签就是默认发送目标**：
+  startup 先注册默认站点；运行时新增默认站点用 `insertTab(0)` 插到最前（只挪索引，
+  不碰已有页面）；把已有站点设为默认走 `QTabBar::moveTab(index, 0)`（与用户拖动
+  标签同一路径，实测活着的 WebView2 仍可 CDP 注入）；用户拖动标签后 `tabMoved`
+  把新的最左站点写回 `General/defaultAiProvider`，重启后仍排第一。
 - **操作去重**：`m_sentProviders` 记录"本张截图已发给哪些站点"，新截图时清空。
 - **临时文件**：`%LOCALAPPDATA%\AIShot\AIShot\temp\<uuid>.jpg`。注入后延迟 30s
   删除；启动时清 1 小时前的残留；`release()` 强删本次全部（截图属敏感数据）。

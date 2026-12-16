@@ -274,11 +274,15 @@ AiConversationWindow::AiConversationWindow(QWidget* parent)
     m_tabs->setTabsClosable(true);
     m_tabBar = m_tabs->findChild<QTabBar*>();
     if (m_tabBar) {
-        // Re-ordering tabs is an explicit "this order is what I want" action;
-        // from then on the leftmost provider is the send target (the wizard's
-        // override must not win over a manual drag).
+        // A drag is the user choosing the new default: the leftmost provider
+        // tab is always the send target, so persist the new order too (the
+        // next launch registers that provider first).
         connect(m_tabBar, &QTabBar::tabMoved, this, [this](int, int) {
-            m_defaultProviderOverride.clear();
+            const QString leftmost = defaultWebProviderId();
+            if (!leftmost.isEmpty() &&
+                ConfigHandler().defaultAiProvider() != leftmost) {
+                ConfigHandler().setDefaultAiProvider(leftmost);
+            }
         });
     }
 
@@ -612,7 +616,8 @@ void AiConversationWindow::setCaptureActive(bool active)
     }
 }
 
-void AiConversationWindow::registerWebProvider(const WebProvider& provider)
+void AiConversationWindow::registerWebProvider(const WebProvider& provider,
+                                               bool leftmost)
 {
     if (m_webTabs.contains(provider.id)) {
         return;
@@ -626,10 +631,13 @@ void AiConversationWindow::registerWebProvider(const WebProvider& provider)
     webLayout->addWidget(buildWebToolbar(tab));
     setAddressText(tab, provider.url);
 
-    // addTab() may emit currentChanged; suppress it so registration does not
-    // look like a user tab switch (which would re-send a screenshot).
+    // addTab()/insertTab() may emit currentChanged; suppress it so
+    // registration does not look like a user tab switch (which would re-send
+    // a screenshot).
     m_programmaticSwitch = true;
-    const int index = m_tabs->addTab(tab->widget, provider.name);
+    const int index = leftmost
+                        ? m_tabs->insertTab(0, tab->widget, provider.name)
+                        : m_tabs->addTab(tab->widget, provider.name);
     m_programmaticSwitch = false;
     // Providers are permanent: strip the close button the tab bar just added.
     removeCloseButton(index);
@@ -685,9 +693,6 @@ void AiConversationWindow::removeWebProvider(const QString& providerId)
         tab->webView = nullptr;
     }
     m_webTabs.remove(providerId);
-    if (m_defaultProviderOverride == providerId) {
-        m_defaultProviderOverride.clear();
-    }
     tab->widget->deleteLater();
     delete tab;
     if (!folder.isEmpty()) {
@@ -1440,16 +1445,10 @@ void AiConversationWindow::reloadWeb()
 
 QString AiConversationWindow::defaultWebProviderId() const
 {
-    // A provider picked in the welcome wizard wins over the tab order: the tab
-    // bar is built once at startup and must not be reordered while WebView2
-    // hosts are alive.
-    if (!m_defaultProviderOverride.isEmpty() &&
-        m_webTabs.contains(m_defaultProviderOverride)) {
-        return m_defaultProviderOverride;
-    }
-    // Otherwise the leftmost web-provider tab is the default send target. The
-    // user can reorder tabs, so look at the current order rather than a fixed
-    // index.
+    // The leftmost web-provider tab is the default send target. The user can
+    // drag tabs (and choosing a default elsewhere moves it to the front), so
+    // always read the current tab order rather than a fixed index. Browser
+    // tabs are skipped: a screenshot is never sent to a page the user opened.
     for (int i = 0; i < m_tabs->count(); ++i) {
         const QString id = webProviderIdForWidget(m_tabs->widget(i));
         if (!id.isEmpty()) {
@@ -1461,7 +1460,18 @@ QString AiConversationWindow::defaultWebProviderId() const
 
 void AiConversationWindow::setDefaultWebProvider(const QString& providerId)
 {
-    m_defaultProviderOverride = providerId;
+    WebTab* tab = webTabForProvider(providerId);
+    if (!tab || !m_tabBar) {
+        return;
+    }
+    const int index = m_tabs->indexOf(tab->widget);
+    if (index <= 0) {
+        return; // already leftmost (or unknown)
+    }
+    // Move the tab itself so the default is always the first tab in the AI
+    // window. tabMoved keeps the QStackedWidget pages in sync; the move is the
+    // same operation as a user drag.
+    m_tabBar->moveTab(index, 0);
 }
 
 QString AiConversationWindow::defaultTargetId() const

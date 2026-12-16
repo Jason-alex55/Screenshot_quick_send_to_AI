@@ -288,9 +288,9 @@ QWidget* WelcomeWizard::buildProviderPage()
     layout->addWidget(title);
 
     auto* intro = new QLabel(
-      tr("Screenshots are sent to this service by default. You can still "
-         "switch tabs at any time, and change this later in the "
-         "configuration window."),
+      tr("In the AI Search window, screenshots are sent to the AI on the far "
+         "left. You can drag the AI tabs left or right at any time to change "
+         "the default AI."),
       page);
     intro->setWordWrap(true);
     layout->addWidget(intro);

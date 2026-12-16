@@ -125,9 +125,11 @@ void AiSession::reloadProviders()
                       .arg(defaultId));
     }
 
-    // On startup the default provider is registered first: the leftmost tab is
-    // the default send target. Runtime additions append at the end (never
-    // reorder live WebView2 hosts) and select the default via the override.
+    // On startup the default provider is registered first: the leftmost tab
+    // is the default send target. A site added at runtime that is the default
+    // is inserted as the first tab (shifting indices only, existing pages are
+    // untouched); the final setDefaultWebProvider() also moves the default tab
+    // to the front when it already existed.
     QVector<AiProviderSpec> order = specs;
     if (m_window->webProviderIds().isEmpty()) {
         std::stable_sort(order.begin(),
@@ -147,7 +149,7 @@ void AiSession::reloadProviders()
             provider.userDataFolder =
               base + QStringLiteral("/webview/") + spec.id;
             provider.custom = !spec.builtIn;
-            m_window->registerWebProvider(provider);
+            m_window->registerWebProvider(provider, spec.id == defaultId);
             AiLog::info(QStringLiteral("provider registered: %1 (%2)")
                           .arg(spec.id, AiLog::safeUrl(spec.url)));
         } else {
