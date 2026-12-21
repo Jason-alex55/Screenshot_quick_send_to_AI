@@ -4,10 +4,11 @@
 Layout produced under --out (upload the whole folder to ModelScope):
 
     manifest.json
+    README.md          (copied from packaging/model-packages/README.md)
     packages/
-        mt-runtime/ctranslate2.dll
-        mt-runtime/libiomp5md.dll
-        zh-en/{model.bin,config.json,source.spm,target.spm,shared_vocabulary.json}
+        mt-runtime/ctranslate2.dll.qz
+        mt-runtime/libiomp5md.dll.qz
+        zh-en/{model.bin,config.json,source.spm,target.spm,shared_vocabulary.json}.qz
         en-zh/...
         zh-ja/...
         ja-zh/...
@@ -186,6 +187,13 @@ def main() -> int:
     (out / "manifest.json").write_text(
         json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
     )
+    # Model card / license notes shown on the repository page. Kept in the
+    # packaging folder so a --clean rebuild still gets the README.
+    readme = Path(__file__).resolve().with_name("README.md")
+    if not readme.is_file():
+        print(f"missing README template: {readme}", file=sys.stderr)
+        return 1
+    shutil.copyfile(readme, out / "README.md")
 
     total = sum(f["size"] for c in components for f in c["files"])
     installed = sum(f["installedSize"] for c in components for f in c["files"])

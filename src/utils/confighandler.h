@@ -132,7 +132,8 @@ public:
     CONFIG_GETTER_SETTER(translateShowButton, setTranslateShowButton, bool)
     CONFIG_GETTER_SETTER(translateModelsDir, setTranslateModelsDir, QString)
     // Base URL of the downloadable component repository (manifest.json).
-    // AISHOT_TRANSLATE_PACKAGES_URL overrides it.
+    // Defaults to the public ModelScope repo; AISHOT_TRANSLATE_PACKAGES_URL
+    // overrides it.
     CONFIG_GETTER_SETTER(translatePackagesUrl, setTranslatePackagesUrl, QString)
     // Translation engine: "local" (default) or "deepseek" (API with local fallback).
     CONFIG_GETTER_SETTER(translateBackend, setTranslateBackend, QString)

@@ -61,7 +61,8 @@ public:
     static ComponentStore* instance();
 
     // Base URL resolution: AISHOT_TRANSLATE_PACKAGES_URL, then the
-    // translatePackagesUrl setting. Empty when no download source is set.
+    // translatePackagesUrl setting (defaults to the public ModelScope repo).
+    // Empty when the source is explicitly disabled.
     QString baseUrl() const;
     QString manifestUrl() const;
     QString modelsRoot() const;

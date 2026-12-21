@@ -17,6 +17,7 @@ AISHOT_TRANSLATE_PACKAGES_URL while testing).
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import sys
 from pathlib import Path
@@ -24,6 +25,45 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_DIR = ROOT / "build" / "model-packages"
 DEFAULT_REPO_NAME = "aishot-models"
+
+
+def validate_stage(folder: Path) -> list[str]:
+    """Only manifest.json, README.md and the .qz files listed in manifest.json.
+
+    Refuses to upload if the staged folder contains anything else (local notes,
+    logs, config files, temporary data), so personal information can never be
+    published by accident. The SDK's own `.ms_upload_cache` directory is an
+    internal upload cache and is ignored (not part of the repo). Returns the
+    list of files that will be uploaded.
+    """
+    manifest = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
+    expected = {"manifest.json", "README.md"}
+    for component in manifest.get("components", []):
+        for entry in component.get("files", []):
+            expected.add(entry["url"])
+
+    actual: set[str] = set()
+    for root, dirs, files in os.walk(folder):
+        dirs[:] = [d for d in dirs if d != ".ms_upload_cache"]
+        for name in files:
+            rel = (Path(root) / name).relative_to(folder).as_posix()
+            if rel == ".ms_upload_cache" or rel.startswith(".ms_upload_cache/"):
+                continue
+            actual.add(rel)
+
+    extra = sorted(actual - expected)
+    missing = sorted(expected - actual)
+    if extra:
+        raise ValueError(
+            "staged folder contains files not covered by the whitelist "
+            "(refusing to upload): " + ", ".join(extra)
+        )
+    if missing:
+        raise ValueError(
+            "staged folder is missing files listed in manifest.json: "
+            + ", ".join(missing)
+        )
+    return sorted(actual)
 
 
 def main() -> int:
@@ -48,6 +88,13 @@ def main() -> int:
         print(f"{folder} does not look like a staged package folder; run build.py first",
               file=sys.stderr)
         return 2
+    try:
+        staged_files = validate_stage(folder)
+    except (OSError, ValueError, KeyError) as exc:
+        print(f"upload check failed: {exc}", file=sys.stderr)
+        return 2
+    print(f"upload whitelist: {len(staged_files)} files "
+          f"(manifest.json, README.md, {len(staged_files) - 2} packages)")
 
     try:
         from modelscope_hub.api import HubApi
@@ -107,6 +154,7 @@ def main() -> int:
 
     base = f"https://www.modelscope.cn/models/{repo_id}/resolve/{args.revision}/"
     print("\nupload finished")
+    print(f"repo page:    https://www.modelscope.cn/models/{repo_id}")
     print(f"base URL:     {base}")
     print(f"manifest URL: {base}manifest.json")
     print(f"\nset translatePackagesUrl = {base}")

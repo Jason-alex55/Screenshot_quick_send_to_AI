@@ -127,9 +127,10 @@ static QMap<class QString, QSharedPointer<ValueHandler>>
     // of the application, so the folder is configurable and not compiled in.
     OPTION("translateModelsDir"          ,String             (QString()      )),
     // Downloadable component repository (manifest.json lives under this base
-    // URL). Filled with the hosted ModelScope address at release time; empty
-    // disables the download list with a clear message instead of failing.
-    OPTION("translatePackagesUrl"        ,String             (QString()      )),
+    // URL). Hosted on ModelScope (魔搭社区): aishot-models, master branch.
+    // AISHOT_TRANSLATE_PACKAGES_URL still overrides it; an explicit empty
+    // value in the ini disables the download list with a clear message.
+    OPTION("translatePackagesUrl"        ,String             ("https://www.modelscope.cn/models/Jasonazur/aishot-models/resolve/master/" )),
     // Translation engine: "local" (offline models) or "deepseek" (DeepSeek
     // chat completion API; any failure falls back to the local models).
     OPTION("translateBackend"            ,String             ("local"        )),
