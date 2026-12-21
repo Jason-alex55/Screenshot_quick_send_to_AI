@@ -3,7 +3,9 @@
 
 #include "translateconfigwidget.h"
 
+#include "componentstore.h"
 #include "config/settingsswitch.h"
+#include "modelruntime.h"
 #include "textanalysis.h"
 #include "tools/capturetool.h"
 #include "tools/translate/translatetool.h"
@@ -19,12 +21,17 @@
 #include <QGridLayout>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMessageBox>
+#include <QProgressBar>
 #include <QPushButton>
+#include <QShowEvent>
 #include <QSignalBlocker>
 #include <QStandardPaths>
 #include <QVBoxLayout>
 
+using translate::ComponentStore;
 using translate::Direction;
+using translate::PackageComponent;
 using translate::TranslateService;
 
 namespace {
@@ -107,6 +114,31 @@ TranslateConfigWidget::TranslateConfigWidget(QWidget* parent)
     apiNote->setWordWrap(true);
     apiLayout->addWidget(apiNote);
     layout->addWidget(m_apiGroup);
+
+    // ---- downloadable local-translation components ------------------------
+    auto* components = new QGroupBox(tr("本地翻译组件"), this);
+    auto* componentsLayout = new QVBoxLayout(components);
+    auto* componentNote = new QLabel(
+      tr("本地翻译按组件下载；基础组件约 22 MB，每个语言方向约 70 MB。"
+         "OCR 已随程序提供，无需下载。下载的模型保存在上面的模型目录中，离线可用。"),
+      components);
+    componentNote->setWordWrap(true);
+    componentsLayout->addWidget(componentNote);
+    m_componentRowsHost = new QWidget(components);
+    m_componentRowsLayout = new QVBoxLayout(m_componentRowsHost);
+    m_componentRowsLayout->setContentsMargins(0, 0, 0, 0);
+    m_componentRowsLayout->setSpacing(6);
+    componentsLayout->addWidget(m_componentRowsHost);
+    auto* componentFooter = new QHBoxLayout();
+    m_componentSource = new QLabel(components);
+    m_componentSource->setWordWrap(true);
+    m_componentSource->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    m_componentRefresh = new QPushButton(tr("刷新列表"), components);
+    m_componentRefresh->setObjectName(QStringLiteral("componentRefresh"));
+    componentFooter->addWidget(m_componentSource, 1);
+    componentFooter->addWidget(m_componentRefresh);
+    componentsLayout->addLayout(componentFooter);
+    layout->addWidget(components);
 
     // ---- behaviour ---------------------------------------------------------
     auto* behavior = new QGroupBox(tr("行为"), this);
@@ -241,6 +273,22 @@ TranslateConfigWidget::TranslateConfigWidget(QWidget* parent)
         refreshModelStatus();
     });
 
+    auto* store = ComponentStore::instance();
+    connect(store, &ComponentStore::manifestChanged, this, [this]() {
+        refreshComponentPanel();
+        refreshModelStatus();
+    });
+    connect(store, &ComponentStore::componentChanged, this, [this](const QString& id) {
+        updateComponentRow(id);
+        updateComponentSummary();
+    });
+    connect(store, &ComponentStore::componentFinished, this, [this](const QString&, bool, const QString&) {
+        refreshModelStatus();
+    });
+    connect(m_componentRefresh, &QPushButton::clicked, store, [store]() {
+        store->reloadManifest();
+    });
+
     updateComponents();
 }
 
@@ -292,6 +340,7 @@ void TranslateConfigWidget::updateComponents()
         const bool ocrLoaded = TranslateService::instance()->isOcrLoaded();
         m_warmStatus->setText(ocrLoaded ? tr("OCR 模型已在内存中") : QString());
     }
+    refreshComponentPanel();
 }
 
 void TranslateConfigWidget::refreshBackendState()
@@ -333,6 +382,11 @@ void TranslateConfigWidget::refreshModelStatus()
         ok << QStringLiteral("OCR");
     } else {
         missing << QStringLiteral("OCR（ocr/det.onnx、ocr/rec.onnx）");
+    }
+    if (translate::localRuntimeInstalled(root)) {
+        ok << tr("翻译运行时");
+    } else {
+        missing << tr("本地翻译基础组件（runtime/ctranslate2.dll、libiomp5md.dll）");
     }
     const QVector<Direction> directions = translate::allDirections();
     for (Direction direction : directions) {
@@ -395,5 +449,213 @@ void TranslateConfigWidget::warmUpNow()
     if (m_preloadMtCheck->isChecked() || !service->isMtLoaded(direction)) {
         m_warmStatus->setText(tr("正在加载翻译模型（%1）…").arg(direction));
         service->preloadTranslation(direction);
+    }
+}
+
+void TranslateConfigWidget::showEvent(QShowEvent* event)
+{
+    QWidget::showEvent(event);
+    // Ask for the component list the first time the page is shown (it is no
+    // use before that and avoids touching the network during startup).
+    if (!m_manifestRequested) {
+        m_manifestRequested = true;
+        auto* store = ComponentStore::instance();
+        if (!store->manifestLoaded() && !store->manifestLoading()) {
+            store->reloadManifest();
+        }
+    }
+}
+
+void TranslateConfigWidget::refreshComponentPanel()
+{
+    if (m_componentRowsLayout == nullptr) {
+        return;
+    }
+    for (const ComponentRow& row : m_componentRows) {
+        if (row.widget != nullptr) {
+            row.widget->deleteLater();
+        }
+    }
+    m_componentRows.clear();
+    auto* store = ComponentStore::instance();
+    const QVector<PackageComponent> list = store->components();
+    for (const PackageComponent& comp : list) {
+        auto* rowWidget = new QWidget(m_componentRowsHost);
+        rowWidget->setObjectName(QStringLiteral("componentRow_") + comp.id);
+        auto* rowLayout = new QHBoxLayout(rowWidget);
+        rowLayout->setContentsMargins(0, 0, 0, 0);
+        rowLayout->setSpacing(8);
+        auto* textColumn = new QVBoxLayout();
+        textColumn->setSpacing(1);
+        auto* title = new QLabel(comp.name, rowWidget);
+        QFont titleFont = title->font();
+        titleFont.setBold(true);
+        title->setFont(titleFont);
+        auto* detail = new QLabel(rowWidget);
+        detail->setWordWrap(true);
+        detail->setTextInteractionFlags(Qt::TextSelectableByMouse);
+        textColumn->addWidget(title);
+        textColumn->addWidget(detail);
+        auto* progress = new QProgressBar(rowWidget);
+        progress->setRange(0, 1000);
+        progress->setTextVisible(false);
+        progress->setFixedWidth(96);
+        progress->hide();
+        auto* action = new QPushButton(rowWidget);
+        action->setObjectName(QStringLiteral("componentAction_") + comp.id);
+        action->setMinimumWidth(72);
+        connect(action, &QPushButton::clicked, this, [this, id = comp.id]() {
+            onComponentAction(id);
+        });
+        rowLayout->addLayout(textColumn, 1);
+        rowLayout->addWidget(progress);
+        rowLayout->addWidget(action);
+        m_componentRowsLayout->addWidget(rowWidget);
+        ComponentRow row;
+        row.widget = rowWidget;
+        row.detail = detail;
+        row.progress = progress;
+        row.action = action;
+        m_componentRows.insert(comp.id, row);
+    }
+    for (auto it = m_componentRows.constBegin(); it != m_componentRows.constEnd(); ++it) {
+        updateComponentRow(it.key());
+    }
+    updateComponentSummary();
+}
+
+void TranslateConfigWidget::updateComponentRow(const QString& id)
+{
+    auto it = m_componentRows.find(id);
+    if (it == m_componentRows.end() || it->widget == nullptr) {
+        return;
+    }
+    auto* store = ComponentStore::instance();
+    const PackageComponent comp = store->component(id);
+    if (comp.id.isEmpty()) {
+        return;
+    }
+    ComponentRow& row = *it;
+    const qint64 totalBytes = qMax<qint64>(1, comp.totalBytes());
+    const qint64 received = store->received(id);
+    const auto mb = [](qint64 bytes) {
+        return QString::number(double(bytes) / (1024.0 * 1024.0), 'f', 1);
+    };
+    const QString sizeText = tr("%1 MB").arg(mb(comp.totalBytes()));
+    QString detail;
+    switch (store->state(id)) {
+    case ComponentStore::State::Installed:
+        detail = tr("已安装 · %1").arg(sizeText);
+        if (!comp.description.isEmpty()) {
+            detail = comp.description + QStringLiteral(" · ") + detail;
+        }
+        row.action->setText(tr("删除"));
+        row.action->setEnabled(true);
+        row.progress->hide();
+        break;
+    case ComponentStore::State::Queued:
+        detail = tr("排队等待下载 · %1").arg(sizeText);
+        row.action->setText(tr("取消"));
+        row.action->setEnabled(true);
+        row.progress->setValue(0);
+        row.progress->show();
+        break;
+    case ComponentStore::State::Downloading: {
+        const int permille = int(qBound<qint64>(qint64(0), received * 1000 / totalBytes, qint64(1000)));
+        detail = tr("正在下载 %1 MB / %2 MB（%3%）")
+                   .arg(mb(received), mb(totalBytes))
+                   .arg(permille / 10);
+        row.action->setText(tr("取消"));
+        row.action->setEnabled(true);
+        row.progress->setValue(permille);
+        row.progress->show();
+        break;
+    }
+    case ComponentStore::State::Verifying:
+        detail = tr("正在校验 / 解压文件…");
+        row.action->setText(tr("取消"));
+        row.action->setEnabled(false);
+        row.progress->setValue(1000);
+        row.progress->show();
+        break;
+    case ComponentStore::State::Error:
+        detail = tr("下载失败：%1").arg(store->error(id));
+        if (!comp.description.isEmpty()) {
+            detail = comp.description + QStringLiteral(" · ") + detail;
+        }
+        row.action->setText(tr("重试"));
+        row.action->setEnabled(true);
+        row.progress->hide();
+        break;
+    case ComponentStore::State::Missing:
+    default:
+        detail = comp.description.isEmpty()
+                   ? tr("未安装 · %1").arg(sizeText)
+                   : tr("%1 · 未安装 · %2").arg(comp.description, sizeText);
+        row.action->setText(tr("下载"));
+        row.action->setEnabled(true);
+        row.progress->hide();
+        break;
+    }
+    row.detail->setText(detail);
+}
+
+void TranslateConfigWidget::updateComponentSummary()
+{
+    if (m_componentSource == nullptr) {
+        return;
+    }
+    auto* store = ComponentStore::instance();
+    const QString base = store->baseUrl();
+    QString text = base.isEmpty()
+                     ? tr("下载源：未配置")
+                     : tr("下载源：%1").arg(base);
+    if (store->manifestLoading()) {
+        text += QStringLiteral("  ") + tr("（正在获取组件列表…）");
+    } else if (!store->manifestError().isEmpty()) {
+        text += QStringLiteral("  ") + tr("（%1）").arg(store->manifestError());
+    } else if (store->manifestLoaded()) {
+        int installed = 0;
+        const QVector<PackageComponent> list = store->components();
+        for (const PackageComponent& comp : list) {
+            if (store->isInstalled(comp.id)) {
+                ++installed;
+            }
+        }
+        text += QStringLiteral("  ") +
+                tr("（已安装 %1 / %2 个组件）").arg(installed).arg(list.size());
+    }
+    m_componentSource->setText(text);
+}
+
+void TranslateConfigWidget::onComponentAction(const QString& id)
+{
+    auto* store = ComponentStore::instance();
+    const PackageComponent comp = store->component(id);
+    if (comp.id.isEmpty()) {
+        return;
+    }
+    switch (store->state(id)) {
+    case ComponentStore::State::Missing:
+    case ComponentStore::State::Error:
+        store->download(id);
+        break;
+    case ComponentStore::State::Queued:
+    case ComponentStore::State::Downloading:
+        store->cancel(id);
+        break;
+    case ComponentStore::State::Installed: {
+        const auto answer = QMessageBox::question(
+          this,
+          tr("删除本地翻译组件"),
+          tr("确定删除「%1」吗？删除后需要重新下载才能离线使用。").arg(comp.name));
+        if (answer == QMessageBox::Yes) {
+            store->remove(id);
+            refreshModelStatus();
+        }
+        break;
+    }
+    case ComponentStore::State::Verifying:
+        break;
     }
 }

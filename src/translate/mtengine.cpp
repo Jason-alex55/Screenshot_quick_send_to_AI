@@ -3,6 +3,7 @@
 
 #include "mtengine.h"
 
+#include "modelruntime.h"
 #include "textanalysis.h"
 
 #include <QDir>
@@ -102,6 +103,15 @@ struct MtEngine::Impl
         };
         if (wantedDirection.isEmpty()) {
             return fail(QStringLiteral("没有可用的翻译方向"));
+        }
+        // ctranslate2.dll is delay-loaded and only installed by the
+        // downloadable local-translation base component. Check before any
+        // CTranslate2 symbol is touched so a fresh install gets a clear
+        // instruction instead of a delay-load exception.
+        if (!localRuntimeInstalled(root)) {
+            return fail(QStringLiteral(
+              "未安装本地翻译基础组件（ctranslate2.dll、libiomp5md.dll）。"
+              "请到 设置 → 翻译 → 本地翻译组件 下载后再试；也可以改用 DeepSeek API。"));
         }
         const ModelFiles files = filesFor(root, wantedDirection);
         for (const QString& path :

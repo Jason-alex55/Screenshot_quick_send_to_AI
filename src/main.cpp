@@ -29,6 +29,7 @@
 #include "scroll/scrolltheme.h"
 #include "scroll/scrollwindow.h"
 #include "scroll/scrollzoomview.h"
+#include "translate/componentdownloadtest.h"
 #include "translate/translatetest.h"
 #include "translate/translateflowtest.h"
 #include "translate/translateservice.h"
@@ -1297,12 +1298,15 @@ int main(int argc, char* argv[])
     const bool translateE2eTestArg =
       argc == 2 &&
       QString::fromLocal8Bit(argv[1]) == QStringLiteral("--translate-e2e-test");
+    const bool translateDownloadTestArg =
+      argc == 2 &&
+      QString::fromLocal8Bit(argv[1]) == QStringLiteral("--translate-download-test");
 
     // No arguments, or the explicit startup switch, launches the resident
     // process without opening a foreground window.
     if (argc == 1 || startInTray || aiWebArg || pinDpiTestArg || scrollTestArg ||
         scrollE2eArg || scrollUiArg || ocrTestArg || translateTestArg ||
-        translateUiTestArg || translateE2eTestArg) {
+        translateUiTestArg || translateE2eTestArg || translateDownloadTestArg) {
         QApplication app(argc, argv);
         configureTranslation(translator, qtTranslator);
 
@@ -1360,6 +1364,18 @@ int main(int argc, char* argv[])
             }
             qInfo().noquote() << text;
             return failures == 0 ? 0 : 1;
+        }
+        if (translateDownloadTestArg) {
+            QStringList report;
+            const int failures = translate::runTranslateDownloadTest(&report);
+            const QString text = report.join(QLatin1Char('\n'));
+            QFile out(QDir::tempPath() + QStringLiteral("/aishot-translate-download-test.txt"));
+            if (out.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+                out.write(text.toUtf8());
+                out.close();
+            }
+            qInfo().noquote() << text;
+            return failures == 0 ? 0 : 3;
         }
         if (translateUiTestArg || translateE2eTestArg) {
             QStringList report;

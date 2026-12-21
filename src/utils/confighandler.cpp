@@ -126,6 +126,10 @@ static QMap<class QString, QSharedPointer<ValueHandler>>
     // Empty = <AppDataLocation>/models. Model files are updated independently
     // of the application, so the folder is configurable and not compiled in.
     OPTION("translateModelsDir"          ,String             (QString()      )),
+    // Downloadable component repository (manifest.json lives under this base
+    // URL). Filled with the hosted ModelScope address at release time; empty
+    // disables the download list with a clear message instead of failing.
+    OPTION("translatePackagesUrl"        ,String             (QString()      )),
     // Translation engine: "local" (offline models) or "deepseek" (DeepSeek
     // chat completion API; any failure falls back to the local models).
     OPTION("translateBackend"            ,String             ("local"        )),

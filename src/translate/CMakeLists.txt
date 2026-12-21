@@ -53,6 +53,13 @@ target_include_directories(
   flameshot PRIVATE "${_ort_include}" "${_ct2_include}" "${_sp_include}"
                     "${AISHOT_DEPS_DIR}/ct2-src/third_party/spdlog/include")
 target_link_libraries(flameshot "${_ort_lib}" "${_ct2_lib}" "${_sp_lib}")
+if(WIN32)
+  # The runtime DLL is delivered as a downloadable component ("本地翻译基础组件"),
+  # so the executable must still start when it is absent. The delay-load hook in
+  # ct2delayload.cpp loads it from <modelsRoot>/runtime on first use.
+  target_link_options(flameshot PRIVATE "/DELAYLOAD:ctranslate2.dll")
+  target_link_libraries(flameshot delayimp)
+endif()
 # A custom target rather than POST_BUILD: this directory does not own the
 # flameshot target, so a POST_BUILD on it is refused.
 set(_runtime_dlls "${_ort_dll}" "${_ct2_dll}" "${_ct2_omp}")
@@ -74,6 +81,11 @@ target_sources(
           textanalysis.cpp
           mtengine.h
           mtengine.cpp
+          modelruntime.h
+          modelruntime.cpp
+          ct2delayload.cpp
+          componentstore.h
+          componentstore.cpp
           backgroundfill.h
           backgroundfill.cpp
           translationlayout.h
@@ -91,4 +103,6 @@ target_sources(
           translatetest.h
           translatetest.cpp
           translateflowtest.h
-          translateflowtest.cpp)
+          translateflowtest.cpp
+          componentdownloadtest.h
+          componentdownloadtest.cpp)

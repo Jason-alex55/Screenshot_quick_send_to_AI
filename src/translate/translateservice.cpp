@@ -5,6 +5,7 @@
 
 #include "ai/ailogging.h"
 #include "deepseekengine.h"
+#include "modelruntime.h"
 #include "ocrengine.h"
 #include "utils/confighandler.h"
 
@@ -24,19 +25,6 @@ namespace translate {
 namespace {
 
 constexpr int kCacheCapacity = 2048;
-
-QString modelsRootFromEnvironment(const QString& configured)
-{
-    const QByteArray env = qgetenv("AISHOT_MODELS_DIR");
-    if (!env.isEmpty()) {
-        return QString::fromLocal8Bit(env);
-    }
-    if (!configured.isEmpty()) {
-        return configured;
-    }
-    return QDir(QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation))
-      .filePath(QStringLiteral("models"));
-}
 
 } // namespace
 
@@ -86,13 +74,7 @@ TranslateService* TranslateService::instance()
 
 QString TranslateService::modelsRoot() const
 {
-    // ConfigHandler reads QSettings on the calling (UI) thread here; the value
-    // is then copied into the worker lambda, so workers never touch QSettings.
-    QString configured;
-    if (QCoreApplication::instance() != nullptr) {
-        configured = ConfigHandler().translateModelsDir();
-    }
-    return modelsRootFromEnvironment(configured);
+    return modelsRootDir();
 }
 
 void TranslateService::requestOcr(quint64 requestId,

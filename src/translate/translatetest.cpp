@@ -113,7 +113,7 @@ bool containsNormalized(const QString& haystack, const QString& needle)
 
 } // namespace
 
-QString modelsRootDir()
+QString testModelsRootDir()
 {
     const QByteArray env = qgetenv("AISHOT_MODELS_DIR");
     if (!env.isEmpty()) {
@@ -128,7 +128,7 @@ int runOcrSelfTest(QStringList* reportOut)
     QStringList report;
     TestLog log{ &report };
 
-    const QString modelsRoot = modelsRootDir();
+    const QString modelsRoot = testModelsRootDir();
     const QString dir = ocrModelDir(modelsRoot);
 
     OcrEngine engine;
@@ -926,7 +926,7 @@ int runTranslateSelfTest(QStringList* reportOut)
     }
 
     // ---- translation engine -------------------------------------------------
-    const QString modelsRoot = modelsRootDir();
+    const QString modelsRoot = testModelsRootDir();
     const bool modelsInstalled = QFileInfo::exists(
       MtEngine::modelDir(modelsRoot, QStringLiteral("zh-en")) + QStringLiteral("/model.bin"));
     if (!modelsInstalled) {

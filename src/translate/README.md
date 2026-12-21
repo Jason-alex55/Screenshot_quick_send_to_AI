@@ -25,6 +25,8 @@
 | `translateconfigwidget.*` | 设置 → 翻译：本地/DeepSeek 翻译引擎选择与 API 配置、OCR/翻译说明、自动翻译、工具栏按钮、预加载、默认方向、模型目录 |
 | `translatetest.*` | `--ocr-test`、`--translate-test` 自检 |
 | `translateflowtest.*` | `--translate-ui-test`、`--translate-e2e-test` 端到端自检 |
+| `componentstore.*`、`componentdownloadtest.*` | 本地翻译组件清单解析、按需下载/校验/续传/删除与 `--translate-download-test` 自检 |
+| `modelruntime.*`、`ct2delayload.cpp` | 模型根目录/运行时路径解析、`ctranslate2.dll` 延迟加载钩子 |
 | `../tools/translate/` | 工具栏 `TranslateTool` 与老配置按钮列表兼容（`ensureTranslationToolbarEntry`） |
 | `../tools/ocr/` | 工具栏「文字识别」`OcrTool`（`TYPE_TEXT_OCR` / `REQ_TEXT_OCR`）与老配置补插（`ensureOcrToolbarEntry`） |
 
@@ -83,7 +85,7 @@ AI_shot_deps/
 
 - **CTranslate2** 直接用 PyPI wheel 里的 `ctranslate2.dll`：`dumpbin /exports` 导出符号 → 生成 `.def` → `lib.exe -machine:x64 -def:... -out:ctranslate2.lib`，避免在无子模块 / 无 Intel OpenMP 的环境里从头编译。运行时必须同时带上 `libiomp5md.dll`。
 - **SentencePiece** 用 PyPI sdist 0.1.99（内置 protobuf-lite 与 absl），`-DSPM_ENABLE_SHARED=OFF -DSPM_BUILD_TEST=OFF -DSPM_ENABLE_TCMALLOC=OFF` 编出静态库；0.2.x 的 sdist 不自带 protobuf，需另配依赖。
-- 构建后自定义目标 `aishot_translate_runtime` 把 `onnxruntime.dll`、`ctranslate2.dll`、`libiomp5md.dll` 复制到 `AIShot.exe` 同目录。打包分发时这三个 DLL 是必需项。
+- 构建后自定义目标 `aishot_translate_runtime` 仍把 `onnxruntime.dll`、`ctranslate2.dll`、`libiomp5md.dll` 复制到 `AIShot.exe` 同目录，方便开发和测试直接运行。正式分发的“基本安装包”只需要内置 `onnxruntime.dll`（以及 OCR 模型）；`ctranslate2.dll` + `libiomp5md.dll` 已改为 `/DELAYLOAD:ctranslate2.dll` 延迟加载，作为可下载的「本地翻译基础组件」由用户在 设置 → 翻译 → 本地翻译组件 里按需安装。`ct2delayload.cpp` 在第一次真正用到 CTranslate2 时从 `<modelsRoot>/runtime/` 显式先加载 `libiomp5md.dll`、再加载 `ctranslate2.dll`（`LOAD_WITH_ALTERED_SEARCH_PATH`）；若那里没有 DLL 则回退到 exe 同目录（开发/测试用），都没有时 `MtEngine` 在触碰任何 CTranslate2 符号前就返回“未安装本地翻译基础组件”的中文提示，DeepSeek API 模式完全不受影响。
 
 ## 模型文件与安装
 
@@ -114,6 +116,23 @@ models/
   2. 这两个微调模型依赖解码器起始位置的 `<pad>` 嵌入，而 CTranslate2 的零起始嵌入会让输出只剩「。」。转换时需要把 `shared.weight[pad_id] * sqrt(d_model)` 加到 `decoder.position_encodings.encodings[0]` 再保存（当时的 `ZeroStartConverter`）。
 - 缺模型时浮条给出明确中文错误并保留原图，不会崩溃；某个方向加载失败也不会卸载已常驻的另一个方向。
 
+## 本地翻译组件按需下载
+
+本地翻译模型（以及 CTranslate2 运行时）不再要求随安装包分发，而是按组件下载：
+
+| 组件 id | 内容 | 下载大小（`.qz`） | 安装后大小 | 安装位置（相对模型根目录） |
+| --- | --- | --- | --- | --- |
+| `mt-runtime` | `ctranslate2.dll`、`libiomp5md.dll` | 22.6 MB | 67.1 MB | `runtime/` |
+| `zh-en` / `en-zh` | `model.bin`、`config.json`、`source.spm`、`target.spm`、`shared_vocabulary.json` | 约 70.7–71.1 MB | 82.5 MB | `translation/<id>/` |
+| `zh-ja` / `ja-zh` | 同上 | 约 70.9 / 67.4 MB | 84.7 MB | `translation/<id>/` |
+
+- **清单 `manifest.json`**：`{ version: 1, components: [{ id, name, description, requires: [...], files: [{ path, url, size, sha256, encoding, installedSize, installedSha256 }] }] }`。`path` 是相对模型根目录的安装路径，`url` 相对下载源根地址（也可写绝对 URL），`requires` 声明依赖（四个语言方向都依赖 `mt-runtime`）。`size` / `sha256` 针对下载到的压缩文件；`encoding: "qcompress"` 表示文件是 Qt `qCompress` 兼容格式（4 字节大端原始长度 + zlib 流），下载后由 `qUncompress` 解压，校验 `installedSize` 与 `installedSha256` 再把解压结果改名到最终路径。不带 `encoding` 时按原样落盘。`packaging/model-packages/build.py` 从本机模型和构建输出生成可直接上传的目录：`manifest.json` + `packages/<组件>/<文件>.qz`。
+- **下载实现 `componentstore.*`**：`ComponentStore` 单例负责拉取清单、维护队列、逐文件下载。点任一语言方向时先把未安装的依赖（`mt-runtime`）排到前面，基础组件下载好后再下语言文件；已存在且大小一致的文件直接跳过。下载使用临时 `.part` 文件 + HTTP `Range` 断点续传（服务器忽略 Range 返回 200 时自动清空重下），完成后校验字节数和 SHA-256，通过才 rename 到最终位置；失败保留明确错误，可点重试；`取消` 会中止当前请求但保留 `.part` 以便续传。`删除` 只删清单列出的文件并清理空目录，不会递归删其他内容。
+- **路径与配置**：下载源地址解析顺序为环境变量 `AISHOT_TRANSLATE_PACKAGES_URL` → 配置项 `translatePackagesUrl` → 空（未配置时设置页显示明确提示）。模型根目录沿用上面的 `AISHOT_MODELS_DIR` → `translateModelsDir` → 默认目录。下载源最终指向 ModelScope（魔搭社区）模型仓库的 `resolve/master/` 路径，打包上传后把地址填进配置默认值/环境变量即可。
+- **设置界面**（设置 → 翻译 → 本地翻译组件）：按清单动态列出每个组件的名称、说明、大小与状态（未安装 / 排队 / 下载中带进度条与百分比 / SHA-256 校验中 / 已安装 / 失败原因），按钮按状态切换为 下载 / 重试 / 取消 / 删除（删除会二次确认）。底部显示当前下载源、清单加载状态、已安装数量与「刷新列表」。首次显示该页时才拉取清单（测试环境未显示页面或未配置地址时不发网络请求）。下载完成后「模型文件」状态会同步刷新。
+- **打包脚本**：`python packaging/model-packages/build.py [--models-dir ...] [--runtime-dir ...] [--out build/model-packages] [--clean]`。默认读取 `%LOCALAPPDATA%/AIShot/AIShot/models/translation/*` 与 `build/src/Release/{ctranslate2,libiomp5md}.dll`，生成可直接整目录上传到 ModelScope 的 `build/model-packages/`（当前下载总大小约 303 MB，原始解压后约 402 MB，含 5 个组件 22 个 `.qz` 文件）。
+- **自检**：`AISHOT_TRANSLATE_PACKAGES_URL=<下载源> AIShot.exe --translate-download-test` → `%TEMP%/aishot-translate-download-test.txt`。用临时 `AISHOT_MODELS_DIR` 清空环境，验证清单 5 组件、`zh-en` 依赖 `mt-runtime` 且先下载运行时、文件落盘、字节数、删除组件（语言包删除保留共享运行时、运行时删除 DLL 文件）；若可执行文件旁没有开发用 DLL，还验证缺运行时给出中文提示而不是崩溃。
+
 ## 处理流水线
 
 1. 覆盖层点「翻译」（或选区自动触发）→ `InlineTranslator::start(selectionImage, direction)` → 后台线程 OCR：预处理 → 检测（长边 >1100 px 的截图缩到约 1024 px 长边再检测；<700 px 的小选区放大到最长 960 px）→ 识别裁剪取自未缩放的原图，CTC 解码 → 坐标回写选区坐标 → 行 / 块 / 段落阅读顺序。
@@ -143,6 +162,8 @@ models/
 AIShot.exe --ocr-test            -> %TEMP%/aishot-ocr-test.txt
 AIShot.exe --translate-test      -> %TEMP%/aishot-translate-test.txt
 AIShot.exe --translate-ui-test   -> %TEMP%/aishot-translate-ui-test.txt
+AISHOT_TRANSLATE_PACKAGES_URL=<源> AIShot.exe --translate-download-test
+                                 -> %TEMP%/aishot-translate-download-test.txt
 AIShot.exe --translate-e2e-test  -> %TEMP%/aishot-translate-e2e-test.txt
 ```
 
@@ -157,6 +178,7 @@ DPI 场景用 `QT_SCALE_FACTOR=1.25` / `1.5` 配 `AISHOT_TRANSLATE_E2E_SCREEN=1`
 | `--translate-test` | 60/60（新增 DeepSeek 地址拼接、JSON 解析/残缺 key/非 JSON 拒绝、本地 mock 服务请求头与结果、HTTP 401 错误、缺 Key 拒绝） |
 | `--translate-ui-test` | 62/62（新增自定义工具栏取消勾选/一次性迁移/翻译总开关同步断言） |
 | `--translate-e2e-test` | 124/124（含 `paragraph` 段落场景、`sentences` 多句段落场景与英文独立控件不合并断言） |
+| `--translate-download-test`（本地 HTTP 服务器，带 Range） | 18/18（清单解析、依赖排序、下载/解压/校验/落盘、删除；移走 exe 旁 DLL 时多 1 项，验证缺运行时中文提示且程序可正常启动） |
 | DPI 125% / 150%（screen 1） | 各 8/8 |
 | 旧功能 `--scroll-test` / `--scroll-ui-test` / `--scroll-e2e-test` / `--pin-dpi-test` | 全部返回 0 |
 
