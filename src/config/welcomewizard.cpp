@@ -31,10 +31,10 @@ const char* const kHotkeyName = "TAKE_SCREENSHOT";
 // the dialog taller than a laptop screen.
 constexpr int kGifMaxWidth = 512;
 constexpr int kGifMaxHeight = 288;
-// The AI settings screenshot is a 1000x680 window capture; shrink it further so
-// the AI page keeps the same height as the pages with a 16:9 GIF.
-constexpr int kScreenshotMaxWidth = 440;
-constexpr int kScreenshotMaxHeight = 300;
+// Settings screenshots are content-area crops (no window chrome), so they can
+// use almost the full column width without making the page too tall.
+constexpr int kScreenshotMaxWidth = 500;
+constexpr int kScreenshotMaxHeight = 400;
 
 // The AI button as it looks in the capture toolbar: a round button with the
 // sparkle glyph. Inline in the steps text so a first-time user can match the
@@ -106,9 +106,6 @@ WelcomeWizard::WelcomeWizard(QWidget* parent)
                 refreshFooter();
                 // Do not keep decoding frames for a page nobody can see.
                 const QWidget* current = m_pages->currentWidget();
-                if (m_translateMovie != nullptr) {
-                    m_translateMovie->setPaused(current != m_translatePage);
-                }
                 if (m_ropeMovie != nullptr) {
                     m_ropeMovie->setPaused(current != m_ropePage);
                 }
@@ -321,44 +318,32 @@ QWidget* WelcomeWizard::buildTranslatePage()
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(10);
 
-    auto* title =
-      new QLabel(tr("<h2>Translate and extract text</h2>"), page);
+    auto* title = new QLabel(tr("<h2>Translation</h2>"), page);
     layout->addWidget(title);
 
     auto* intro = new QLabel(
-      tr("Two toolbar buttons work on the selected area - nothing has to be "
-         "saved first."),
-      page);
+      tr("Configure an API or download a local translation model."), page);
     intro->setWordWrap(true);
     layout->addWidget(intro);
 
-    auto* body = new QLabel(
-      tr("<p>%1 <b>Translate</b> — the translation is drawn in place over the "
-         "original text. Common directions are detected automatically "
-         "(Chinese ↔ English, Japanese → Chinese); set a fixed direction or "
-         "enable auto-translate after capture in Settings → Translation.</p>"
-         "<p>%2 <b>Text recognition</b> — a panel opens on the right with the "
-         "recognized text; copy everything with one click.</p>")
-        .arg(toolGlyph("translate"), toolGlyph("ocr")),
-      page);
-    body->setWordWrap(true);
-    body->setTextFormat(Qt::RichText);
-    layout->addWidget(body);
-
-    auto* privacy = new QLabel(
-      tr("Both run locally by default: the screenshot and the recognized text "
-         "stay on this PC. In Settings → Translation you can switch translation "
-         "to the DeepSeek API - OCR stays local and only the recognized text "
-         "is sent."),
-      page);
-    privacy->setWordWrap(true);
-    layout->addWidget(privacy);
-
-    if (QWidget* gif = buildGifWidget(QStringLiteral("translate.gif"),
-                                      &m_translateMovie)) {
-        layout->addSpacing(4);
-        layout->addWidget(gif, 0, Qt::AlignHCenter);
+    if (QWidget* shot =
+          buildScreenshotWidget(QStringLiteral("translate-settings.png"))) {
+        layout->addSpacing(2);
+        layout->addWidget(shot, 0, Qt::AlignHCenter);
     }
+
+    auto* buttonRow = new QHBoxLayout();
+    buttonRow->addStretch(1);
+    auto* apiButton = new QPushButton(tr("Configure API"), page);
+    apiButton->setCursor(Qt::PointingHandCursor);
+    buttonRow->addWidget(apiButton);
+    buttonRow->addStretch(1);
+    layout->addLayout(buttonRow);
+    connect(apiButton,
+            &QPushButton::clicked,
+            this,
+            &WelcomeWizard::translateSettingsRequested);
+
     layout->addStretch(1);
     return page;
 }
@@ -452,13 +437,12 @@ QWidget* WelcomeWizard::buildAiPage()
          "screenshots: pick Doubao, DeepSeek or a website you add yourself, "
          "set a question to send with every screenshot, and decide whether the "
          "screenshot is sent automatically.</p>"
-         "<p>To use your own AI, enter a name and the website address (for "
-         "example <code>https://chat.example.com</code>) and click <b>Add</b>. "
-         "The new site gets its own tab in the AI window and becomes the "
-         "default; drag the tabs left or right in the AI window to change the "
-         "default — the leftmost tab always receives the screenshot. Open a "
-         "site once to sign in; the session is remembered, and AIShot tries "
-         "several ways to attach the screenshot until one works.</p>"),
+         "<p>To use your own AI, enter a name and the website address and "
+         "click <b>Add</b>. The new site gets its own tab in the AI window and "
+         "becomes the default; drag the tabs left or right in the AI window to "
+         "change the default — the leftmost tab always receives the screenshot. "
+         "Open a site once to sign in and the session is remembered; AIShot "
+         "tries several ways to attach the screenshot until one works.</p>"),
       card);
     body->setWordWrap(true);
     body->setTextFormat(Qt::RichText);

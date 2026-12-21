@@ -16,12 +16,14 @@ class QStackedWidget;
 //      tools and a shortcut to the toolbar-button settings
 //   2. customise the AI you use: what the AI settings page offers, a
 //      screenshot of it and a button that opens it
-//   3. translate and extract text
+//   3. translation: configure an API or download a local model, with a
+//      screenshot of the translation settings page and a button that opens it
 //   4. pin a shot on the desktop or hang it on the rope, plus the rope switch
 //
 // The dialog only collects choices. Opening the settings window is left to the
-// caller through settingsRequested() / aiSettingsRequested(), because it needs
-// the running Flameshot instance.
+// caller through settingsRequested() / aiSettingsRequested() /
+// translateSettingsRequested(), because it needs the running Flameshot
+// instance.
 class WelcomeWizard : public QDialog
 {
     Q_OBJECT
@@ -33,6 +35,8 @@ signals:
     void settingsRequested();
     // Open Settings on the AI page.
     void aiSettingsRequested();
+    // Open Settings on the translation page.
+    void translateSettingsRequested();
 
 protected:
     void showEvent(QShowEvent* event) override;
@@ -67,7 +71,6 @@ private:
     QWidget* m_ropePage = nullptr;
     QWidget* m_translatePage = nullptr;
     QMovie* m_ropeMovie = nullptr;
-    QMovie* m_translateMovie = nullptr;
     QCheckBox* m_ropeCheck = nullptr;
     QLabel* m_hotkeyValue = nullptr;
     QLabel* m_stepsLabel = nullptr;

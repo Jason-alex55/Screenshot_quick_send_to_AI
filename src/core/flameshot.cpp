@@ -1466,6 +1466,9 @@ void Flameshot::showWelcomeWizard()
     connect(wizard, &WelcomeWizard::aiSettingsRequested, this, [this]() {
         openSettings(ConfigWindow::Page::Ai);
     });
+    connect(wizard, &WelcomeWizard::translateSettingsRequested, this, [this]() {
+        openSettings(ConfigWindow::Page::Translate);
+    });
 
     connect(wizard, &QDialog::finished, this, [this, wizard](int) {
         // One visit is enough: the tray menu can reopen the wizard at any time.

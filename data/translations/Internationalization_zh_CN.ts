@@ -3137,12 +3137,24 @@ Custom key bindings will be lost.</source>
         <translation>&lt;h2&gt;自定义你要使用的 AI&lt;/h2&gt;</translation>
     </message>
     <message>
-        <source>&lt;p&gt;Open &lt;b&gt;Settings → AI&lt;/b&gt; to choose which AI receives your screenshots: pick Doubao, DeepSeek or a website you add yourself, set a question to send with every screenshot, and decide whether the screenshot is sent automatically.&lt;/p&gt;&lt;p&gt;To use your own AI, enter a name and the website address (for example &lt;code&gt;https://chat.example.com&lt;/code&gt;) and click &lt;b&gt;Add&lt;/b&gt;. The new site gets its own tab in the AI window and becomes the default; drag the tabs left or right in the AI window to change the default — the leftmost tab always receives the screenshot. Open a site once to sign in; the session is remembered, and AIShot tries several ways to attach the screenshot until one works.&lt;/p&gt;</source>
-        <translation>&lt;p&gt;打开 &lt;b&gt;设置 → AI&lt;/b&gt;，选择由哪个 AI 接收你的截图：可以选豆包、DeepSeek，或自己添加的网站；还能设置随每张截图一起发送的问题，以及是否自动发送截图。&lt;/p&gt;&lt;p&gt;想用自己的 AI，只需填写名称和网站地址（例如 &lt;code&gt;https://chat.example.com&lt;/code&gt;）再点 &lt;b&gt;添加&lt;/b&gt;。新网站会在 AI 窗口里拥有独立标签页并成为默认项；在 AI 窗口中左右拖动标签页即可切换默认 AI——最左边的标签页始终接收截图。网站打开登录一次即可，登录状态会被记住；不同网站的页面结构不一样，AIShot 会依次尝试多种方式把截图附上去，直到成功。&lt;/p&gt;</translation>
+        <source>&lt;p&gt;Open &lt;b&gt;Settings → AI&lt;/b&gt; to choose which AI receives your screenshots: pick Doubao, DeepSeek or a website you add yourself, set a question to send with every screenshot, and decide whether the screenshot is sent automatically.&lt;/p&gt;&lt;p&gt;To use your own AI, enter a name and the website address and click &lt;b&gt;Add&lt;/b&gt;. The new site gets its own tab in the AI window and becomes the default; drag the tabs left or right in the AI window to change the default — the leftmost tab always receives the screenshot. Open a site once to sign in and the session is remembered; AIShot tries several ways to attach the screenshot until one works.&lt;/p&gt;</source>
+        <translation>&lt;p&gt;打开 &lt;b&gt;设置 → AI&lt;/b&gt;，选择由哪个 AI 接收你的截图：可以选豆包、DeepSeek，或自己添加的网站；还能设置随每张截图一起发送的问题，以及是否自动发送截图。&lt;/p&gt;&lt;p&gt;想用自己的 AI，只需填写名称和网站地址再点 &lt;b&gt;添加&lt;/b&gt;。新网站会在 AI 窗口里拥有独立标签页并成为默认项；在 AI 窗口中左右拖动标签页即可切换默认 AI——最左边的标签页始终接收截图。网站打开登录一次即可，登录状态会被记住；不同网站的页面结构不一样，AIShot 会依次尝试多种方式把截图附上去，直到成功。&lt;/p&gt;</translation>
     </message>
     <message>
         <source>Open AI settings</source>
         <translation>进入 AI 设置页</translation>
+    </message>
+    <message>
+        <source>&lt;h2&gt;Translation&lt;/h2&gt;</source>
+        <translation>&lt;h2&gt;翻译功能&lt;/h2&gt;</translation>
+    </message>
+    <message>
+        <source>Configure an API or download a local translation model.</source>
+        <translation>配置 API 或下载本地翻译模型</translation>
+    </message>
+    <message>
+        <source>Configure API</source>
+        <translation>去配置 API</translation>
     </message>
 </context>
 </TS>
