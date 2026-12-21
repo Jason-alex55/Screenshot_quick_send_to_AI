@@ -22,6 +22,7 @@
 #include <QPushButton>
 #include <QSizePolicy>
 #include <QStackedWidget>
+#include <QTimer>
 #include <QVBoxLayout>
 
 namespace {
@@ -31,10 +32,6 @@ const char* const kHotkeyName = "TAKE_SCREENSHOT";
 // the dialog taller than a laptop screen.
 constexpr int kGifMaxWidth = 512;
 constexpr int kGifMaxHeight = 288;
-// Settings screenshots are content-area crops (no window chrome), so they can
-// use almost the full column width without making the page too tall.
-constexpr int kScreenshotMaxWidth = 500;
-constexpr int kScreenshotMaxHeight = 400;
 
 // The AI button as it looks in the capture toolbar: a round button with the
 // sparkle glyph. Inline in the steps text so a first-time user can match the
@@ -61,6 +58,28 @@ QFrame* makeCard(QWidget* parent)
       " border: 1px solid rgba(127, 127, 127, 55); border-radius: 10px; }"));
     return card;
 }
+
+// QStackedWidget reports the largest page as its size hint, which leaves a big
+// empty area under the short pages once the guide dropped its screenshots.
+// Report only the visible page so the dialog follows the page height.
+class PageStack : public QStackedWidget
+{
+public:
+    using QStackedWidget::QStackedWidget;
+
+    QSize sizeHint() const override
+    {
+        const QWidget* page = currentWidget();
+        return page != nullptr ? page->sizeHint()
+                               : QStackedWidget::sizeHint();
+    }
+    QSize minimumSizeHint() const override
+    {
+        const QWidget* page = currentWidget();
+        return page != nullptr ? page->minimumSizeHint()
+                               : QStackedWidget::minimumSizeHint();
+    }
+};
 } // namespace
 
 WelcomeWizard::WelcomeWizard(QWidget* parent)
@@ -74,7 +93,7 @@ WelcomeWizard::WelcomeWizard(QWidget* parent)
     layout->setContentsMargins(24, 20, 24, 16);
     layout->setSpacing(12);
 
-    m_pages = new QStackedWidget(this);
+    m_pages = new PageStack(this);
     m_welcomePage = buildWelcomePage();
     m_pages->addWidget(m_welcomePage);
     m_aiPage = buildAiPage();
@@ -109,6 +128,8 @@ WelcomeWizard::WelcomeWizard(QWidget* parent)
                 if (m_ropeMovie != nullptr) {
                     m_ropeMovie->setPaused(current != m_ropePage);
                 }
+                // Follow the height of the page that is now on screen.
+                resizeToCurrentPage();
             });
 
     refreshFooter();
@@ -130,9 +151,8 @@ QWidget* WelcomeWizard::buildWelcomePage()
     layout->addWidget(title);
 
     auto* intro = new QLabel(
-      tr("Take a screenshot and ask an AI about it, without leaving the "
-         "screen. The answer comes back in the same page you already use, so "
-         "you can keep asking follow-up questions."),
+      tr("Take a screenshot and ask an AI right on screen — the chat stays in "
+         "the page you already use."),
       page);
     intro->setWordWrap(true);
     layout->addWidget(intro);
@@ -283,34 +303,6 @@ QWidget* WelcomeWizard::buildGifWidget(const QString& fileName,
     return label;
 }
 
-QWidget* WelcomeWizard::buildScreenshotWidget(const QString& fileName)
-{
-    const QString imagePath = mediaAsset(fileName);
-    if (imagePath.isEmpty()) {
-        return nullptr;
-    }
-    const QPixmap source(imagePath);
-    if (source.isNull()) {
-        return nullptr;
-    }
-    QSize target = source.size();
-    if (target.width() > kScreenshotMaxWidth ||
-        target.height() > kScreenshotMaxHeight) {
-        target = target.scaled(kScreenshotMaxWidth,
-                               kScreenshotMaxHeight,
-                               Qt::KeepAspectRatio);
-    }
-    auto* label = new QLabel();
-    label->setFixedSize(target);
-    label->setAlignment(Qt::AlignCenter);
-    label->setPixmap(source.scaled(target,
-                                   Qt::KeepAspectRatio,
-                                   Qt::SmoothTransformation));
-    label->setStyleSheet(QStringLiteral(
-      "border: 1px solid rgba(127, 127, 127, 90); border-radius: 8px;"));
-    return label;
-}
-
 QWidget* WelcomeWizard::buildTranslatePage()
 {
     auto* page = new QWidget();
@@ -325,12 +317,6 @@ QWidget* WelcomeWizard::buildTranslatePage()
       tr("Configure an API or download a local translation model."), page);
     intro->setWordWrap(true);
     layout->addWidget(intro);
-
-    if (QWidget* shot =
-          buildScreenshotWidget(QStringLiteral("translate-settings.png"))) {
-        layout->addSpacing(2);
-        layout->addWidget(shot, 0, Qt::AlignHCenter);
-    }
 
     auto* buttonRow = new QHBoxLayout();
     buttonRow->addStretch(1);
@@ -360,21 +346,18 @@ QWidget* WelcomeWizard::buildPinRopePage()
     layout->addWidget(title);
 
     auto* intro = new QLabel(
-      tr("Pin a screenshot on the desktop while you work, or hang it on the "
-         "rope at the top of the screen."),
+      tr("Pin a shot on the desktop, or hang it on the rope at the top of the "
+         "screen."),
       page);
     intro->setWordWrap(true);
     layout->addWidget(intro);
 
     auto* body = new QLabel(
-      tr("<p>%1 <b>Pin</b> — click <b>Pin</b> in the toolbar to stick the shot "
-         "on the desktop. Drag to move it, drag any edge to resize, and use "
-         "the pin button on its title bar to keep it on top.</p>"
-         "<p>%2 <b>Rope</b> — click <b>Hang on rope</b> and the shot flies "
-         "onto the rope at the top of the screen. Move the pointer to the top "
-         "edge to pull the rope down; single-click a card to open it, "
-         "double-click to copy it, or drag it into any chat window. Use the "
-         "switch below to turn the rope on or off.</p>")
+      tr("<p>%1 <b>Pin</b> — click <b>Pin</b> in the toolbar; drag to move, "
+         "drag an edge to resize, click the title-bar pin to stay on top.</p>"
+         "<p>%2 <b>Rope</b> — click <b>Hang on rope</b>; move the pointer to "
+         "the top edge to pull the rope down, double-click a card to copy, "
+         "or drag it into a chat window.</p>")
         .arg(toolGlyph("pin"), toolGlyph("move_up")),
       page);
     body->setWordWrap(true);
@@ -433,26 +416,16 @@ QWidget* WelcomeWizard::buildAiPage()
     cardLayout->setSpacing(8);
 
     auto* body = new QLabel(
-      tr("<p>Open <b>Settings → AI</b> to choose which AI receives your "
-         "screenshots: pick Doubao, DeepSeek or a website you add yourself, "
-         "set a question to send with every screenshot, and decide whether the "
-         "screenshot is sent automatically.</p>"
-         "<p>To use your own AI, enter a name and the website address and "
-         "click <b>Add</b>. The new site gets its own tab in the AI window and "
-         "becomes the default; drag the tabs left or right in the AI window to "
-         "change the default — the leftmost tab always receives the screenshot. "
-         "Open a site once to sign in and the session is remembered; AIShot "
-         "tries several ways to attach the screenshot until one works.</p>"),
+      tr("<p>In <b>Settings → AI</b>, choose the default AI or add your own "
+         "website; you can also set a question sent with each screenshot and "
+         "toggle auto-send.</p>"
+         "<p>A new site opens as the leftmost tab in the AI window and becomes "
+         "the default, so screenshots go to it; drag tabs to switch.</p>"),
       card);
     body->setWordWrap(true);
     body->setTextFormat(Qt::RichText);
     cardLayout->addWidget(body);
     layout->addWidget(card);
-
-    if (QWidget* shot = buildScreenshotWidget(QStringLiteral("ai-settings.png"))) {
-        layout->addSpacing(2);
-        layout->addWidget(shot, 0, Qt::AlignHCenter);
-    }
 
     auto* buttonRow = new QHBoxLayout();
     buttonRow->addStretch(1);
@@ -539,9 +512,33 @@ void WelcomeWizard::updateHotkeyLabel()
     }
 }
 
+void WelcomeWizard::resizeToCurrentPage()
+{
+    if (m_pages == nullptr || m_pages->currentWidget() == nullptr ||
+        layout() == nullptr) {
+        return;
+    }
+    const QMargins margins = layout()->contentsMargins();
+    const int contentWidth = width() - margins.left() - margins.right();
+    const QWidget* page = m_pages->currentWidget();
+    int pageHeight = contentWidth > 0 ? page->heightForWidth(contentWidth) : -1;
+    if (pageHeight < 0) {
+        pageHeight = page->sizeHint().height();
+    }
+    const int footerHeight =
+      m_nextButton != nullptr ? m_nextButton->sizeHint().height() : 0;
+    const int total = margins.top() + pageHeight + layout()->spacing() +
+                      footerHeight + margins.bottom();
+    resize(width(), total);
+}
+
 void WelcomeWizard::showEvent(QShowEvent* event)
 {
     QDialog::showEvent(event);
     updateHotkeyLabel();
     refreshFooter();
+    resizeToCurrentPage();
+    // The first show happens before the layout has settled; shrink to the
+    // first page once it has.
+    QTimer::singleShot(0, this, [this]() { resizeToCurrentPage(); });
 }

@@ -52,9 +52,6 @@ private:
     // upscaled). Returns nullptr when the file is missing or not a movie.
     // `movie` receives the player so the caller can pause it off-page.
     QWidget* buildGifWidget(const QString& fileName, QMovie** movie);
-    // Still screenshot (PNG) scaled down to fit the wizard column. Returns
-    // nullptr when the file is missing.
-    QWidget* buildScreenshotWidget(const QString& fileName);
     // Absolute path (or qrc path) of a media file: embedded resource first, then
     // <exe dir>/media/. Empty when it is missing.
     QString mediaAsset(const QString& fileName) const;
@@ -64,6 +61,9 @@ private:
     void goNext();
     void goBack();
     void refreshFooter();
+    // Size the dialog to the page on screen instead of the tallest page, so
+    // short pages do not end in a large empty area.
+    void resizeToCurrentPage();
 
     QStackedWidget* m_pages = nullptr;
     QWidget* m_welcomePage = nullptr;

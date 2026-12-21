@@ -112,7 +112,5 @@
         <file>img/material/white/image.svg</file>
         <file>img/material/white/auto-awesome.svg</file>
         <file>media/rope.gif</file>
-        <file>media/ai-settings.png</file>
-        <file>media/translate-settings.png</file>
     </qresource>
 </RCC>
