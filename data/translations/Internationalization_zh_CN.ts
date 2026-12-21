@@ -3124,5 +3124,25 @@ Custom key bindings will be lost.</source>
         <source>&lt;p&gt;%1 &lt;b&gt;Pin&lt;/b&gt; — click &lt;b&gt;Pin&lt;/b&gt; in the toolbar to stick the shot on the desktop. Drag to move it, drag any edge to resize, and use the pin button on its title bar to keep it on top.&lt;/p&gt;&lt;p&gt;%2 &lt;b&gt;Rope&lt;/b&gt; — click &lt;b&gt;Hang on rope&lt;/b&gt; and the shot flies onto the rope at the top of the screen. Move the pointer to the top edge to pull the rope down; single-click a card to open it, double-click to copy it, or drag it into any chat window. Use the switch below to turn the rope on or off.&lt;/p&gt;</source>
         <translation>&lt;p&gt;%1 &lt;b&gt;贴图&lt;/b&gt; —— 点击工具栏上的「贴图」，截图会钉在桌面上：拖动可移动，拖边缘可缩放，标题栏的图钉按钮可切换置顶。&lt;/p&gt;&lt;p&gt;%2 &lt;b&gt;图绳&lt;/b&gt; —— 点击「挂到图绳」，截图会缩小飞到屏幕顶部的绳条上；鼠标碰到屏幕顶部会垂下绳子。单击卡片打开、双击复制、拖进任意聊天窗口也能粘贴；下方开关可启用或关闭图绳。&lt;/p&gt;</translation>
     </message>
+    <message>
+        <source>The number and position of toolbar buttons can be adjusted in Settings.</source>
+        <translation>按钮数量和位置可在设置中调整</translation>
+    </message>
+    <message>
+        <source>Open Settings</source>
+        <translation>进入设置页</translation>
+    </message>
+    <message>
+        <source>&lt;h2&gt;Customise the AI you use&lt;/h2&gt;</source>
+        <translation>&lt;h2&gt;自定义你要使用的 AI&lt;/h2&gt;</translation>
+    </message>
+    <message>
+        <source>&lt;p&gt;Open &lt;b&gt;Settings → AI&lt;/b&gt; to choose which AI receives your screenshots: pick Doubao, DeepSeek or a website you add yourself, set a question to send with every screenshot, and decide whether the screenshot is sent automatically.&lt;/p&gt;&lt;p&gt;To use your own AI, enter a name and the website address (for example &lt;code&gt;https://chat.example.com&lt;/code&gt;) and click &lt;b&gt;Add&lt;/b&gt;. The new site gets its own tab in the AI window and becomes the default; drag the tabs left or right in the AI window to change the default — the leftmost tab always receives the screenshot. Open a site once to sign in; the session is remembered, and AIShot tries several ways to attach the screenshot until one works.&lt;/p&gt;</source>
+        <translation>&lt;p&gt;打开 &lt;b&gt;设置 → AI&lt;/b&gt;，选择由哪个 AI 接收你的截图：可以选豆包、DeepSeek，或自己添加的网站；还能设置随每张截图一起发送的问题，以及是否自动发送截图。&lt;/p&gt;&lt;p&gt;想用自己的 AI，只需填写名称和网站地址（例如 &lt;code&gt;https://chat.example.com&lt;/code&gt;）再点 &lt;b&gt;添加&lt;/b&gt;。新网站会在 AI 窗口里拥有独立标签页并成为默认项；在 AI 窗口中左右拖动标签页即可切换默认 AI——最左边的标签页始终接收截图。网站打开登录一次即可，登录状态会被记住；不同网站的页面结构不一样，AIShot 会依次尝试多种方式把截图附上去，直到成功。&lt;/p&gt;</translation>
+    </message>
+    <message>
+        <source>Open AI settings</source>
+        <translation>进入 AI 设置页</translation>
+    </message>
 </context>
 </TS>

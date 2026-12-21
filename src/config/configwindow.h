@@ -27,7 +27,22 @@ class ConfigWindow : public QWidget
 {
     Q_OBJECT
 public:
+    // Page order matches the order pages are added in the constructor.
+    enum class Page
+    {
+        General = 0,
+        Visuals = 1,
+        Filename = 2,
+        Shortcuts = 3,
+        Ai = 4,
+        Translate = 5,
+    };
+
     explicit ConfigWindow(QWidget* parent = nullptr);
+
+    // Show the settings window on `page` (used by the welcome wizard's
+    // "Open settings" / "Open AI settings" buttons).
+    void showPage(Page page);
 
 signals:
     void updateChildren();

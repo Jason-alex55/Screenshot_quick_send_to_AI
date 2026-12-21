@@ -6,6 +6,7 @@
 #include "core/capturerequest.h"
 #include "ai/aiconversationwindow.h"
 #include "ai/aisession.h"
+#include "config/configwindow.h"
 #include "rope/ropewindow.h"
 #include "widgets/capture/capturewidget.h"
 
@@ -17,7 +18,6 @@
 #include <memory>
 #include <optional>
 
-class ConfigWindow;
 class InfoWindow;
 class CaptureLauncher;
 class WelcomeWizard;
@@ -61,6 +61,8 @@ public slots:
     void full(const CaptureRequest& req);
     void launcher();
     void config();
+    // Open (or raise) the settings window on `page`.
+    void openSettings(ConfigWindow::Page page);
 
     void info();
 

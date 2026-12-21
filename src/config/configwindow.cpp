@@ -146,6 +146,18 @@ ConfigWindow::ConfigWindow(QWidget* parent)
     m_stack->setCurrentIndex(0);
 }
 
+void ConfigWindow::showPage(Page page)
+{
+    const int index = static_cast<int>(page);
+    if (m_stack == nullptr || index < 0 || index >= m_stack->count()) {
+        return;
+    }
+    m_stack->setCurrentIndex(index);
+    if (index < m_navButtons.size()) {
+        m_navButtons.at(index)->setChecked(true);
+    }
+}
+
 QWidget* ConfigWindow::buildSidebar()
 {
     auto* side = new QWidget(this);

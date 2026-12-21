@@ -1430,6 +1430,17 @@ void Flameshot::config()
     }
 }
 
+void Flameshot::openSettings(ConfigWindow::Page page)
+{
+    config();
+    if (m_configWindow == nullptr) {
+        return;
+    }
+    m_configWindow->showPage(page);
+    m_configWindow->raise();
+    m_configWindow->activateWindow();
+}
+
 bool Flameshot::shouldShowWelcome() const
 {
     return !ConfigHandler().welcomeShown();
@@ -1447,24 +1458,18 @@ void Flameshot::showWelcomeWizard()
     wizard->setAttribute(Qt::WA_DeleteOnClose);
     m_welcomeWizard = wizard;
 
-    // Signing in is a click away from the wizard, but the page itself lives in
-    // the AI window: that window owns the WebView2 profile which later captures
-    // reuse, and it must not be hidden (INVARIANTS.md).
-    connect(wizard,
-            &WelcomeWizard::signInRequested,
-            this,
-            [this](const QString& providerId) {
-                useWebProvider(providerId);
-            });
+    // The wizard stays open while the settings window is shown, so after
+    // looking at (or changing) the settings the user can continue the tour.
+    connect(wizard, &WelcomeWizard::settingsRequested, this, [this]() {
+        openSettings(ConfigWindow::Page::Visuals);
+    });
+    connect(wizard, &WelcomeWizard::aiSettingsRequested, this, [this]() {
+        openSettings(ConfigWindow::Page::Ai);
+    });
 
     connect(wizard, &QDialog::finished, this, [this, wizard](int) {
-        const QString providerId = wizard->selectedProviderId();
-        ConfigHandler().setDefaultAiProvider(providerId);
         // One visit is enough: the tray menu can reopen the wizard at any time.
         ConfigHandler().setWelcomeShown(true);
-        if (m_aiConversationWindow != nullptr) {
-            m_aiConversationWindow->setDefaultWebProvider(providerId);
-        }
         m_welcomeWizard = nullptr;
     });
 
