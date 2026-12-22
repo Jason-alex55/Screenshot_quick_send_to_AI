@@ -106,7 +106,8 @@ static QMap<class QString, QSharedPointer<ValueHandler>>
     // Usually a question ("what does this error mean"). Empty is the default.
     OPTION("aiScreenshotPrompt"          ,String             (""             )),
     // User-added AI websites (JSON array, written by the AI settings page).
-    OPTION("customAiProviders"           ,String             (""             )),
+    // New-user standard: KIMI is pre-added as a custom AI website (no API key).
+    OPTION("customAiProviders"           ,String             ("[{\"id\":\"custom-c6119c63be\",\"name\":\"KIMI\",\"url\":\"https://www.kimi.com/\"}]")),
     // Local OCR and in-place translation.
     // Open the translation result window right after a capture is accepted and
     // run OCR + translation without another click (off: the toolbar button and
@@ -114,7 +115,7 @@ static QMap<class QString, QSharedPointer<ValueHandler>>
     OPTION("translateAutoAfterCapture"   ,Bool               ( false         )),
     // Load the OCR models when the application starts (about half a second and
     // ~50 MB) instead of on the first capture.
-    OPTION("translatePreloadOcr"         ,Bool               ( true          )),
+    OPTION("translatePreloadOcr"         ,Bool               ( false         )),
     // Load the translation model for translateTargetDirection at startup (~250 MB).
     // The spec's "no loading on click" latency needs this on.
     OPTION("translatePreloadModels"      ,Bool               ( false         )),
@@ -148,7 +149,7 @@ static QMap<class QString, QSharedPointer<ValueHandler>>
     OPTION("welcomeShown"                ,Bool               ( false         )),
     // Doubao is the default send target (2026-12-06); the wizard and the
     // settings page can still switch it to DeepSeek.
-    OPTION("defaultAiProvider"           ,String             ("doubao"       )),
+    OPTION("defaultAiProvider"           ,String             ("custom-c6119c63be")),
     OPTION("copyURLAfterUpload"          ,Bool               ( true          )),
     OPTION("copyPathAfterSave"           ,Bool               ( false         )),
     OPTION("antialiasingPinZoom"         ,Bool               ( true          )),
@@ -176,27 +177,27 @@ static QMap<class QString, QSharedPointer<ValueHandler>>
     // stays so old ini files that still carry "undoLimit" keep validating.
     OPTION("undoLimit"                   ,BoundedInt         ( 0, 999, 100   )),
     // Interface tab
-    OPTION("uiLanguage"                  ,String             ( "auto"        )),
+    OPTION("uiLanguage"                  ,String             ( "zh_CN"       )),
     // Default palette: #D63B74 (rose, toolbar) + #1C1C1C (charcoal, glyphs /
     // active tool). This is the "rose + charcoal" preset the user settled on
     // on 2026-12-01.
     OPTION("uiColor"                     ,Color              ( {214, 59, 116} )),
     OPTION("contrastUiColor"             ,Color              ( {28, 28, 28}   )),
-    OPTION("contrastOpacity"             ,BoundedInt         ( 0, 255, 190   )),
+    OPTION("contrastOpacity"             ,BoundedInt         ( 0, 255, 188   )),
     OPTION("buttons"                     ,ButtonList         ( {}            )),
     OPTION("toolbarToolsMigrated"        ,Bool               ( false         )),
     // Filename Editor tab
     OPTION("filenamePattern"             ,FilenamePattern    ( {}            )),
     // Others
     // drawThickness shared by Pencil, Line, Arrow, Rectangular Selection, Circle
-    OPTION("drawThickness"               ,LowerBoundedInt    ( 1, 3          )),
+    OPTION("drawThickness"               ,LowerBoundedInt    ( 1, 23         )),
     OPTION("drawFontSize"                ,LowerBoundedInt    ( 1, 8          )),
     OPTION("drawCircleCounterSize"       ,LowerBoundedInt    ( 1, 1          )),
     OPTION("drawCircleCounterOutline"    ,Bool               ( true          )),
     OPTION("drawPixelateSize"            ,LowerBoundedInt    ( 1, 2          )),
     OPTION("drawRectangleSize"           ,LowerBoundedInt    ( 1, 1          )),
     OPTION("drawMarkerSize"              ,LowerBoundedInt    ( 1, 5          )),
-    OPTION("drawColor"                   ,Color              ( Qt::red       )),
+    OPTION("drawColor"                   ,Color              ( {2, 162, 246} )),
     OPTION("userColors"                  ,UserColors         ( 3, 17         )),
     OPTION("ignoreUpdateToVersion"       ,String             ( ""            )),
     OPTION("keepOpenAppLauncher"         ,Bool               ( false         )),
@@ -208,14 +209,14 @@ static QMap<class QString, QSharedPointer<ValueHandler>>
     OPTION("copyOnDoubleClick"           ,Bool               ( false         )),
     OPTION("uploadClientSecret"          ,String             ( "313baf0c7b4d3ff" )),
     OPTION("showSelectionGeometry"       , BoundedInt        ( 0, 5, 4       )),
-    OPTION("showSelectionGeometryHideTime", LowerBoundedInt  ( 0, 3000       )),
-    OPTION("jpegQuality"                 , BoundedInt        ( 0,100,75      )),
+    OPTION("showSelectionGeometryHideTime", LowerBoundedInt  ( 0, 2998       )),
+    OPTION("jpegQuality"                 , BoundedInt        ( 0,100,100     )),
     OPTION("reverseArrow"                ,Bool               ( false         )),
     OPTION("arrowStyle"                  ,BoundedInt         ( 0, 1, 0       )),
     OPTION("insecurePixelate"            ,Bool               ( false         )),
 #if defined(Q_OS_WIN)
     // Not visible on settings dialog
-    OPTION("ignorePrntScrForcesSnipping" ,Bool               ( false         )),
+    OPTION("ignorePrntScrForcesSnipping" ,Bool               ( true          )),
 #endif
 #if !defined(Q_OS_MACOS)
     // Auto-select the monitor under the cursor instead of showing

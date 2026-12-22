@@ -1,11 +1,17 @@
 ﻿; AIShot Windows installer (NSIS 3.x, Unicode)
 ;
 ; Usage (from any directory):
-;   makensis /DVERSION=15.0.0 /DPAYLOAD=... /DOUTFILE=... aishot.nsi
+;   python packaging/win-installer/stage_payload.py
+;   makensis /DVERSION=15.0.0 packaging/win-installer/aishot.nsi
 ; Defaults assume the layout of this project:
-;   <root>/flameshot/packaging/win-installer/aishot.nsi
-;   <root>/releases/AIShot-M3-2026-11-10/      <- windeployqt output (payload)
-;   <root>/releases/AIShot-Setup-15.0.0-M3.exe <- output
+;   <root>/packaging/win-installer/aishot.nsi
+;   <root>/build/installer-payload/       <- staged by stage_payload.py
+;   <root>/build/AIShot-Setup-<ver>.exe   <- output
+;
+; The payload built by stage_payload.py contains Qt, onnxruntime, the built-in
+; OCR models (models/ocr/*.onnx) and the OCR runtime, but NOT ctranslate2.dll /
+; libiomp5md.dll: the local translation runtime is downloaded on demand inside
+; AIShot (设置 -> 翻译 -> 本地翻译组件).
 ;
 ; The installer is per-user (no UAC): it installs into
 ; %LOCALAPPDATA%\Programs\AIShot, because AIShot keeps its configuration,
@@ -19,10 +25,25 @@ SetCompressorDictSize 64
   !define VERSION "15.0.0"
 !endif
 !ifndef PAYLOAD
-  !define PAYLOAD "..\..\..\releases\AIShot-M3-2026-11-10"
+  !define PAYLOAD "..\..\build\installer-payload"
 !endif
 !ifndef OUTFILE
-  !define OUTFILE "..\..\..\releases\AIShot-Setup-15.0.0-M3.exe"
+  !define OUTFILE "..\..\build\AIShot-Setup-${VERSION}.exe"
+!endif
+
+; Guard against shipping the old downloadable translation runtime in the
+; basic package, or staging an incomplete folder.
+!if /FileExists "${PAYLOAD}\ctranslate2.dll"
+  !error "Payload must not contain ctranslate2.dll (downloadable local translation component)."
+!endif
+!if /FileExists "${PAYLOAD}\libiomp5md.dll"
+  !error "Payload must not contain libiomp5md.dll (downloadable local translation component)."
+!endif
+!if /FileExists "${PAYLOAD}\aishot.ini"
+  !error "Payload must not contain aishot.ini (user configuration)."
+!endif
+!if ! /FileExists "${PAYLOAD}\models\ocr\det.onnx"
+  !error "Payload is missing built-in OCR models (models\ocr\det.onnx). Run stage_payload.py first."
 !endif
 
 !define APP_NAME "AIShot"
@@ -73,8 +94,8 @@ VIAddVersionKey /LANG=2052 "LegalCopyright" "GPL-3.0-or-later"
 
 LangString WELCOME_TITLE ${LANG_SIMPCHINESE} "欢迎安装 AIShot"
 LangString WELCOME_TITLE ${LANG_ENGLISH} "Welcome to AIShot"
-LangString WELCOME_TEXT ${LANG_SIMPCHINESE} "AIShot 是一个截图 + AI 问答工具：框选屏幕后一键发给 DeepSeek 或豆包的网页版，在同一个窗口里继续追问。$\r$\n$\r$\n安装到当前用户目录，不需要管理员权限。"
-LangString WELCOME_TEXT ${LANG_ENGLISH} "AIShot grabs a region of your screen and sends it to DeepSeek or Doubao in an embedded browser, so you can keep asking questions in the same window.$\r$\n$\r$\nInstalls for the current user; no administrator rights needed."
+LangString WELCOME_TEXT ${LANG_SIMPCHINESE} "AIShot 是一个截图 + AI 问答工具：框选屏幕后一键发给 AI 网页版，在同一个窗口里继续追问；内置本地 OCR 与翻译，本地翻译模型可在设置里按需下载。$\r$\n$\r$\n安装到当前用户目录，不需要管理员权限。"
+LangString WELCOME_TEXT ${LANG_ENGLISH} "AIShot grabs a region of your screen and sends it to an AI web page in an embedded browser, so you can keep asking questions in the same window. Local OCR and translation are built in; local translation models can be downloaded on demand in Settings.$\r$\n$\r$\nInstalls for the current user; no administrator rights needed."
 LangString FINISH_RUN ${LANG_SIMPCHINESE} "立即运行 AIShot"
 LangString FINISH_RUN ${LANG_ENGLISH} "Run AIShot now"
 LangString FINISH_LINK ${LANG_SIMPCHINESE} "访问项目主页"
@@ -83,14 +104,14 @@ LangString SEC_MAIN ${LANG_SIMPCHINESE} "AIShot 主程序（必需）"
 LangString SEC_MAIN ${LANG_ENGLISH} "AIShot application (required)"
 LangString SEC_DESKTOP ${LANG_SIMPCHINESE} "创建桌面快捷方式"
 LangString SEC_DESKTOP ${LANG_ENGLISH} "Create a desktop shortcut"
-LangString SEC_MAIN_DESC ${LANG_SIMPCHINESE} "程序文件、Qt 运行库、翻译与许可证。约 45 MB。"
-LangString SEC_MAIN_DESC ${LANG_ENGLISH} "Program files, Qt runtime, translations and license. About 45 MB."
+LangString SEC_MAIN_DESC ${LANG_SIMPCHINESE} "程序文件、Qt 运行库、内置 OCR 模型（det/rec）、OCR 运行库与许可证。本地翻译运行时在设置中按需下载。"
+LangString SEC_MAIN_DESC ${LANG_ENGLISH} "Program files, Qt runtime, built-in OCR models (det/rec), OCR runtime and license. The local translation runtime is downloaded on demand in Settings."
 LangString ASK_CLOSE ${LANG_SIMPCHINESE} "安装前需要关闭正在运行的 AIShot，继续吗？"
 LangString ASK_CLOSE ${LANG_ENGLISH} "AIShot must be closed before installing. Continue?"
-LangString NEED_WEBVIEW ${LANG_SIMPCHINESE} "未检测到 Microsoft Edge WebView2 运行时。$\r$\n$\r$\nAIShot 依赖它显示 DeepSeek / 豆包 网页（Windows 11 已内置，Windows 10 可能需要手动安装）。$\r$\n$\r$\n现在打开官方下载页吗？安装完 AIShot 后请先装它，否则 AI 页面无法显示。"
-LangString NEED_WEBVIEW ${LANG_ENGLISH} "Microsoft Edge WebView2 Runtime was not found.$\r$\n$\r$\nAIShot needs it to display DeepSeek / Doubao (bundled with Windows 11; Windows 10 may need it installed).$\r$\n$\r$\nOpen the official download page now?"
-LangString ASK_REMOVE_DATA ${LANG_SIMPCHINESE} "是否同时删除 AIShot 的配置、登录状态和网页数据？$\r$\n$\r$\n选择「否」会保留这些数据，重新安装后可以直接接着用。"
-LangString ASK_REMOVE_DATA ${LANG_ENGLISH} "Also delete AIShot settings, sign-in state and web data?$\r$\n$\r$\nChoose No to keep them for a later reinstall."
+LangString NEED_WEBVIEW ${LANG_SIMPCHINESE} "未检测到 Microsoft Edge WebView2 运行时。$\r$\n$\r$\nAIShot 依赖它显示 AI 网页（豆包、DeepSeek 或自定义网站；Windows 11 已内置，Windows 10 可能需要手动安装）。$\r$\n$\r$\n现在打开官方下载页吗？安装完 AIShot 后请先装它，否则 AI 页面无法显示。"
+LangString NEED_WEBVIEW ${LANG_ENGLISH} "Microsoft Edge WebView2 Runtime was not found.$\r$\n$\r$\nAIShot needs it to display AI web pages (Doubao, DeepSeek or your own site; bundled with Windows 11; Windows 10 may need it installed).$\r$\n$\r$\nOpen the official download page now?"
+LangString ASK_REMOVE_DATA ${LANG_SIMPCHINESE} "是否同时删除 AIShot 的配置、登录状态、网页数据和已下载的本地翻译模型？$\r$\n$\r$\n选择「否」会保留这些数据，重新安装后可以直接接着用。"
+LangString ASK_REMOVE_DATA ${LANG_ENGLISH} "Also delete AIShot settings, sign-in state, web data and downloaded local translation models?$\r$\n$\r$\nChoose No to keep them for a later reinstall."
 
 Function .onInit
   ; WebView2 is required for the AI pages. Probe both machine and user scope
@@ -117,8 +138,17 @@ Section "$(SEC_MAIN)" SecMain
   ; The window lives in the tray and does not exit on WM_CLOSE, so kill it.
   nsExec::Exec 'taskkill /F /IM ${APP_EXE}'
 
+  ; Whole staged payload: program, Qt, onnxruntime, models\ocr\*.onnx.
+  ; ctranslate2.dll / libiomp5md.dll are intentionally absent (on-demand).
   SetOutPath "$INSTDIR"
   File /r "${PAYLOAD}\*.*"
+
+  ; Upgrading from a build that shipped the local translation runtime next to
+  ; the exe: remove those stale files so it is managed by the component
+  ; downloader like on a clean install (otherwise the app would think the
+  ; runtime is still installed).
+  Delete "$INSTDIR\ctranslate2.dll"
+  Delete "$INSTDIR\libiomp5md.dll"
 
   WriteUninstaller "$INSTDIR\Uninstall.exe"
 

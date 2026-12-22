@@ -42,5 +42,10 @@ private:
 
 // The path OCR model files are expected in under `modelsRoot`.
 QString ocrModelDir(const QString& modelsRoot);
+// OCR model folder to load from: `<modelsRoot>/ocr` when it has det.onnx and
+// rec.onnx, otherwise the copy bundled next to the executable
+// (`<exe dir>/models/ocr`, shipped by the installer), otherwise the configured
+// folder so the error message names the expected path.
+QString resolveOcrModelDir(const QString& modelsRoot);
 
 } // namespace translate

@@ -90,7 +90,7 @@ void TranslateService::requestOcr(quint64 requestId,
             QString error;
             QElapsedTimer loadClock;
             loadClock.start();
-            const bool ok = d->ocr.load(ocrModelDir(root), options.threads, &error);
+            const bool ok = d->ocr.load(resolveOcrModelDir(root), options.threads, &error);
             d->ocrLoading = false;
             if (!ok) {
                 QMutexLocker state(&d->stateMutex);
@@ -345,7 +345,7 @@ void TranslateService::preloadOcr()
         QString error;
         QElapsedTimer clock;
         clock.start();
-        const bool ok = d->ocr.load(ocrModelDir(root), 0, &error);
+        const bool ok = d->ocr.load(resolveOcrModelDir(root), 0, &error);
         d->ocrLoading = false;
         d->ocrLoaded = ok;
         {

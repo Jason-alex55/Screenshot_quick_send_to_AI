@@ -94,4 +94,17 @@ git checkout main    # 回到开发线
   + 使用说明 + **`portable.flag`**（缺了会读写 `%APPDATA%` 配置、新文件夹不弹使用引导）
 - WebView2Loader 是静态链接，不随包；目标机需要 WebView2 运行时
 - 打 zip 用 Python zipfile，中文文件名带 UTF-8 标志
-- 安装包：`packaging/win-installer/aishot.nsi` + `tools/nsis-3.11/makensis.exe`
+- 安装包（NSIS 3.x）：
+  1. `python packaging/win-installer/stage_payload.py` —— 从 `build/src/Release` 生成
+     `build/installer-payload`：只含程序、Qt、`onnxruntime.dll`、MSVC 运行库、许可证和
+     内置 OCR 模型 `models/ocr/{det,rec}.onnx`（可选 `cls.onnx`）；**不含**
+     `ctranslate2.dll` / `libiomp5md.dll`（本地翻译组件由程序设置页按需下载），也
+     不会带入 `aishot.ini` / `portable.flag` / 开发库文件。
+  2. `makensis /DVERSION=15.0.0 packaging/win-installer/aishot.nsi` —— 默认读取
+     `build/installer-payload`，输出 `build/AIShot-Setup-<version>.exe`；脚本会拒绝
+     打包误入的 `ctranslate2.dll`、`libiomp5md.dll`、`aishot.ini` 或缺少 OCR 模型的
+     payload。升级安装时会清掉旧版本遗留在安装目录里的翻译运行时 DLL。
+- 新用户默认配置（不含 API Key）直接写在 `src/utils/confighandler.cpp` 的 OPTION
+  默认值里（中文界面、工具栏、配色、JPEG 质量等）和
+  `src/ai/aiconversationwindow.cpp` 的 AI 窗口默认大小 404x626；DeepSeek API Key
+  默认始终为空，安装包也不携带任何用户配置文件。

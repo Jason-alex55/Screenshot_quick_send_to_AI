@@ -129,7 +129,7 @@ int runOcrSelfTest(QStringList* reportOut)
     TestLog log{ &report };
 
     const QString modelsRoot = testModelsRootDir();
-    const QString dir = ocrModelDir(modelsRoot);
+    const QString dir = resolveOcrModelDir(modelsRoot);
 
     OcrEngine engine;
     QString error;

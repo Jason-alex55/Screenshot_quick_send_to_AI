@@ -6,6 +6,7 @@
 #include "componentstore.h"
 #include "config/settingsswitch.h"
 #include "modelruntime.h"
+#include "ocrengine.h"
 #include "textanalysis.h"
 #include "tools/capturetool.h"
 #include "tools/translate/translatetool.h"
@@ -373,7 +374,7 @@ void TranslateConfigWidget::refreshModelStatus()
         return;
     }
     const QString root = effectiveModelsRoot();
-    const QString ocrDir = QDir(root).filePath(QStringLiteral("ocr"));
+    const QString ocrDir = translate::resolveOcrModelDir(root);
     const bool ocrOk = QFileInfo::exists(QDir(ocrDir).filePath(QStringLiteral("det.onnx"))) &&
                        QFileInfo::exists(QDir(ocrDir).filePath(QStringLiteral("rec.onnx")));
     QStringList missing;

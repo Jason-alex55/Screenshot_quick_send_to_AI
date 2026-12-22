@@ -337,24 +337,21 @@ QVariant ButtonList::process(const QVariant& val)
 
 QVariant ButtonList::fallback()
 {
-    // AIShot default toolbar - this is the layout the user settled on
-    // (2026-11-15): draw, pencil, arrow, undo, redo, pin, hang-on-rope, exit,
-    // accept and the AI search button. New profiles get exactly this; a config
-    // that already has a `buttons` key keeps what it stores.
+    // AIShot default toolbar - the new-user standard layout (the current
+    // profile of the maintainer, 2026-12-22): arrow, undo, pin, rope, exit,
+    // accept, scroll, translate, OCR and AI search. New profiles get exactly
+    // this; a config that already has a `buttons` key keeps what it stores.
     // Order is the order on screen (initButtons keeps it as stored).
     const BList buttons{
-        CaptureTool::TYPE_DRAWER, // line
-        CaptureTool::TYPE_PENCIL,
         CaptureTool::TYPE_ARROW,
         CaptureTool::TYPE_UNDO,
-        CaptureTool::TYPE_REDO,
         CaptureTool::TYPE_PIN,
         CaptureTool::TYPE_HANGROPE,
+        CaptureTool::TYPE_EXIT,
+        CaptureTool::TYPE_ACCEPT,
         CaptureTool::TYPE_SCROLL,
         CaptureTool::TYPE_TRANSLATE,
         CaptureTool::TYPE_TEXT_OCR,
-        CaptureTool::TYPE_EXIT,
-        CaptureTool::TYPE_ACCEPT,
         CaptureTool::TYPE_AISEARCH,
     };
     return QVariant::fromValue(buttons);

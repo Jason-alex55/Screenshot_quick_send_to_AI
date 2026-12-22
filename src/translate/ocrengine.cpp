@@ -8,6 +8,7 @@
 
 #include <onnxruntime_cxx_api.h>
 
+#include <QCoreApplication>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
@@ -28,6 +29,31 @@ namespace translate {
 QString ocrModelDir(const QString& modelsRoot)
 {
     return QDir(modelsRoot).filePath(QStringLiteral("ocr"));
+}
+
+namespace {
+bool hasOcrModels(const QString& dir)
+{
+    return QFileInfo::exists(QDir(dir).filePath(QStringLiteral("det.onnx"))) &&
+           QFileInfo::exists(QDir(dir).filePath(QStringLiteral("rec.onnx")));
+}
+} // namespace
+
+QString resolveOcrModelDir(const QString& modelsRoot)
+{
+    const QString configured = ocrModelDir(modelsRoot);
+    if (hasOcrModels(configured)) {
+        return configured;
+    }
+    if (QCoreApplication::instance() != nullptr) {
+        const QString bundled =
+          QDir(QCoreApplication::applicationDirPath())
+            .filePath(QStringLiteral("models/ocr"));
+        if (hasOcrModels(bundled)) {
+            return bundled;
+        }
+    }
+    return configured;
 }
 
 namespace {

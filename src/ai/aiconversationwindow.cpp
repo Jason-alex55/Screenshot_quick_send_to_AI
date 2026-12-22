@@ -50,13 +50,12 @@ namespace {
 constexpr auto kGeometryKey = "conversationWindow/geometry";
 constexpr auto kSizeKey = "conversationWindow/size";
 
-// Opening size when nothing has been stored yet. Taken from the size the
-// window was actually being used at (396x658 logical pixels, read back from the
-// stored geometry); the old 420x520 opened visibly narrower than the user's
-// habit. A settled size is stored under kSizeKey, so this is only the first-run
+// Opening size when nothing has been stored yet: the new-user standard size,
+// matching the maintainer's settled AI window (404x626 logical pixels). A
+// settled size is stored under kSizeKey, so this is only the first-run
 // fallback.
-constexpr int kDefaultWindowWidth = 396;
-constexpr int kDefaultWindowHeight = 658;
+constexpr int kDefaultWindowWidth = 404;
+constexpr int kDefaultWindowHeight = 626;
 
 // Frameless window: the border band (kWindowMargin + kCornerRadius wide on
 // the left, right and bottom) acts as the resize border. It has to stay free

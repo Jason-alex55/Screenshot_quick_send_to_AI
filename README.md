@@ -34,7 +34,7 @@ AIShot 把中间五步并成一步：截完图点「AI 搜索」，图已经在�
 
 | 分类 | 内容 |
 |---|---|
-| 截图 | 区域 / 全屏 / 延时截图、多屏一次覆盖、工具栏 11 个默认按钮（直线、铅笔、箭头、撤销、重做、贴图、上绳、滚动长截图、退出、接受、AI 搜索） |
+| 截图 | 区域 / 全屏 / 延时截图、多屏一次覆盖、工具栏 10 个默认按钮（箭头、撤销、贴图、上绳、退出、接受、滚动长截图、翻译、文字识别、AI 搜索） |
 | 标注 | 矩形、椭圆、画笔、直线、箭头、文字、序号、高亮、模糊、像素化、取色器、裁剪、旋转、反色等 |
 | AI | 内置豆包、DeepSeek，可在设置里添加/移除自定义 AI 网站并设为默认目标，标签式切换；登录状态保存在本机，不上传任何凭据 |
 | 桌面 | 图绳（挂起/取回/删除）、贴图窗口（置顶、最大化、四边缩放）、滚动长截图（手动/自动滚动拼接，见 `src/scroll/README.md`）、托盘菜单、启动器（延时全屏截图） |
@@ -58,6 +58,18 @@ cmake --build build --config Release --target flameshot
 产物在 `build/src/Release/AIShot.exe`。首次 configure 会通过 CMake 拉取
 Qt-Color-Widgets、KDSingleApplication、QHotkey 三个依赖，需要网络；
 离线环境与更详细的构建、打包、退档流程见 [VERSIONS.md](VERSIONS.md)。
+
+打 Windows 安装包（NSIS 3.x）：
+
+```bash
+python packaging/win-installer/stage_payload.py
+makensis /DVERSION=15.0.0 packaging/win-installer/aishot.nsi
+```
+
+`stage_payload.py` 会从 `build/src/Release` 收集运行库、加入 MSVC 运行库与内置
+OCR 模型（`models/ocr/*.onnx`），并刻意排除 `ctranslate2.dll` /
+`libiomp5md.dll`（本地翻译运行时改由客户端在 设置 → 翻译 里按需下载）以及一切
+本机配置文件。产物为 `build/AIShot-Setup-<版本>.exe`。
 
 > 程序名是 AIShot，但 CMake 目标名沿用上游的 `flameshot`，这样上游的打包脚本和文档不用跟着改。
 
