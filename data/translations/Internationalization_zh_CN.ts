@@ -3156,5 +3156,13 @@ Custom key bindings will be lost.</source>
         <source>Configure API</source>
         <translation>去配置 API</translation>
     </message>
+    <message>
+        <source>Right-click the tray icon in the taskbar to open Settings.</source>
+        <translation>在任务栏右键图标打开设置</translation>
+    </message>
+    <message>
+        <source>Open the settings window</source>
+        <translation>打开设置</translation>
+    </message>
 </context>
 </TS>

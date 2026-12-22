@@ -18,20 +18,26 @@
 #include <QImageReader>
 #include <QLabel>
 #include <QMovie>
-#include <QPixmap>
 #include <QPushButton>
 #include <QSizePolicy>
 #include <QStackedWidget>
-#include <QTimer>
 #include <QVBoxLayout>
 
 namespace {
 const char* const kHotkeyName = "TAKE_SCREENSHOT";
 
-// Inline media has to fit the wizard's 512 px content column without making
-// the dialog taller than a laptop screen.
-constexpr int kGifMaxWidth = 512;
-constexpr int kGifMaxHeight = 288;
+constexpr int kWizardWidth = 560;
+constexpr int kContentMarginH = 24;
+constexpr int kContentMarginTop = 20;
+constexpr int kContentMarginBottom = 16;
+constexpr int kOuterSpacing = 12;
+
+// The rope demo GIF fills the media slot on the second page. Capping it at
+// 340x191 keeps that page close to the natural height of the welcome page, so
+// both pages share one comfortable fixed dialog height without a large empty
+// area.
+constexpr int kGifMaxWidth = 340;
+constexpr int kGifMaxHeight = 191;
 
 // The AI button as it looks in the capture toolbar: a round button with the
 // sparkle glyph. Inline in the steps text so a first-time user can match the
@@ -58,28 +64,6 @@ QFrame* makeCard(QWidget* parent)
       " border: 1px solid rgba(127, 127, 127, 55); border-radius: 10px; }"));
     return card;
 }
-
-// QStackedWidget reports the largest page as its size hint, which leaves a big
-// empty area under the short pages once the guide dropped its screenshots.
-// Report only the visible page so the dialog follows the page height.
-class PageStack : public QStackedWidget
-{
-public:
-    using QStackedWidget::QStackedWidget;
-
-    QSize sizeHint() const override
-    {
-        const QWidget* page = currentWidget();
-        return page != nullptr ? page->sizeHint()
-                               : QStackedWidget::sizeHint();
-    }
-    QSize minimumSizeHint() const override
-    {
-        const QWidget* page = currentWidget();
-        return page != nullptr ? page->minimumSizeHint()
-                               : QStackedWidget::minimumSizeHint();
-    }
-};
 } // namespace
 
 WelcomeWizard::WelcomeWizard(QWidget* parent)
@@ -87,19 +71,17 @@ WelcomeWizard::WelcomeWizard(QWidget* parent)
 {
     setWindowTitle(tr("Getting started"));
     setWindowIcon(QIcon(GlobalValues::iconPath()));
-    setMinimumWidth(560);
 
     auto* layout = new QVBoxLayout(this);
-    layout->setContentsMargins(24, 20, 24, 16);
-    layout->setSpacing(12);
+    layout->setContentsMargins(kContentMarginH,
+                               kContentMarginTop,
+                               kContentMarginH,
+                               kContentMarginBottom);
+    layout->setSpacing(kOuterSpacing);
 
-    m_pages = new PageStack(this);
+    m_pages = new QStackedWidget(this);
     m_welcomePage = buildWelcomePage();
     m_pages->addWidget(m_welcomePage);
-    m_aiPage = buildAiPage();
-    m_pages->addWidget(m_aiPage);
-    m_translatePage = buildTranslatePage();
-    m_pages->addWidget(m_translatePage);
     m_ropePage = buildPinRopePage();
     m_pages->addWidget(m_ropePage);
     layout->addWidget(m_pages, 1);
@@ -117,6 +99,22 @@ WelcomeWizard::WelcomeWizard(QWidget* parent)
     footer->addWidget(m_nextButton);
     layout->addLayout(footer);
 
+    // Both pages get the same rectangle. The fixed height is the height the
+    // taller page needs at the content width, so switching pages never
+    // resizes the dialog and neither page ends in a big empty area.
+    const int contentWidth = kWizardWidth - 2 * kContentMarginH;
+    auto requiredHeight = [contentWidth](QWidget* page) {
+        const int h = page->heightForWidth(contentWidth);
+        return h >= 0 ? h : page->sizeHint().height();
+    };
+    const int pageHeight =
+      qMax(requiredHeight(m_welcomePage), requiredHeight(m_ropePage));
+    const int footerHeight =
+      qMax(m_nextButton->sizeHint().height(), m_skipButton->sizeHint().height());
+    setFixedSize(kWizardWidth,
+                 kContentMarginTop + pageHeight + kOuterSpacing + footerHeight +
+                   kContentMarginBottom);
+
     connect(m_skipButton, &QPushButton::clicked, this, &QDialog::accept);
     connect(m_backButton, &QPushButton::clicked, this, &WelcomeWizard::goBack);
     connect(m_nextButton, &QPushButton::clicked, this, &WelcomeWizard::goNext);
@@ -124,12 +122,9 @@ WelcomeWizard::WelcomeWizard(QWidget* parent)
             [this](int) {
                 refreshFooter();
                 // Do not keep decoding frames for a page nobody can see.
-                const QWidget* current = m_pages->currentWidget();
                 if (m_ropeMovie != nullptr) {
-                    m_ropeMovie->setPaused(current != m_ropePage);
+                    m_ropeMovie->setPaused(m_pages->currentWidget() != m_ropePage);
                 }
-                // Follow the height of the page that is now on screen.
-                resizeToCurrentPage();
             });
 
     refreshFooter();
@@ -198,7 +193,8 @@ QWidget* WelcomeWizard::buildWelcomePage()
     });
 
     // The toolbar entries a first-time user would otherwise have to discover by
-    // hovering, plus the note that their number and order are configurable.
+    // hovering, plus the note that their number and order are configurable and
+    // the shortcut into Settings from the taskbar tray icon.
     auto* toolsCard = makeCard(page);
     auto* toolsLayout = new QVBoxLayout(toolsCard);
     toolsLayout->setContentsMargins(16, 12, 16, 12);
@@ -221,6 +217,12 @@ QWidget* WelcomeWizard::buildWelcomePage()
     settingsRow->addWidget(buttonsNote, 1);
     settingsRow->addWidget(settingsButton, 0, Qt::AlignVCenter);
     toolsLayout->addLayout(settingsRow);
+
+    auto* trayHint = new QLabel(
+      tr("Right-click the tray icon in the taskbar to open Settings."),
+      toolsCard);
+    trayHint->setWordWrap(true);
+    toolsLayout->addWidget(trayHint);
     layout->addWidget(toolsCard);
 
     connect(settingsButton,
@@ -303,37 +305,6 @@ QWidget* WelcomeWizard::buildGifWidget(const QString& fileName,
     return label;
 }
 
-QWidget* WelcomeWizard::buildTranslatePage()
-{
-    auto* page = new QWidget();
-    auto* layout = new QVBoxLayout(page);
-    layout->setContentsMargins(0, 0, 0, 0);
-    layout->setSpacing(10);
-
-    auto* title = new QLabel(tr("<h2>Translation</h2>"), page);
-    layout->addWidget(title);
-
-    auto* intro = new QLabel(
-      tr("Configure an API or download a local translation model."), page);
-    intro->setWordWrap(true);
-    layout->addWidget(intro);
-
-    auto* buttonRow = new QHBoxLayout();
-    buttonRow->addStretch(1);
-    auto* apiButton = new QPushButton(tr("Configure API"), page);
-    apiButton->setCursor(Qt::PointingHandCursor);
-    buttonRow->addWidget(apiButton);
-    buttonRow->addStretch(1);
-    layout->addLayout(buttonRow);
-    connect(apiButton,
-            &QPushButton::clicked,
-            this,
-            &WelcomeWizard::translateSettingsRequested);
-
-    layout->addStretch(1);
-    return page;
-}
-
 QWidget* WelcomeWizard::buildPinRopePage()
 {
     auto* page = new QWidget();
@@ -399,50 +370,6 @@ QString WelcomeWizard::mediaAsset(const QString& fileName) const
     return QString();
 }
 
-QWidget* WelcomeWizard::buildAiPage()
-{
-    auto* page = new QWidget();
-    auto* layout = new QVBoxLayout(page);
-    layout->setContentsMargins(0, 0, 0, 0);
-    layout->setSpacing(10);
-
-    auto* title =
-      new QLabel(tr("<h2>Customise the AI you use</h2>"), page);
-    layout->addWidget(title);
-
-    auto* card = makeCard(page);
-    auto* cardLayout = new QVBoxLayout(card);
-    cardLayout->setContentsMargins(16, 12, 16, 12);
-    cardLayout->setSpacing(8);
-
-    auto* body = new QLabel(
-      tr("<p>In <b>Settings → AI</b>, choose the default AI or add your own "
-         "website; you can also set a question sent with each screenshot and "
-         "toggle auto-send.</p>"
-         "<p>A new site opens as the leftmost tab in the AI window and becomes "
-         "the default, so screenshots go to it; drag tabs to switch.</p>"),
-      card);
-    body->setWordWrap(true);
-    body->setTextFormat(Qt::RichText);
-    cardLayout->addWidget(body);
-    layout->addWidget(card);
-
-    auto* buttonRow = new QHBoxLayout();
-    buttonRow->addStretch(1);
-    auto* aiSettingsButton = new QPushButton(tr("Open AI settings"), page);
-    aiSettingsButton->setCursor(Qt::PointingHandCursor);
-    buttonRow->addWidget(aiSettingsButton);
-    buttonRow->addStretch(1);
-    layout->addLayout(buttonRow);
-    connect(aiSettingsButton,
-            &QPushButton::clicked,
-            this,
-            &WelcomeWizard::aiSettingsRequested);
-
-    layout->addStretch(1);
-    return page;
-}
-
 // ---------------------------------------------------------------------------
 // Behaviour
 // ---------------------------------------------------------------------------
@@ -473,6 +400,8 @@ void WelcomeWizard::goNext()
 {
     const int index = m_pages->currentIndex();
     if (index >= m_pages->count() - 1) {
+        // Last page: finish the guide and open Settings.
+        emit finishAndOpenSettingsRequested();
         accept();
         return;
     }
@@ -496,7 +425,7 @@ void WelcomeWizard::refreshFooter()
     const int index = m_pages->currentIndex();
     m_backButton->setVisible(index > 0);
     m_nextButton->setText(index >= m_pages->count() - 1
-                            ? tr("Start using AIShot")
+                            ? tr("Open the settings window")
                             : tr("Next"));
 }
 
@@ -512,33 +441,9 @@ void WelcomeWizard::updateHotkeyLabel()
     }
 }
 
-void WelcomeWizard::resizeToCurrentPage()
-{
-    if (m_pages == nullptr || m_pages->currentWidget() == nullptr ||
-        layout() == nullptr) {
-        return;
-    }
-    const QMargins margins = layout()->contentsMargins();
-    const int contentWidth = width() - margins.left() - margins.right();
-    const QWidget* page = m_pages->currentWidget();
-    int pageHeight = contentWidth > 0 ? page->heightForWidth(contentWidth) : -1;
-    if (pageHeight < 0) {
-        pageHeight = page->sizeHint().height();
-    }
-    const int footerHeight =
-      m_nextButton != nullptr ? m_nextButton->sizeHint().height() : 0;
-    const int total = margins.top() + pageHeight + layout()->spacing() +
-                      footerHeight + margins.bottom();
-    resize(width(), total);
-}
-
 void WelcomeWizard::showEvent(QShowEvent* event)
 {
     QDialog::showEvent(event);
     updateHotkeyLabel();
     refreshFooter();
-    resizeToCurrentPage();
-    // The first show happens before the layout has settled; shrink to the
-    // first page once it has.
-    QTimer::singleShot(0, this, [this]() { resizeToCurrentPage(); });
 }

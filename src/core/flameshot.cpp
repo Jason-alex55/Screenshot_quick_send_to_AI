@@ -1463,11 +1463,8 @@ void Flameshot::showWelcomeWizard()
     connect(wizard, &WelcomeWizard::settingsRequested, this, [this]() {
         openSettings(ConfigWindow::Page::Visuals);
     });
-    connect(wizard, &WelcomeWizard::aiSettingsRequested, this, [this]() {
-        openSettings(ConfigWindow::Page::Ai);
-    });
-    connect(wizard, &WelcomeWizard::translateSettingsRequested, this, [this]() {
-        openSettings(ConfigWindow::Page::Translate);
+    connect(wizard, &WelcomeWizard::finishAndOpenSettingsRequested, this, [this]() {
+        openSettings(ConfigWindow::Page::General);
     });
 
     connect(wizard, &QDialog::finished, this, [this, wizard](int) {
