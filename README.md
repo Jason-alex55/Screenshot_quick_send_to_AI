@@ -11,6 +11,15 @@
 
 </div>
 
+## 下载
+
+Windows 10 / 11 x64 安装包：
+
+- **[下载 AIShot 15.0.0 安装包](https://github.com/Jason-alex55/Screenshot_quick_send_to_AI/releases/download/v15.0.0/AIShot-Setup-15.0.0.exe)**（约 47 MB）
+- 其他版本与更新说明见 [Releases](https://github.com/Jason-alex55/Screenshot_quick_send_to_AI/releases)。
+
+安装包内置 OCR 模型与运行库；本地翻译模型（中英日四向）在 设置 → 翻译 → 本地翻译组件 里按需下载。
+
 ## 它解决什么问题
 
 平时截图问 AI 的流程是：截图 → 存文件 → 打开浏览器 → 找对话框 → 上传图片 → 输入问题。
