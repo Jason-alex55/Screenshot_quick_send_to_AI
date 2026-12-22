@@ -104,6 +104,8 @@ git checkout main    # 回到开发线
      `build/installer-payload`，输出 `build/AIShot-Setup-<version>.exe`；脚本会拒绝
      打包误入的 `ctranslate2.dll`、`libiomp5md.dll`、`aishot.ini` 或缺少 OCR 模型的
      payload。升级安装时会清掉旧版本遗留在安装目录里的翻译运行时 DLL。
+     向导流程：欢迎 → 许可 → 安装位置（同一页选择文件夹和是否创建桌面快捷方式）
+     → 安装 → 完成；没有单独的组件选择页，翻译组件不进安装包、仍由应用内按需下载。
 - 新用户默认配置（不含 API Key）直接写在 `src/utils/confighandler.cpp` 的 OPTION
   默认值里（中文界面、工具栏、配色、JPEG 质量等）和
   `src/ai/aiconversationwindow.cpp` 的 AI 窗口默认大小 404x626；DeepSeek API Key
