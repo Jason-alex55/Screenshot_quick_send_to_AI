@@ -53,8 +53,8 @@ AiConfigWidget::AiConfigWidget(QWidget* parent)
     layout->setSpacing(10);
 
     auto* intro = new QLabel(
-      tr("Choose the default AI service. Choosing an AI in the question box "
-         "under a screenshot also sets the default."),
+      tr("Choose the default AI service; it is the leftmost tab and send "
+         "target in the AI window."),
       this);
     intro->setWordWrap(true);
     intro->setContentsMargins(14, 0, 14, 0);
@@ -396,6 +396,9 @@ void AiConfigWidget::removeCustomProvider(const QString& providerId)
     ai::saveCustomProviders(customs);
     if (ConfigHandler().defaultAiProvider() == providerId) {
         ConfigHandler().setDefaultAiProvider(QStringLiteral("chatgpt"));
+    }
+    if (ConfigHandler().quickAskAiProvider() == providerId) {
+        ConfigHandler().setQuickAskAiProvider(QString());
     }
     if (Flameshot::instance() != nullptr) {
         Flameshot::instance()->reloadAiProviders();

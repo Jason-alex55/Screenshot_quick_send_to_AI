@@ -680,8 +680,6 @@ void CaptureWidget::initButtons()
                 m_quickAsk = new QuickAskBar(this, m_buttonHandler);
                 m_quickAsk->setBackdrop(m_context.origScreenshot);
                 connect(m_quickAsk, &QuickAskBar::ask, this, &CaptureWidget::askAi);
-                connect(m_quickAsk, &QuickAskBar::defaultProviderRequested, this,
-                        &CaptureWidget::aiDefaultProviderRequested);
                 // Keep commands reachable when the bar is disabled or has
                 // no room beside a full-screen selection.
                 button->setToolTip(button->toolTip() + QLatin1Char('\n') +

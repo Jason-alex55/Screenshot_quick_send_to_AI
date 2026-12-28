@@ -153,6 +153,10 @@ static QMap<class QString, QSharedPointer<ValueHandler>>
     // ChatGPT is the default send target; the settings page and the AI
     // picker under a screenshot can still switch it.
     OPTION("defaultAiProvider"           ,String             ("chatgpt")),
+    // AI shown in the question box under a screenshot. Empty follows
+    // defaultAiProvider; picking one in that dropdown only remembers this
+    // preference for the next screenshot and never reorders the AI window tabs.
+    OPTION("quickAskAiProvider"          ,String             ("")),
     OPTION("copyURLAfterUpload"          ,Bool               ( true          )),
     OPTION("copyPathAfterSave"           ,Bool               ( false         )),
     OPTION("antialiasingPinZoom"         ,Bool               ( true          )),

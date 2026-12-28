@@ -122,8 +122,6 @@ signals:
     // previous selection (or none) instead of this one.
     void aiSearchRequested(const QImage& image, const QRect& selection,
                            const ai::Question& question);
-    // The user picked an AI in the question box: make it the default.
-    void aiDefaultProviderRequested(const QString& providerId);
     // AIShot: the user aborted with Escape. Emitted right before close() so
     // the owner can dismiss the AI chat window instead of restoring it.
     void captureCancelled();

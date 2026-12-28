@@ -169,7 +169,7 @@ QuickAskBar::QuickAskBar(QWidget* parent, ButtonHandler* buttons)
 
     m_target = new UiComboBox;
     m_target->setObjectName("aiQuestionTarget");
-    m_target->setToolTip(tr("Choose the AI; it also becomes the default"));
+    m_target->setToolTip(tr("Choose the AI; the next screenshot keeps this choice"));
     m_target->setFocusPolicy(Qt::ClickFocus);
     m_target->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
     m_target->setMinimumWidth(88);
@@ -179,7 +179,9 @@ QuickAskBar::QuickAskBar(QWidget* parent, ButtonHandler* buttons)
     connect(m_target, &QComboBox::activated, this, [this] {
         const auto id = m_target->currentData().toString();
         if (!id.isEmpty()) {
-            emit defaultProviderRequested(id);
+            // Remember only the question-box choice. The AI window's tab
+            // order and its leftmost send target stay untouched.
+            ConfigHandler().setQuickAskAiProvider(id);
         }
         m_text->setFocus(Qt::OtherFocusReason);
     });
@@ -217,19 +219,28 @@ bool QuickAskBar::eventFilter(QObject* watched, QEvent* event)
 void QuickAskBar::loadTargets(const QString& providerId)
 {
     m_target->clear();
-    m_target->addItem(tr("Default AI"), QString());
     for (const auto& spec : ai::allProviders()) {
         m_target->addItem(spec.name, spec.id);
     }
     m_target->setPlaceholderText(tr("Choose AI"));
-    // An empty provider means "follow the default"; show the concrete default
-    // so the user can see which AI the next screenshot goes to.
+    // A concrete provider means a command preset chose it. Otherwise show the
+    // choice remembered from the previous screenshot, falling back to the AI
+    // window's default until the dropdown has ever been used.
     QString wanted = providerId;
+    if (wanted.isEmpty()) {
+        wanted = ConfigHandler().quickAskAiProvider();
+    }
     if (wanted.isEmpty()) {
         wanted = ConfigHandler().defaultAiProvider();
     }
-    const int index = m_target->findData(wanted);
-    m_target->setCurrentIndex(index >= 0 ? index : 0);
+    int index = m_target->findData(wanted);
+    if (index < 0) {
+        index = m_target->findData(ConfigHandler().defaultAiProvider());
+    }
+    if (index < 0 && m_target->count() > 0) {
+        index = 0;
+    }
+    m_target->setCurrentIndex(index);
 }
 
 void QuickAskBar::resizeEditor()
@@ -316,13 +327,13 @@ void QuickAskBar::submit()
     }
     const auto id = m_target->currentData().toString();
     const auto providers = ai::allProviders();
-    bool available = m_target->currentIndex() == 0;
+    bool available = false;
     for (const auto& spec : providers) {
-        available |= spec.id == id;
+        available |= spec.id == id && !id.isEmpty();
     }
     if (!available) {
-        // An unset combo also returns an empty ID. It must not become
-        // "Default AI" on the next Enter after a site was removed.
+        // An unset combo also returns an empty ID. It must not keep a removed
+        // site selected on the next Enter after that site was deleted.
         if (!id.isEmpty()) {
             loadTargets(id);
         }

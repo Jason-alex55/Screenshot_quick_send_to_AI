@@ -159,6 +159,7 @@ public:
     // first, i.e. the default send target.
     CONFIG_GETTER_SETTER(welcomeShown, setWelcomeShown, bool)
     CONFIG_GETTER_SETTER(defaultAiProvider, setDefaultAiProvider, QString)
+    CONFIG_GETTER_SETTER(quickAskAiProvider, setQuickAskAiProvider, QString)
     CONFIG_GETTER_SETTER(contrastOpacity, setContrastOpacity, int)
     CONFIG_GETTER_SETTER(copyURLAfterUpload, setCopyURLAfterUpload, bool)
     CONFIG_GETTER_SETTER(historyConfirmationToDelete,
