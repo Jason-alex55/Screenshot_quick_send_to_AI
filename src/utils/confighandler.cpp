@@ -150,9 +150,9 @@ static QMap<class QString, QSharedPointer<ValueHandler>>
     OPTION("showQuitPrompt"              ,Bool               ( false         )),
     // First-run onboarding (written by the welcome wizard)
     OPTION("welcomeShown"                ,Bool               ( false         )),
-    // Doubao is the default send target (2026-12-06); the wizard and the
-    // settings page can still switch it to DeepSeek.
-    OPTION("defaultAiProvider"           ,String             ("custom-c6119c63be")),
+    // ChatGPT is the default send target; the settings page and the AI
+    // picker under a screenshot can still switch it.
+    OPTION("defaultAiProvider"           ,String             ("chatgpt")),
     OPTION("copyURLAfterUpload"          ,Bool               ( true          )),
     OPTION("copyPathAfterSave"           ,Bool               ( false         )),
     OPTION("antialiasingPinZoom"         ,Bool               ( true          )),

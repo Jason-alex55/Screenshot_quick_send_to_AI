@@ -20,6 +20,9 @@ public:
 
 signals:
     void ask(const ai::Question& question);
+    // The user picked an AI in the target combo: remember it as the default
+    // so later screenshots go there too.
+    void defaultProviderRequested(const QString& providerId);
 
 private:
     bool eventFilter(QObject* watched, QEvent* event) override;

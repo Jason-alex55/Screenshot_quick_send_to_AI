@@ -1164,6 +1164,12 @@ CaptureWidget* Flameshot::gui(const CaptureRequest& req)
                 this,
                 [this]() { m_captureCancelled = true; });
         connect(m_captureWindow,
+                &CaptureWidget::aiDefaultProviderRequested,
+                this,
+                [this](const QString& providerId) {
+                    setDefaultAiProvider(providerId);
+                });
+        connect(m_captureWindow,
                 &CaptureWidget::aiSearchRequested,
                 this,
                 [this](const QImage& image, const QRect& selection,

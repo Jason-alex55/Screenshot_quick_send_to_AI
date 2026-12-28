@@ -33,8 +33,8 @@
     <message><source>What should AI do with the screenshot? Leave blank to send the image alone.</source><translation>希望 AI 怎么处理截图？留空时只发送图片。</translation></message>
     <message>
         <location filename="../../src/config/aiconfigwidget.cpp" line="+33"/>
-        <source>Choose the default AI service. You can pick another service for a single question without changing this setting.</source>
-        <translation>选择默认 AI 站点。每次提问时，你也可以临时选择其他站点，默认设置保持不变。</translation>
+        <source>Choose the default AI service. Choosing an AI in the question box under a screenshot also sets the default.</source>
+        <translation>选择默认 AI 站点。在截图下方的输入框中选择 AI 也会设为默认。</translation>
     </message>
     <message>
         <source>Show a question box after selecting a region</source>
@@ -3403,10 +3403,6 @@ Custom key bindings will be lost.</source>
         <translation>管理指令…</translation>
     </message>
     <message>
-        <source>Type a question…</source>
-        <translation>输入问题…</translation>
-    </message>
-    <message>
         <source>Choose an available AI service.</source>
         <translation>请选择可用的 AI 站点。</translation>
     </message>
@@ -3423,8 +3419,8 @@ Custom key bindings will be lost.</source>
         <translation>带图提问</translation>
     </message>
     <message>
-        <source>Service for this question only</source>
-        <translation>仅本次提问使用的站点</translation>
+        <source>Choose the AI; it also becomes the default</source>
+        <translation>选择 AI，同时设为默认</translation>
     </message>
     <message>
         <source>Enter to ask, Shift+Enter for a new line</source>

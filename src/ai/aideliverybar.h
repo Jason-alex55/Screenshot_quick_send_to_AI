@@ -21,6 +21,9 @@ class AiDeliveryBar final : public QFrame
 public:
     explicit AiDeliveryBar(QWidget* parent);
     void applyTheme();
+    // Keep the delivery state machine running without ever showing the bar.
+    // The AI window uses this: it shows no delivery hints to the user.
+    void setHeadless(bool headless);
 
     // Only the five page notifications and three commands below are needed.
     // The offline fixture supplies this same interface without a browser.
@@ -73,6 +76,7 @@ private:
     Step m_step = Step::Idle;
     QTimer m_timer;
     QVariantAnimation m_reveal;
+    bool m_headless = false;
     ai::Question m_question;
     QPointer<QObject> m_host;
     QLabel* m_status;

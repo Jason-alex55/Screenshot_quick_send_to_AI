@@ -32,6 +32,10 @@ bool validCustomId(const QString& id)
 QVector<AiProviderSpec> builtInProviders()
 {
     return {
+        { QStringLiteral("chatgpt"),
+          QStringLiteral("ChatGPT"),
+          QStringLiteral("https://chatgpt.com/"),
+          true },
         { QStringLiteral("deepseek"),
           QStringLiteral("DeepSeek"),
           QStringLiteral("https://chat.deepseek.com"),

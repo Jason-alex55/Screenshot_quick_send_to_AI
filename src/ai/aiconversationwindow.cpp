@@ -631,9 +631,10 @@ void AiConversationWindow::registerWebProvider(const WebProvider& provider,
     webLayout->setContentsMargins(6, 6, 6, 6);
     webLayout->setSpacing(5);
     webLayout->addWidget(buildWebToolbar(tab));
+    // The delivery bar still drives attachment / prompt / submit sequencing,
+    // but the AI window shows no status hints: keep it headless and hidden.
     tab->delivery = new AiDeliveryBar(tab->widget);
-    tab->delivery->applyTheme();
-    webLayout->addWidget(tab->delivery);
+    tab->delivery->setHeadless(true);
     connect(tab->delivery, &AiDeliveryBar::retryImage, this,
             [this, id = provider.id] { emit retryImageRequested(id); });
     setAddressText(tab, provider.url);
@@ -1065,9 +1066,18 @@ QIcon AiConversationWindow::fallbackTabIcon(const WebTab* tab) const
         // A browsing tab whose page never reported a favicon.
         return style()->standardIcon(QStyle::SP_DirIcon);
     }
-    const bool doubao = tab->provider.id == QStringLiteral("doubao");
-    const QColor color = doubao ? QColor(0x1f, 0x23, 0x29)   // Doubao dark
-                                : QColor(0x4d, 0x6b, 0xfe);  // DeepSeek blue
+    const QString id = tab->provider.id;
+    QColor color(0x4d, 0x6b, 0xfe);   // DeepSeek blue
+    QString glyph = QStringLiteral("D");
+    int pixelSize = 10;
+    if (id == QStringLiteral("doubao")) {
+        color = QColor(0x1f, 0x23, 0x29);   // Doubao dark
+        glyph = QStringLiteral("豆");
+        pixelSize = 9;
+    } else if (id == QStringLiteral("chatgpt")) {
+        color = QColor(0x10, 0xa3, 0x7f);   // ChatGPT green
+        glyph = QStringLiteral("G");
+    }
     QPixmap pixmap(16, 16);
     pixmap.fill(Qt::transparent);
     QPainter painter(&pixmap);
@@ -1077,12 +1087,10 @@ QIcon AiConversationWindow::fallbackTabIcon(const WebTab* tab) const
     painter.drawEllipse(0, 0, 16, 16);
     painter.setPen(Qt::white);
     QFont font = painter.font();
-    font.setPixelSize(doubao ? 9 : 10);
+    font.setPixelSize(pixelSize);
     font.setBold(true);
     painter.setFont(font);
-    painter.drawText(pixmap.rect(),
-                     Qt::AlignCenter,
-                     doubao ? QStringLiteral("豆") : QStringLiteral("D"));
+    painter.drawText(pixmap.rect(), Qt::AlignCenter, glyph);
     return QIcon(pixmap);
 }
 

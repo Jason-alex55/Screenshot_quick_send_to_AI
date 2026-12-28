@@ -169,7 +169,7 @@ QuickAskBar::QuickAskBar(QWidget* parent, ButtonHandler* buttons)
 
     m_target = new UiComboBox;
     m_target->setObjectName("aiQuestionTarget");
-    m_target->setToolTip(tr("Service for this question only"));
+    m_target->setToolTip(tr("Choose the AI; it also becomes the default"));
     m_target->setFocusPolicy(Qt::ClickFocus);
     m_target->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
     m_target->setMinimumWidth(88);
@@ -177,6 +177,10 @@ QuickAskBar::QuickAskBar(QWidget* parent, ButtonHandler* buttons)
     row->addWidget(m_target);
     loadTargets({});
     connect(m_target, &QComboBox::activated, this, [this] {
+        const auto id = m_target->currentData().toString();
+        if (!id.isEmpty()) {
+            emit defaultProviderRequested(id);
+        }
         m_text->setFocus(Qt::OtherFocusReason);
     });
 
@@ -218,7 +222,14 @@ void QuickAskBar::loadTargets(const QString& providerId)
         m_target->addItem(spec.name, spec.id);
     }
     m_target->setPlaceholderText(tr("Choose AI"));
-    m_target->setCurrentIndex(m_target->findData(providerId));
+    // An empty provider means "follow the default"; show the concrete default
+    // so the user can see which AI the next screenshot goes to.
+    QString wanted = providerId;
+    if (wanted.isEmpty()) {
+        wanted = ConfigHandler().defaultAiProvider();
+    }
+    const int index = m_target->findData(wanted);
+    m_target->setCurrentIndex(index >= 0 ? index : 0);
 }
 
 void QuickAskBar::resizeEditor()
@@ -330,9 +341,6 @@ void QuickAskBar::showCommands(QWidget* anchor)
     menu->setMinimumWidth(190);
     menu->setAttribute(Qt::WA_DeleteOnClose);
     const auto path = UiTheme::instance().dark ? PathInfo::whiteIconPath() : PathInfo::blackIconPath();
-    menu->addAction(QIcon(path + "pencil.svg"), tr("Type a question…"), this,
-                    [this] { activate({}); });
-    menu->addSeparator();
     for (const auto& command : ai::quickCommands()) {
         auto* action = menu->addAction(QString(command.name).replace("&", "&&"));
         action->setData(command.id);

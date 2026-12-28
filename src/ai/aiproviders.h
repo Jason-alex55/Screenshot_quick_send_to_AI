@@ -7,12 +7,12 @@
 #include <QStringList>
 #include <QVector>
 
-// A user-visible AI service: either one of the two built-in official pages or
+// A user-visible AI service: either one of the built-in official pages or
 // a custom website added from Settings. Custom entries are stored in the ini
 // as a small JSON array under General/customAiProviders.
 struct AiProviderSpec
 {
-    QString id;       // stable key: "deepseek", "doubao", or "custom-<hex>"
+    QString id;       // stable key: "chatgpt", "deepseek", "doubao", or "custom-<hex>"
     QString name;     // tab label
     QString url;      // page to open
     bool builtIn{ false };

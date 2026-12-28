@@ -55,6 +55,14 @@ AiDeliveryBar::AiDeliveryBar(QWidget* parent)
     connect(&m_timer, &QTimer::timeout, this, &AiDeliveryBar::onTimeout);
 }
 
+void AiDeliveryBar::setHeadless(bool headless)
+{
+    m_headless = headless;
+    if (m_headless) {
+        hide();
+    }
+}
+
 void AiDeliveryBar::attachmentFinished(const QString& result)
 {
     if (m_step != Step::Adding) {
@@ -153,7 +161,9 @@ void AiDeliveryBar::showStep(Step step, const QString& message, int timeout)
     m_copy->setText(tr("Copy question"));
     m_copy->setVisible((failed || step == Step::Finished) && !m_question.prompt.isEmpty());
     m_close->setVisible(failed || step == Step::Finished);
-    show();
+    if (!m_headless) {
+        show();
+    }
     if (timeout > 0) {
         m_timer.start(timeout);
     }

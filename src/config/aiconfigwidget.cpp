@@ -53,8 +53,8 @@ AiConfigWidget::AiConfigWidget(QWidget* parent)
     layout->setSpacing(10);
 
     auto* intro = new QLabel(
-      tr("Choose the default AI service. You can pick another service for "
-         "a single question without changing this setting."),
+      tr("Choose the default AI service. Choosing an AI in the question box "
+         "under a screenshot also sets the default."),
       this);
     intro->setWordWrap(true);
     intro->setContentsMargins(14, 0, 14, 0);
@@ -190,8 +190,8 @@ QString AiConfigWidget::selectedProviderId() const
     if (m_providerRadios.contains(configured)) {
         return configured;
     }
-    if (m_providerRadios.contains(QStringLiteral("doubao"))) {
-        return QStringLiteral("doubao");
+    if (m_providerRadios.contains(QStringLiteral("chatgpt"))) {
+        return QStringLiteral("chatgpt");
     }
     return m_providerRadios.isEmpty() ? QString() : m_providerRadios.constBegin().key();
 }
@@ -230,7 +230,7 @@ void AiConfigWidget::rebuildProviderList()
                                           [&toCheck](const AiProviderSpec& spec) {
                                               return spec.id == toCheck;
                                           })) {
-        toCheck = QStringLiteral("doubao");
+        toCheck = QStringLiteral("chatgpt");
     }
     bool checkedAny = false;
     for (const AiProviderSpec& spec : providers) {
@@ -395,7 +395,7 @@ void AiConfigWidget::removeCustomProvider(const QString& providerId)
     }
     ai::saveCustomProviders(customs);
     if (ConfigHandler().defaultAiProvider() == providerId) {
-        ConfigHandler().setDefaultAiProvider(QStringLiteral("doubao"));
+        ConfigHandler().setDefaultAiProvider(QStringLiteral("chatgpt"));
     }
     if (Flameshot::instance() != nullptr) {
         Flameshot::instance()->reloadAiProviders();

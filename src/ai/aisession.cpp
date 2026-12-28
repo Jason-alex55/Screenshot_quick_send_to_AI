@@ -120,8 +120,8 @@ void AiSession::reloadProviders()
 
     QString defaultId = ConfigHandler().defaultAiProvider();
     if (!desiredIds.contains(defaultId)) {
-        defaultId = desiredIds.contains(QStringLiteral("doubao"))
-                      ? QStringLiteral("doubao")
+        defaultId = desiredIds.contains(QStringLiteral("chatgpt"))
+                      ? QStringLiteral("chatgpt")
                       : (desiredIds.isEmpty() ? QString() : desiredIds.constFirst());
         if (!defaultId.isEmpty()) {
             ConfigHandler().setDefaultAiProvider(defaultId);
