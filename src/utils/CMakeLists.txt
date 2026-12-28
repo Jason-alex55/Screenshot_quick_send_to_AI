@@ -24,6 +24,14 @@ target_sources(
           desktopinfo.cpp
           pathinfo.cpp
           colorutils.cpp
+          uicombobox.h
+          uicombobox.cpp
+          uispinbox.h
+          uispinbox.cpp
+          uitheme.h
+          uitheme.cpp
+          selectionpill.h
+          selectionpill.cpp
           history.cpp
           strfparse.cpp
 )

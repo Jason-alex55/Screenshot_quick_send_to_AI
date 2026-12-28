@@ -197,7 +197,10 @@ void Flameshot::initRope()
 {
     RopeWindow* rope = RopeWindow::instance();
 
-    // Double click on a card.
+    // Text cards never go through image loading or file operations.
+    connect(rope, &RopeWindow::noteCopyRequested, this, [](const QString& text) {
+        QApplication::clipboard()->setText(text);
+    });
     connect(rope, &RopeWindow::shotCopyRequested, this, [](const QString& id) {
         const RopeShot* shot = RopeStore::instance().find(id);
         if (shot == nullptr) {
@@ -1163,7 +1166,8 @@ CaptureWidget* Flameshot::gui(const CaptureRequest& req)
         connect(m_captureWindow,
                 &CaptureWidget::aiSearchRequested,
                 this,
-                [this](const QImage& image, const QRect& selection) {
+                [this](const QImage& image, const QRect& selection,
+                       const ai::Question& question) {
                     AiLog::info(
                       QStringLiteral("aiSearchRequested: selection=(%1,%2 %3x%4)")
                         .arg(selection.x())
@@ -1171,7 +1175,7 @@ CaptureWidget* Flameshot::gui(const CaptureRequest& req)
                         .arg(selection.width())
                         .arg(selection.height()));
                     if (m_aiSession) {
-                        m_aiSession->submitScreenshot(image, selection);
+                        m_aiSession->submitScreenshot(image, selection, question);
                     }
                 });
         // The overlay follows the monitor under the cursor until a selection

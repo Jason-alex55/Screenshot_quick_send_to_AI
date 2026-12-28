@@ -778,56 +778,52 @@ int runTranslateUiTest(QStringList* reportOut)
         settle(40);
         translate::OcrTextPanel panel(&host);
         const QRect selection(80, 80, 320, 200);
-        panel.showBusy(selection);
-        settle(40);
         QPlainTextEdit* editor = panel.findChild<QPlainTextEdit*>(QStringLiteral("ocrPanelText"));
         QPushButton* copyButton = panel.findChild<QPushButton*>(QStringLiteral("ocrPanelCopy"));
-        log.check(QStringLiteral("ocr panel: busy state shows status beside the selection and disables copy"),
-                  panel.isVisible() && panel.isBusy() && editor != nullptr && copyButton != nullptr &&
-                    panel.statusText().contains(QStringLiteral("正在识别")) &&
-                    !copyButton->isEnabled(),
-                  panel.statusText());
+        auto* title = panel.findChild<QLabel*>(QStringLiteral("ocrPanelTitle"));
+        log.check(QStringLiteral("ocr panel: no empty panel or status row before results"),
+                  panel.isHidden() && editor && copyButton && !copyButton->isEnabled() &&
+                    !panel.findChild<QLabel*>(QStringLiteral("ocrPanelStatus")));
+        const QString sample = QStringLiteral("Do you mind being called a bad student\n第二行文字");
+        panel.showText(sample, 2, selection);
+        settle(40);
         log.check(QStringLiteral("ocr panel: opens to the right of the selection inside the overlay"),
                   panel.x() >= selection.right() + 2 &&
                     host.rect().contains(panel.geometry()),
                   QStringLiteral("panel %1,%2 %3x%4")
                     .arg(panel.x()).arg(panel.y()).arg(panel.width()).arg(panel.height()));
-        const QString sample = QStringLiteral("Do you mind being called a bad student\n第二行文字");
-        panel.showText(sample, 2, 321, selection);
-        settle(40);
         log.check(QStringLiteral("ocr panel: shows the recognised text read-only"),
-                  panel.isVisible() && !panel.isBusy() && editor != nullptr &&
+                  panel.isVisible() && editor && copyButton &&
                     editor->isReadOnly() && panel.text() == sample &&
                     copyButton->isEnabled(),
-                  panel.statusText());
-        log.check(QStringLiteral("ocr panel: status reports the line count and OCR time"),
-                  panel.statusText().contains(QStringLiteral("2 行")) &&
-                    panel.statusText().contains(QStringLiteral("321 ms")),
-                  panel.statusText());
+                  panel.text());
+        log.check(QStringLiteral("ocr panel: compact title with line count only"),
+                  title && title->text().contains(QStringLiteral("2 行")) &&
+                    !title->text().contains(QStringLiteral("ms")));
         QApplication::clipboard()->clear();
         copyButton->click();
         settle(40);
         log.check(QStringLiteral("ocr panel: copy puts the whole text on the clipboard and confirms"),
                   QApplication::clipboard()->text() == sample &&
-                    panel.statusText().contains(QStringLiteral("已复制")),
-                  panel.statusText());
+                    copyButton->text().contains(QStringLiteral("已复制")),
+                  copyButton->text());
         const QRect rightEdgeSelection(700, 80, 280, 200);
-        panel.showEmpty(rightEdgeSelection, 100);
+        panel.showEmpty(rightEdgeSelection);
         settle(40);
         log.check(QStringLiteral("ocr panel: moves to the left when there is no room on the right"),
                   host.rect().contains(panel.geometry()) &&
                     panel.x() < rightEdgeSelection.left() &&
                     !copyButton->isEnabled() &&
-                    panel.statusText().contains(QStringLiteral("没有识别到文字")),
+                    editor->placeholderText().contains(QStringLiteral("没有识别到文字")),
                   QStringLiteral("x=%1 w=%2 status=%3")
-                    .arg(panel.x()).arg(panel.width()).arg(panel.statusText()));
+                    .arg(panel.x()).arg(panel.width()).arg(editor->placeholderText()));
         panel.showError(QStringLiteral("找不到 OCR 模型"), selection);
         settle(20);
         log.check(QStringLiteral("ocr panel: failure is shown clearly and copy stays disabled"),
-                  panel.statusText().contains(QStringLiteral("识别失败")) &&
-                    panel.statusText().contains(QStringLiteral("找不到 OCR 模型")) &&
+                  editor->placeholderText().contains(QStringLiteral("识别失败")) &&
+                    editor->placeholderText().contains(QStringLiteral("找不到 OCR 模型")) &&
                     !copyButton->isEnabled(),
-                  panel.statusText());
+                  editor->placeholderText());
         panel.hide();
         host.close();
     }

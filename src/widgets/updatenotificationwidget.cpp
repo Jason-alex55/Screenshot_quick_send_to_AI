@@ -3,6 +3,7 @@
 //
 
 #include "updatenotificationwidget.h"
+#include "utils/uitheme.h"
 #include "utils/confighandler.h"
 
 #include <QDesktopServices>
@@ -30,12 +31,12 @@ UpdateNotificationWidget::UpdateNotificationWidget(
     setCursor(Qt::ArrowCursor);
 
     m_showAnimation = new QPropertyAnimation(m_internalPanel, "geometry", this);
-    m_showAnimation->setEasingCurve(QEasingCurve::InOutQuad);
-    m_showAnimation->setDuration(300);
+    m_showAnimation->setEasingCurve(QEasingCurve::OutCubic);
+    m_showAnimation->setDuration(UiTheme::animationsEnabled() ? 210 : 0);
 
     m_hideAnimation = new QPropertyAnimation(m_internalPanel, "geometry", this);
-    m_hideAnimation->setEasingCurve(QEasingCurve::InOutQuad);
-    m_hideAnimation->setDuration(300);
+    m_hideAnimation->setEasingCurve(QEasingCurve::InCubic);
+    m_hideAnimation->setDuration(UiTheme::animationsEnabled() ? 135 : 0);
 
     connect(m_hideAnimation,
             &QPropertyAnimation::finished,
@@ -105,10 +106,11 @@ void UpdateNotificationWidget::initInternalPanel()
     m_internalPanel->setWidget(widget);
     m_internalPanel->setWidgetResizable(true);
 
-    QColor bgColor = palette().window().color();
-    bgColor.setAlphaF(0.0);
-    m_internalPanel->setStyleSheet(
-      QStringLiteral("QScrollArea {background-color: %1}").arg(bgColor.name()));
+    UiTheme::instance().bindStyle(m_internalPanel, QStringLiteral(
+      "QScrollArea{background:palette(window);border:1px solid palette(mid);"
+      "border-radius:18px;}"
+      "QPushButton{background:palette(base);border:none;padding:7px 12px;border-radius:14px;}"
+      "QPushButton:hover{background:%TINT%;}"));
     m_internalPanel->hide();
 
     //

@@ -3,6 +3,9 @@ target_sources(
   PRIVATE
   ropestore.h
   ropestore.cpp
+  ropenoteeditor.h
+  ropenoteeditor.cpp
+  ropenotecontrols.cpp
   ropewindow.h
   ropewindow.cpp
   ropeflight.h

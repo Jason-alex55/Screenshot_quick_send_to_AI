@@ -19,6 +19,8 @@ class QCloseEvent;
 class QPaintEvent;
 class QVBoxLayout;
 class WebView2Host;
+class AiDeliveryBar;
+namespace ai { struct Question; }
 
 // Describes a web-chat provider (e.g. DeepSeek, Doubao). Each provider has its
 // own tab, its own WebView2 host, and an isolated user data folder so login
@@ -159,6 +161,9 @@ public:
     bool isProviderLoaded(const QString& providerId) const;
 
     // Inject a local file into a specific provider's file input (CDP).
+    void clearDeliveries();
+    void prepareDelivery(const QString& providerId, const ai::Question& question,
+                         bool fileReady);
     void injectWebFileTo(const QString& providerId, const QString& filePath);
 
     // Diagnostic: save a renderer-side PNG of `providerId`'s page.
@@ -214,6 +219,7 @@ signals:
     // Forwarded from the current web provider's WebView2 host.
     void webNavigationCompleted(const QString& providerId, const QString& url);
     // Forwarded from the current web provider's WebView2 host (CDP result).
+    void retryImageRequested(const QString& providerId);
     void webFileInjected(const QString& providerId, const QString& resultJson);
     // Emitted when the user switches to a different web provider tab while a
     // screenshot is pending; the app should re-send it to `providerId`.
@@ -260,6 +266,7 @@ private:
     {
         QWidget* widget = nullptr;
         WebView2Host* webView = nullptr;
+        AiDeliveryBar* delivery = nullptr;
         WebProvider provider;
         QLineEdit* address = nullptr; // rounded address bar of this page
         QPixmap favicon;              // supplied by the page, may stay empty

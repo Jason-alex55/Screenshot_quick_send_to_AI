@@ -4,6 +4,10 @@
 #include "welcomewizard.h"
 
 #include "config/setshortcutwidget.h"
+#include "config/settingsswitch.h"
+#include "widgets/capture/capturetoolbutton.h"
+#include <QPainter>
+#include "utils/uitheme.h"
 #include "rope/ropewindow.h"
 #include "utils/confighandler.h"
 #include "utils/globalvalues.h"
@@ -48,20 +52,16 @@ const char* const kAiSearchGlyph =
 
 QString toolGlyph(const char* fileName, int size = 18)
 {
-    return QStringLiteral("<img src=\":/img/material/black/%1.svg\" "
+    return QStringLiteral("<img src=\":/img/material/%3/%1.svg\" "
                           "width=\"%2\" height=\"%2\" valign=\"middle\"> ")
-      .arg(QLatin1String(fileName), QString::number(size));
+      .arg(QLatin1String(fileName), QString::number(size),
+           UiTheme::instance().dark ? "white" : "black");
 }
 
-// A soft rounded panel that reads well on both light and dark themes: a
-// translucent neutral fill instead of hard-coded colours.
 QFrame* makeCard(QWidget* parent)
 {
     auto* card = new QFrame(parent);
     card->setObjectName(QStringLiteral("wizardCard"));
-    card->setStyleSheet(QStringLiteral(
-      "QFrame#wizardCard { background-color: rgba(127, 127, 127, 20);"
-      " border: 1px solid rgba(127, 127, 127, 55); border-radius: 10px; }"));
     return card;
 }
 } // namespace
@@ -70,6 +70,18 @@ WelcomeWizard::WelcomeWizard(QWidget* parent)
   : QDialog(parent)
 {
     setWindowTitle(tr("Getting started"));
+    UiTheme::instance().bindStyle(this, QStringLiteral(
+      "QDialog{background:palette(window);color:palette(text);}"
+      "QFrame#wizardCard{background:palette(base);border:none;border-radius:19px;}"
+      "QPushButton{padding:6px 14px;color:palette(text);background:palette(alternate-base);"
+      "border:1px solid transparent;border-radius:14px;}"
+      "QPushButton:flat{background:transparent;}"
+      "QPushButton:hover{background:%TINT%;}"
+      "QPushButton:focus{border-color:palette(highlight);}"
+      "QPushButton:default{background:%MAIN%;color:%ON_MAIN%;font-weight:600;}"
+      "QPushButton:pressed{background:palette(mid);color:palette(text);}"));
+    connect(&UiTheme::instance(), &UiTheme::changed,
+            this, &WelcomeWizard::updateHotkeyLabel);
     setWindowIcon(QIcon(GlobalValues::iconPath()));
 
     auto* layout = new QVBoxLayout(this);
@@ -239,16 +251,16 @@ QWidget* WelcomeWizard::buildToolStrip(QWidget* parent)
     // A compact row of the toolbar entries: real glyphs plus their short names.
     struct Entry
     {
-        const char* icon;
+        CaptureTool::Type type;
         const char* label;
     };
     const Entry entries[] = {
-        { ":/img/app/ai-search-button.svg", QT_TR_NOOP("AI Search") },
-        { ":/img/material/black/translate.svg", QT_TR_NOOP("Translate") },
-        { ":/img/material/black/ocr.svg", QT_TR_NOOP("Text recognition") },
-        { ":/img/material/black/scroll-down.svg", QT_TR_NOOP("Scroll capture") },
-        { ":/img/material/black/pin.svg", QT_TR_NOOP("Pin") },
-        { ":/img/material/black/move_up.svg", QT_TR_NOOP("Rope") },
+        { CaptureTool::TYPE_AISEARCH, QT_TR_NOOP("AI Search") },
+        { CaptureTool::TYPE_TRANSLATE, QT_TR_NOOP("Translate") },
+        { CaptureTool::TYPE_TEXT_OCR, QT_TR_NOOP("Text recognition") },
+        { CaptureTool::TYPE_SCROLL, QT_TR_NOOP("Scroll capture") },
+        { CaptureTool::TYPE_PIN, QT_TR_NOOP("Pin") },
+        { CaptureTool::TYPE_HANGROPE, QT_TR_NOOP("Rope") },
     };
     auto* strip = new QWidget(parent);
     auto* row = new QHBoxLayout(strip);
@@ -260,7 +272,20 @@ QWidget* WelcomeWizard::buildToolStrip(QWidget* parent)
         column->setContentsMargins(0, 0, 0, 0);
         column->setSpacing(2);
         auto* glyph = new QLabel(cell);
-        glyph->setPixmap(QIcon(QString::fromLatin1(entry.icon)).pixmap(24, 24));
+        const auto refresh = [glyph, type = entry.type] {
+            QPixmap tile(48, 48);
+            tile.setDevicePixelRatio(2);
+            tile.fill(Qt::transparent);
+            QPainter painter(&tile);
+            painter.setRenderHint(QPainter::Antialiasing);
+            const auto& theme = UiTheme::instance();
+            painter.setPen(type == CaptureTool::TYPE_AISEARCH ? theme.accent : theme.text);
+            CaptureToolButton::drawGlyph(painter, type);
+            painter.end();
+            glyph->setPixmap(tile);
+        };
+        connect(&UiTheme::instance(), &UiTheme::changed, glyph, refresh);
+        refresh();
         glyph->setAlignment(Qt::AlignCenter);
         auto* name = new QLabel(tr(entry.label), cell);
         name->setAlignment(Qt::AlignCenter);
@@ -335,7 +360,7 @@ QWidget* WelcomeWizard::buildPinRopePage()
     body->setTextFormat(Qt::RichText);
     layout->addWidget(body);
 
-    m_ropeCheck = new QCheckBox(tr("Enable the rope"), page);
+    m_ropeCheck = new SettingsSwitch(tr("Enable the rope"), page);
     m_ropeCheck->setChecked(
       ConfigHandler().value(QStringLiteral("ropeEnabled")).toBool());
     connect(m_ropeCheck, &QCheckBox::toggled, this, [](bool checked) {

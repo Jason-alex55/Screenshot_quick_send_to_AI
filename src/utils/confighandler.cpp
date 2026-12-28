@@ -105,6 +105,9 @@ static QMap<class QString, QSharedPointer<ValueHandler>>
     // Text typed into the provider's chat box together with the screenshot.
     // Usually a question ("what does this error mean"). Empty is the default.
     OPTION("aiScreenshotPrompt"          ,String             (""             )),
+    OPTION("aiQuickInput"                ,Bool               ( true          )),
+    // Empty string means factory defaults. [] means all commands were removed.
+    OPTION("aiQuickCommands"             ,String             (""             )),
     // User-added AI websites (JSON array, written by the AI settings page).
     // New-user standard: KIMI is pre-added as a custom AI website (no API key).
     OPTION("customAiProviders"           ,String             ("[{\"id\":\"custom-c6119c63be\",\"name\":\"KIMI\",\"url\":\"https://www.kimi.com/\"}]")),
@@ -178,6 +181,9 @@ static QMap<class QString, QSharedPointer<ValueHandler>>
     OPTION("undoLimit"                   ,BoundedInt         ( 0, 999, 100   )),
     // Interface tab
     OPTION("uiLanguage"                  ,String             ( "zh_CN"       )),
+    OPTION("uiTheme"                     ,String             ( "system"      )),
+    // Accept the retired slider key in existing profiles without applying it.
+    OPTION("glassTint"                   ,BoundedInt         ( 0, 100, 40    )),
     // Default palette: #D63B74 (rose, toolbar) + #1C1C1C (charcoal, glyphs /
     // active tool). This is the "rose + charcoal" preset the user settled on
     // on 2026-12-01.

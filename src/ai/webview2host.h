@@ -60,6 +60,7 @@ public:
     // the composer exactly as before. Falls back to focusing the composer and
     // dispatching Enter when the page has no recognisable Send button.
     void autoSend();
+    void cancelComposition();
 
     // Type `text` into the page's composer, i.e. the question that travels
     // with the screenshot. Tries Input.insertText first, then JS execCommand /
@@ -128,6 +129,7 @@ signals:
     void navigationStarted(const QString& url);
     // Emitted when a page navigation completes.
     void navigationCompleted(const QString& url);
+    void navigationFailed();
     // Emitted whenever the document URL changes, including in-page (SPA)
     // route changes that never trigger a full navigation. This is what keeps
     // the address bar in sync with DeepSeek/Doubao's client-side routing.
@@ -148,6 +150,7 @@ signals:
     // Emitted once after insertPrompt() finishes its attempt ladder: true when
     // the prompt text was verified in the page's editor.
     void promptInserted(bool ok);
+    void autoSendFinished(bool triggered);
 
 protected:
     void resizeEvent(QResizeEvent* event) override;
@@ -256,6 +259,7 @@ public:
     void executeScript(const QString&) {}
     void injectFile(const QString&, bool = false) {}
     void autoSend() {}
+    void cancelComposition() {}
     void insertPrompt(const QString&) {}
     void forceRepaint() {}
     void activatePage() {}
@@ -268,10 +272,12 @@ signals:
     void ready();
     void navigationStarted(const QString& url);
     void navigationCompleted(const QString& url);
+    void navigationFailed();
     void sourceChanged(const QString& url);
     void faviconChanged(const QPixmap& icon);
     void newWindowRequested(const QString& url);
     void fileInjected(const QString& resultJson);
     void promptInserted(bool ok);
+    void autoSendFinished(bool triggered);
 };
 #endif

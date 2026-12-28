@@ -76,6 +76,7 @@ public:
     CONFIG_GETTER_SETTER(savePath, setSavePath, QString)
     CONFIG_GETTER_SETTER(savePathFixed, setSavePathFixed, bool)
     CONFIG_GETTER_SETTER(uiLanguage, setUiLanguage, QString)
+    CONFIG_GETTER_SETTER(uiTheme, setUiTheme, QString)
     CONFIG_GETTER_SETTER(uiColor, setUiColor, QColor)
     CONFIG_GETTER_SETTER(contrastUiColor, setContrastUiColor, QColor)
     CONFIG_GETTER_SETTER(drawColor, setDrawColor, QColor)
@@ -121,6 +122,8 @@ public:
     // Optional question/instruction typed into the chat box together with the
     // screenshot ("prompt"). Empty = send the image on its own.
     CONFIG_GETTER_SETTER(aiScreenshotPrompt, setAiScreenshotPrompt, QString)
+    CONFIG_GETTER_SETTER(aiQuickInput, setAiQuickInput, bool)
+    CONFIG_GETTER_SETTER(aiQuickCommands, setAiQuickCommands, QString)
     // JSON array of user-added AI websites:
     // [{"id":"custom-ab12cd34ef","name":"...","url":"https://..."}].
     CONFIG_GETTER_SETTER(customAiProviders, setCustomAiProviders, QString)

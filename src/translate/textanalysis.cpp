@@ -2,7 +2,9 @@
 // SPDX-FileCopyrightText: 2026 AIShot Contributors
 
 #include "textanalysis.h"
+#include "translationpolicy.h"
 
+#include <QRegularExpression>
 #include <QSet>
 
 #include <algorithm>
@@ -79,15 +81,43 @@ int horizontalOverlap(const QRect& a, const QRect& b)
     return qMax(0, qMin(a.right(), b.right()) - qMax(a.left(), b.left()) + 1);
 }
 
-int horizontalGap(const QRect& a, const QRect& b)
+// A word detector can return several overlapping padded boxes for a
+// single English line. Reconstruct the line before assigning cell IDs.
+bool appendEnglishFragment(OcrLine& line, const OcrLine& word)
 {
-    if (a.right() < b.left()) {
-        return b.left() - a.right();
-    }
-    if (b.right() < a.left()) {
-        return a.left() - b.right();
-    }
-    return 0;
+    const QRect a = line.box, b = word.box;
+    const int h = qMin(a.height(), b.height());
+    const int gap = b.left() - a.right() - 1;
+    if (h < 4 || h < 0.56 * qMax(a.height(), b.height()) ||
+        verticalOverlap(a, b) < 0.70 * h ||
+        qAbs(a.center().y() - b.center().y()) > 0.32 * qMax(a.height(), b.height()) ||
+        gap > 0.46 * h || gap < -0.55 * h ||
+        b.right() <= a.right() || b.center().x() <= a.center().x()) return false;
+
+    const QString left = line.text.trimmed(), right = word.text.trimmed();
+    if (left.isEmpty() || right.isEmpty()) return false;
+    const auto lhs = detectLanguage(left), rhs = detectLanguage(right);
+    if ((lhs != Language::English && lhs != Language::Unknown) ||
+        (rhs != Language::English && rhs != Language::Unknown)) return false;
+    static const QRegularExpression number(QStringLiteral(R"(^\d+(?:[.,]\d+)?$)"));
+    static const QRegularExpression decade(QStringLiteral(R"(^['‘’ʼ]?\d0[sS]\b)"));
+    const bool startsNumber = number.match(left).hasMatch();
+    const bool dash = QStringLiteral("-‐‑").contains(left.back()) ||
+                      QStringLiteral("-‐‑").contains(right.front());
+    const bool suffix = QStringLiteral(".,!?;:)%").contains(right.front());
+    const bool lowercase = right.front().isLower() && isLatinLetter(right.front());
+    if (lhs != Language::English && !startsNumber) return false;
+    if (!lowercase && !dash && !suffix && !decade.match(right).hasMatch()) return false;
+    if (QStringLiteral(".!?;:").contains(left.back())) return false;
+    if (rhs == Language::Unknown && !dash && !suffix) return false;
+    if (startsNumber && !lowercase) return false;
+
+    const bool tight = dash || suffix || left.endsWith(QLatin1Char('('));
+    const qreal total = qreal(left.size() + right.size());
+    line.confidence = (left.size() * line.confidence + right.size() * word.confidence) / total;
+    line.text = left + (tight ? QString() : QStringLiteral(" ")) + right;
+    line.box = a.united(b);
+    return true;
 }
 
 } // namespace
@@ -221,7 +251,7 @@ QVector<Direction> allDirections()
 
 Direction autoDirection(const QString& text)
 {
-    switch (detectLanguage(text)) {
+    switch (detectLanguage(ProtectedText(text).prose())) {
         case Language::Chinese:
             return Direction::ZhEn;
         case Language::English:
@@ -313,9 +343,14 @@ void organizeReadingOrder(QVector<OcrLine>* lines)
         std::sort(row.members.begin(), row.members.end(), [&](int a, int b) {
             return lines->at(a).box.left() < lines->at(b).box.left();
         });
+        QVector<int> spans;
         for (int index : row.members) {
-            ordered.append(index);
+            if (!spans.isEmpty() &&
+                appendEnglishFragment((*lines)[spans.last()], lines->at(index))) continue;
+            spans.append(index);
         }
+        row.members = spans;
+        ordered += spans;
     }
     QVector<OcrLine> sorted;
     sorted.reserve(ordered.size());
@@ -345,6 +380,7 @@ void organizeReadingOrder(QVector<OcrLine>* lines)
         for (int i = begin; i < end; ++i) {
             OcrLine& line = (*lines)[i];
             int inherited = -1;
+            qreal best = 0;
             if (r > 0) {
                 const int prevBegin = rowStart[r - 1];
                 const int prevEnd = prevBegin + rows[r - 1].members.size();
@@ -361,11 +397,12 @@ void organizeReadingOrder(QVector<OcrLine>* lines)
                         continue;
                     }
                     const int overlap = horizontalOverlap(line.box, above.box);
-                    const int gap = horizontalGap(line.box, above.box);
-                    if (overlap > 0.25 * qMin(line.box.width(), above.box.width()) ||
-                        gap <= int(0.9 * h)) {
+                    const qreal ratio = qreal(overlap) /
+                        qMax(1, qMin(line.box.width(), above.box.width()));
+                    const qreal score = ratio - 0.1 * qAbs(line.box.left() - above.box.left()) / qMax(1, h);
+                    if (ratio >= 0.35 && score > best) {
                         inherited = above.blockId;
-                        break;
+                        best = score;
                     }
                 }
             }
@@ -380,25 +417,18 @@ void organizeReadingOrder(QVector<OcrLine>* lines)
             blockOrder.append((*lines)[i].blockId);
         }
     }
-    auto blockRect = [&](int blockId) {
-        QRect rect;
-        for (const OcrLine& line : *lines) {
-            if (line.blockId == blockId) {
-                rect = rect.isNull() ? line.box : rect.united(line.box);
-            }
-        }
-        return rect;
-    };
+    QHash<int, QRect> blockRects;
+    for (const auto& line : *lines) blockRects[line.blockId] |= line.box;
     QHash<int, int> blockParagraph;
     int nextParagraph = 0;
     for (int blockId : blockOrder) {
-        const QRect rect = blockRect(blockId);
+        const QRect rect = blockRects.value(blockId);
         int inherited = -1;
         for (int other : blockOrder) {
             if (other >= blockId || !blockParagraph.contains(other)) {
                 continue;
             }
-            const QRect above = blockRect(other);
+            const QRect above = blockRects.value(other);
             if (above.bottom() >= rect.top()) {
                 continue;
             }
@@ -421,6 +451,46 @@ void organizeReadingOrder(QVector<OcrLine>* lines)
                 line.paragraphId = paragraph;
             }
         }
+    }
+
+    // Reorder only sustained two-column prose with a stable gutter. A table
+    // or menu of short entries keeps row-major order and independent cells.
+    for (int r = 0; r < rows.size();) {
+        int end = r, longPairs = 0;
+        const int first = rowStart[r];
+        while (end < rows.size() && rows[end].members.size() == 2) {
+            const int at = rowStart[end];
+            const auto& a = lines->at(at);
+            const auto& b = lines->at(at + 1);
+            const int h = qMax(a.box.height(), b.box.height());
+            if (b.box.left() - a.box.right() < h ||
+                qAbs(a.box.left() - lines->at(first).box.left()) > h ||
+                qAbs(b.box.left() - lines->at(first + 1).box.left()) > h ||
+                (end > r && a.box.top() - lines->at(at - 2).box.bottom() > h)) break;
+            if (qMin(a.box.width(), b.box.width()) >= h * 6 &&
+                qMin(a.text.size(), b.text.size()) >= 10) ++longPairs;
+            ++end;
+        }
+        if (end - r >= 3 && longPairs * 2 > end - r) {
+            QVector<OcrLine> columns;
+            for (int col = 0; col < 2; ++col) {
+                const int paragraph = nextParagraph++;
+                for (int row = r; row < end; ++row) {
+                    auto line = lines->at(rowStart[row] + col);
+                    line.lineId = first + int(columns.size());
+                    line.paragraphId = paragraph;
+                    columns.append(line);
+                }
+            }
+            std::copy(columns.cbegin(), columns.cend(), lines->begin() + first);
+        } else {
+            for (int row = r; row < qMax(r + 1, end); ++row) {
+                if (rows[row].members.size() <= 1) continue;
+                for (int i = 0; i < rows[row].members.size(); ++i)
+                    (*lines)[rowStart[row] + i].paragraphId = nextParagraph++;
+            }
+        }
+        r = qMax(r + 1, end);
     }
 }
 
@@ -637,7 +707,7 @@ QVector<TranslateItem> planTranslation(const QVector<OcrLine>& lines,
     const OcrLine* previous = nullptr;
 
     for (const OcrLine& line : lines) {
-        Language language = detectLanguage(line.text);
+        Language language = detectLanguage(ProtectedText(line.text).prose());
         // Japanese screens have kanji-only labels ("設定", "保存", "検索") that
         // no script test can tell from Chinese. When the capture already
         // resolved to Japanese (kana present elsewhere) these belong to the
@@ -672,7 +742,8 @@ QVector<TranslateItem> planTranslation(const QVector<OcrLine>& lines,
             TranslateItem& last = items.last();
             const bool sameParagraph = previous->paragraphId >= 0 &&
                                        line.paragraphId == previous->paragraphId;
-            const bool below = line.box.center().y() > previous->box.center().y();
+            const bool below = line.box.center().y() - previous->box.center().y() >=
+                               0.65 * qMin(line.box.height(), previous->box.height());
             const int vGap = line.box.top() - previous->box.bottom() - 1;
             const int h = qMax(1, qMax(line.box.height(), previous->box.height()));
             // Wrapped lines: glyph boxes sit close (the gap is normally well
@@ -689,15 +760,38 @@ QVector<TranslateItem> planTranslation(const QVector<OcrLine>& lines,
                 const int inkGap = currentInk.top() - previousInk.bottom() - 1;
                 const int inkHeight =
                   qMax(1, qMax(currentInk.height(), previousInk.height()));
-                close = inkGap <= int(1.1 * inkHeight);
+                close = inkGap >= -0.20 * inkHeight && inkGap <= 0.90 * inkHeight;
             } else {
                 close = vGap <= int(0.35 * h);
             }
             const bool sameColumn =
-              horizontalOverlap(line.box, previous->box) > 0 ||
-              horizontalGap(line.box, previous->box) <= int(0.9 * h);
+              qAbs(line.box.left() - previous->box.left()) <= 0.8 * h &&
+              horizontalOverlap(line.box, previous->box) >=
+                0.7 * qMin(line.box.width(), previous->box.width()) &&
+              qMin(line.box.height(), previous->box.height()) >= h * 0.75;
+            // Shared alignment is common in menus. Require evidence that the
+            // next line continues a sentence before moving words between rows.
+            const QString beforeText = previous->text.trimmed();
+            const QString afterText = line.text.trimmed();
+            static const QRegularExpression listItem(QStringLiteral(
+              R"(^\s*(?:[•●▪◆▶►✓→]|[-*]\s+|(?:\d{1,3}|[A-Za-z])[.)、]\s*))"));
+            const bool boundary = listItem.match(afterText).hasMatch() ||
+              QStringLiteral(".!?。！？:：;；…").contains(beforeText.back());
+            const bool connective = QStringLiteral(",，、-").contains(beforeText.back());
+            // An adjective spanning a line break needs the noun below it.
+            // Use the same geometric guards as prose, even for short titles.
+            static const QRegularExpression compound(QStringLiteral(
+              R"(\b[A-Za-z]+[-‐‑][A-Za-z]{3,}$)"));
+            const bool prose = language == Language::English
+              ? (afterText.front().isLower() &&
+                 ((beforeText.size() >= 24 && beforeText.count(QLatin1Char(' ')) >= 3) ||
+                  compound.match(beforeText).hasMatch()))
+              : (beforeText.size() >= 14 && previous->box.width() >= 9 * h);
+            const bool continuation = !boundary && (connective || prose) &&
+              (previous->confidence == 0. || previous->confidence >= 0.60) &&
+              (line.confidence == 0. || line.confidence >= 0.60);
             if (last.translate && last.language == language && sameParagraph &&
-                below && close && sameColumn) {
+                below && close && sameColumn && continuation) {
                 const int before = int(last.source.size());
                 appendWrappedLine(&last.source, line.text, language);
                 const int inserted =

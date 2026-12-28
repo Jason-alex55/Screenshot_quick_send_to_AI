@@ -53,32 +53,18 @@ AIShot 把中间五步并成一步：截完图点「AI 搜索」，图已经在�
 
 - Windows 10 / 11，x64
 - **WebView2 运行时**（Win11 自带；Win10 通常随 Edge 一起装好，缺失时到 [微软官网](https://developer.microsoft.com/microsoft-edge/webview2/) 下载常青版）
-- 自行编译还需要：Visual Studio 2022（含 C++ 桌面开发）、Qt 6.9.3 `msvc2022_64`、CMake 3.21+
+- 自行编译还需要 Visual Studio 2022 的 C++ 桌面工具、Windows SDK、Qt 6.9.3 `msvc2022_64`、CMake 3.22 至 3.31 和 Python 3.11 以上。
 
 ## 编译（Windows）
 
-```bash
-cmake -S . -B build -G "Visual Studio 17 2022" -A x64 \
-  -DCMAKE_PREFIX_PATH=C:/Qt/6.9.3/msvc2022_64 \
-  -DDISABLE_UPDATE_CHECKER=ON -DUSE_MP=ON -DUSE_BUNDLED_KDSINGLEAPPLICATION=ON
-cmake --build build --config Release --target flameshot
+在已有本地依赖的仓库根目录，使用以下入口。默认构建只读取本地文件，不会运行应用、回归或下载器。
+
+```powershell
+.\build-windows.bat --check
+.\build-windows.bat
 ```
 
-产物在 `build/src/Release/AIShot.exe`。首次 configure 会通过 CMake 拉取
-Qt-Color-Widgets、KDSingleApplication、QHotkey 三个依赖，需要网络；
-离线环境与更详细的构建、打包、退档流程见 [VERSIONS.md](VERSIONS.md)。
-
-打 Windows 安装包（NSIS 3.x）：
-
-```bash
-python packaging/win-installer/stage_payload.py
-makensis /DVERSION=15.0.0 packaging/win-installer/aishot.nsi
-```
-
-`stage_payload.py` 会从 `build/src/Release` 收集运行库、加入 MSVC 运行库与内置
-OCR 模型（`models/ocr/*.onnx`），并刻意排除 `ctranslate2.dll` /
-`libiomp5md.dll`（本地翻译运行时改由客户端在 设置 → 翻译 里按需下载）以及一切
-本机配置文件。产物为 `build/AIShot-Setup-<版本>.exe`。
+产物为 `build/stage05/src/Release/AIShot.exe`。脚本部署 Qt 插件、语言包、OCR 模型与本地翻译运行库。首次准备依赖、可选模型、安装包和便携版制作、回退步骤见 [构建与版本说明](VERSIONS.md)。本机已构建的程序需要保留整个 Release 目录。
 
 > 程序名是 AIShot，但 CMake 目标名沿用上游的 `flameshot`，这样上游的打包脚本和文档不用跟着改。
 

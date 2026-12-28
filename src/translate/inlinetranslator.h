@@ -117,10 +117,8 @@ private:
     int m_itemCount{ 0 };
     int m_lineCount{ 0 };
     bool m_showTranslation{ false };
-    quint64 m_counter{ 0 };
     quint64 m_ocrRequest{ 0 };
     quint64 m_translateRequest{ 0 };
-    quint64 m_translationEpoch{ 0 };
 };
 
 } // namespace translate

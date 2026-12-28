@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2017-2019 Alejandro Sirgo Rica & Contributors
 
 #include "utilitypanel.h"
+#include "utils/uitheme.h"
 #include "widgets/capture/capturewidget.h"
 
 #include <QHBoxLayout>
@@ -31,12 +32,12 @@ UtilityPanel::UtilityPanel(CaptureWidget* captureWidget)
     setCursor(Qt::ArrowCursor);
 
     m_showAnimation = new QPropertyAnimation(m_internalPanel, "geometry", this);
-    m_showAnimation->setEasingCurve(QEasingCurve::InOutQuad);
-    m_showAnimation->setDuration(300);
+    m_showAnimation->setEasingCurve(QEasingCurve::OutCubic);
+    m_showAnimation->setDuration(UiTheme::animationsEnabled() ? 210 : 0);
 
     m_hideAnimation = new QPropertyAnimation(m_internalPanel, "geometry", this);
-    m_hideAnimation->setEasingCurve(QEasingCurve::InOutQuad);
-    m_hideAnimation->setDuration(300);
+    m_hideAnimation->setEasingCurve(QEasingCurve::InCubic);
+    m_hideAnimation->setDuration(UiTheme::animationsEnabled() ? 135 : 0);
 
     connect(m_hideAnimation,
             &QPropertyAnimation::finished,
@@ -136,10 +137,13 @@ void UtilityPanel::initInternalPanel()
     m_bottomLayout->addLayout(m_layersLayout);
     widget->setLayout(m_layout);
 
-    QColor bgColor = palette().window().color();
-    bgColor.setAlphaF(0.0);
-    m_internalPanel->setStyleSheet(
-      QStringLiteral("QScrollArea {background-color: %1}").arg(bgColor.name()));
+    UiTheme::instance().bindStyle(m_internalPanel, QStringLiteral(
+      "QScrollArea{background:palette(window);border:1px solid palette(mid);"
+      "border-radius:18px;}"
+      "QListWidget{background:palette(base);border:none;border-radius:14px;}"
+      "QListWidget::item:selected{background:%TINT%;color:palette(text);border-radius:12px;}"
+      "QPushButton{border:none;padding:5px;background:palette(base);border-radius:12px;}"
+      "QPushButton:hover{background:%TINT%;}"));
     m_internalPanel->hide();
 
     m_captureTools = new QListWidget(this);
@@ -153,7 +157,7 @@ void UtilityPanel::initInternalPanel()
 
     m_layersLayout->addWidget(m_captureTools);
 
-    bool isDark = ColorUtils::colorIsDark(bgColor);
+    const bool isDark = UiTheme::instance().dark;
     QString coloredIconPath =
       isDark ? PathInfo::whiteIconPath() : PathInfo::blackIconPath();
 

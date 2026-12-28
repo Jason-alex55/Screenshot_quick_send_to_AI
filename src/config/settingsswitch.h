@@ -4,6 +4,7 @@
 #pragma once
 
 #include <QCheckBox>
+#include <QVariantAnimation>
 
 // A QCheckBox that paints itself as a pill switch. It keeps the QCheckBox API
 // (text, checked state, clicked/toggled signals) so the settings pages only
@@ -19,10 +20,12 @@ public:
     QSize minimumSizeHint() const override;
 
 protected:
+    bool hitButton(const QPoint& pos) const override { return rect().contains(pos); }
     void paintEvent(QPaintEvent* event) override;
 
 private:
-    int m_trackWidth = 38;
-    int m_trackHeight = 22;
+    QVariantAnimation m_slide, m_stretch;
+    int m_trackWidth = 46;
+    int m_trackHeight = 26;
     int m_gap = 10;
 };

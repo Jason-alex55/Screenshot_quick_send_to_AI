@@ -9,6 +9,7 @@
 #include <QPixmap>
 #include <QString>
 #include <QRect>
+#include <QThreadPool>
 
 #include <functional>
 #include <vector>
@@ -30,25 +31,43 @@ struct RopeShot
     bool fileExists() const;
 };
 
+// Text lives in a separate file. Old releases discard entries without a
+// valid image path every time they rewrite rope.json.
+struct RopeNote
+{
+    QString id;
+    QString text;
+    qint64 created = 0;
+    qreal tilt = 0.0;
+};
+
 // Manifest + picture folder for the rope.
 //
 // Layout:
-//   <config dir>/rope.json                      - ordered list, newest last
+//   <config dir>/rope.json                      - ordered pictures, newest last
+//   <config dir>/rope-notes.json                - text, timestamp and tilt
 //   <save directory>/AIShot_yyyyMMdd_HHmmss.png - the pictures themselves
 //
 // Newest-last matters: the row scrolls to its right end when a new picture
 // lands, which is where the newest card is drawn.
-class RopeStore
+class RopeStore : public QObject
 {
 public:
     static RopeStore& instance();
 
-    // Re-reads rope.json and drops entries whose file disappeared.
+    // Load both collections. Only pictures depend on an external file.
     void reload();
 
     const QList<RopeShot>& shots() const { return m_shots; }
-    bool isEmpty() const { return m_shots.isEmpty(); }
+    bool isEmpty() const { return m_shots.isEmpty() && m_notes.isEmpty(); }
     const RopeShot* find(const QString& id) const;
+
+    const QList<RopeNote>& notes() const { return m_notes; }
+    const RopeNote* findNote(const QString& id) const;
+    RopeNote newNote() const;
+    bool saveNote(const RopeNote& note);
+    bool removeNote(const QString& id);
+    bool notesAvailable() const { return m_notesAvailable; }
 
     // Where new pictures go. Falls back to <Pictures>/AIShot when the
     // configured directory is missing and cannot be created.
@@ -57,6 +76,11 @@ public:
     // Writes the picture to the save directory and appends a manifest entry.
     // Returns the new entry's id, or an empty string on failure.
     QString addImage(const QImage& image);
+    using Completion = std::function<void(const QString&)>;
+    // Called from the GUI thread. Completion runs there as well, unless the
+    // application is exiting. Only the image writer touches the worker thread.
+    void addImageAsync(const QImage& image, Completion done);
+    static QSize thumbnailBounds() { return QSize(142, 98); }
 
     // Overwrites the picture behind `id` (used after the user annotated it).
     bool replaceImage(const QString& id, const QImage& image);
@@ -70,7 +94,7 @@ public:
                       int maxWidth,
                       int maxHeight) const;
 
-    // The rope shows at most this many cards; older entries stay on disk but
+    // The rope shows at most this many pictures; older entries stay on disk but
     // leave the manifest so the row cannot grow without bound.
     static int maxShots() { return 50; }
 
@@ -78,15 +102,30 @@ public:
     void addListener(Listener listener) { m_listeners.push_back(listener); }
 
 private:
-    RopeStore() = default;
+    RopeStore();
 
     void notify();
-    void save();
+    bool save(const QList<RopeShot>& shots) const;
     QString manifestPath() const;
-    void trimToLimit();
+    RopeShot makeShot(const QImage& image);
+    QString publishShot(const RopeShot& shot, const QImage& image);
 
+    QString notesPath() const;
+    bool loadNotes();
+    bool commitNotes(QList<RopeNote> notes);
+
+    QList<RopeNote> m_notes;
+    bool m_notesAvailable = true;
     QList<RopeShot> m_shots;
-    mutable QHash<QString, QPixmap> m_thumbs;
+    struct Thumbnail
+    {
+        QSize bounds;
+        QPixmap pixels;
+    };
+    mutable QHash<QString, Thumbnail> m_thumbs;
+    QThreadPool m_writer;
+    qint64 m_lastStamp = 0;
+    bool m_quitting = false;
     std::vector<Listener> m_listeners;
     bool m_loaded = false;
 };

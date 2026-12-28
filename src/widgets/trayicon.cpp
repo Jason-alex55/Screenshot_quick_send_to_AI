@@ -1,4 +1,5 @@
 #include "trayicon.h"
+#include "utils/uitheme.h"
 #include "ai/ailogging.h"
 #include "core/flameshot.h"
 #include "core/flameshotdaemon.h"
@@ -13,7 +14,6 @@
 #include <QMessageBox>
 #include <QMenu>
 #include <QPainter>
-#include <QPainterPath>
 #include <QPixmap>
 #include <QRegion>
 #include <QScreen>
@@ -101,52 +101,6 @@ QIcon tintedIcon(const QString& file, const QColor& color)
     return QIcon(tinted);
 }
 
-// Rounded, icon-led menu painted with the app's own palette: the hover wash is
-// the contrast colour at ~8%, the same rule the toolbar button list uses.
-QString menuStyleSheet(bool withIcons = true)
-{
-    ConfigHandler config;
-    const QColor contrast = config.contrastUiColor();
-    const QString hover = QStringLiteral("rgba(%1, %2, %3, 22)")
-                            .arg(contrast.red())
-                            .arg(contrast.green())
-                            .arg(contrast.blue());
-    // Rows without icons must not reserve the icon gutter, otherwise the text
-    // floats in the middle of the menu.
-    const QString itemPadding = withIcons ? QStringLiteral("7px 30px 7px 38px")
-                                          : QStringLiteral("7px 22px");
-    return QStringLiteral(R"(
-QMenu {
-    background: #ffffff;
-    border: 1px solid #e3e5ea;
-    border-radius: 10px;
-    padding: 6px;
-}
-QMenu::item {
-    padding: %2;
-    margin: 1px 3px;
-    border-radius: 6px;
-    color: #2a2f37;
-}
-QMenu::item:selected {
-    background: %1;
-    color: #16181d;
-}
-QMenu::item:disabled {
-    color: #a7adb6;
-}
-QMenu::separator {
-    height: 1px;
-    background: #e6e8ee;
-    margin: 5px 12px;
-}
-QMenu::icon {
-    left: 13px;
-}
-)")
-      .arg(hover, itemPadding);
-}
-
 } // namespace
 
 TrayIcon::TrayIcon(QObject* parent)
@@ -154,7 +108,14 @@ TrayIcon::TrayIcon(QObject* parent)
 {
     initMenu();
 
-    setToolTip(QStringLiteral("AIShot"));
+    const auto updateTip = [this] {
+        const auto shortcut = ConfigHandler().shortcut("TAKE_SCREENSHOT");
+        setToolTip(shortcut.isEmpty() ? QStringLiteral("AIShot")
+                                     : QStringLiteral("AIShot  ·  %1").arg(shortcut));
+    };
+    updateTip();
+    connect(ConfigHandler::getInstance(), &ConfigHandler::fileChanged,
+            this, updateTip);
 #if defined(Q_OS_MACOS)
     // Because of the following issues on MacOS "Catalina":
     // https://bugreports.qt.io/browse/QTBUG-86393
@@ -177,6 +138,16 @@ TrayIcon::TrayIcon(QObject* parent)
     }
 #endif
 
+#if defined(Q_OS_WIN)
+    // Supply the actual tray sizes for 100%, 125%, 150% and 200% displays.
+    const QPixmap original(GlobalValues::trayIconPath());
+    if (!original.isNull()) {
+        for (int side : { 16, 20, 24, 32 }) {
+            icon.addPixmap(original.scaled(side, side, Qt::KeepAspectRatio,
+                                           Qt::SmoothTransformation));
+        }
+    }
+#endif
     setIcon(icon);
 
 #if defined(Q_OS_MACOS)
@@ -292,31 +263,36 @@ void TrayIcon::initMenu()
             Flameshot::instance(),
             &Flameshot::openSavePath);
 
-    const QString iconDir = PathInfo::blackIconPath();
-    m_launcherAction->setIcon(tintedIcon(iconDir + QStringLiteral("apps.svg"),
-                                         QColor(QStringLiteral("#4b525c"))));
-    webChatAction->setIcon(tintedIcon(iconDir + QStringLiteral("auto-awesome.svg"),
-                                      QColor(QStringLiteral("#4b525c"))));
-    openSavePathAction->setIcon(tintedIcon(iconDir + QStringLiteral("filepath.svg"),
-                                           QColor(QStringLiteral("#4b525c"))));
-    configAction->setIcon(tintedIcon(iconDir + QStringLiteral("config.svg"),
-                                     QColor(QStringLiteral("#4b525c"))));
-    quitAction->setIcon(tintedIcon(iconDir + QStringLiteral("exit-to-app.svg"),
-                                   QColor(QStringLiteral("#b4453a"))));
-
-    // Rounded panel without the translucent-window trick: a plain popup window
-    // clipped to a rounded region keeps Qt's normal popup handling intact, so
-    // the menu still closes together with the shell's tray flyout.
-    m_menu->setStyleSheet(menuStyleSheet());
-    m_menu->setMinimumWidth(224);
-    m_menu->installEventFilter(this);
+    m_menu->setObjectName("trayMenu");
+    auto refreshColors = [this, webChatAction, openSavePathAction, configAction, quitAction] {
+        const auto& theme = UiTheme::instance();
+        const auto dir = PathInfo::blackIconPath();
+        m_launcherAction->setIcon(tintedIcon(dir + "apps.svg", theme.text));
+        webChatAction->setIcon(tintedIcon(dir + "auto-awesome.svg", theme.accent));
+        openSavePathAction->setIcon(tintedIcon(dir + "filepath.svg", theme.text));
+        configAction->setIcon(tintedIcon(dir + "config.svg", theme.text));
+        m_versionAction->setIcon(tintedIcon(dir + "redo-variant.svg", theme.muted));
+        quitAction->setIcon(tintedIcon(dir + "exit-to-app.svg",
+                                       theme.dark ? QColor("#FF8994") : QColor("#B02837")));
+    };
+    refreshColors();
+    connect(&UiTheme::instance(), &UiTheme::changed, this, refreshColors);
+    // Display the registered hotkey without registering a second shortcut.
+    auto refreshShortcut = [webChatAction] {
+        auto text = tr("Open AI Web Chat");
+        const auto shortcut = ConfigHandler().shortcut("OPEN_AI_CHAT");
+        if (!shortcut.isEmpty()) {
+            text += QStringLiteral("\t") + shortcut;
+        }
+        webChatAction->setText(text);
+    };
+    refreshShortcut();
+    connect(m_menu, &QMenu::aboutToShow, this, refreshShortcut);
+    m_menu->setMinimumWidth(238);
+    UiTheme::instance().bindMenu(m_menu);
     // Hovering "Open Launcher" explains the delay behaviour; QMenu hides
     // action tooltips unless this is switched on.
     m_menu->setToolTipsVisible(true);
-
-    m_versionAction->setIcon(
-      tintedIcon(iconDir + QStringLiteral("redo-variant.svg"),
-                 QColor(QStringLiteral("#4b525c"))));
 
     // Two rules, three groups: the things you do while working, the settings
     // pair, then Quit on its own.
@@ -403,21 +379,6 @@ void TrayIcon::removeMenuHook()
     }
     g_trayMenuOwner = nullptr;
 #endif
-}
-
-bool TrayIcon::eventFilter(QObject* watched, QEvent* event)
-{
-    // Keep the rounded corners while the window itself stays a normal popup:
-    // the stylesheet paints a rounded background, the mask cuts the corners
-    // off so the desktop shows through them.
-    if (watched == m_menu && event->type() == QEvent::Resize) {
-        QPainterPath path;
-        path.addRoundedRect(QRectF(m_menu->rect()).adjusted(0.5, 0.5, -0.5, -0.5),
-                            10,
-                            10);
-        m_menu->setMask(QRegion(path.toFillPolygon().toPolygon()));
-    }
-    return QSystemTrayIcon::eventFilter(watched, event);
 }
 
 void TrayIcon::startGuiCapture()

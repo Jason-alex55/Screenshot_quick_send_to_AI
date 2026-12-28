@@ -439,10 +439,10 @@ round 3: close（双双 LOW）→ re-open（NORMAL）→ restoreSurface ×2 → 
 |---|---|
 | 绳条高度 / 绳线 y | 220 px / 18 px |
 | 下垂 | `18 + min(7, 张数) * 1.2` |
-| 卡片间距 / 缩略图上限 | 172 px / 142×98，外加 7 px 白边 |
+| 卡片间距 / 缩略图上限 | 172 px / 142×98，外加 8 px 白边 |
 | 顶部停留展开 / 离开收起 | 320 ms / 1200 ms |
 | 卡片倾斜 | 每张随机 ±3.5° |
-| 飞行动画 | 0.55 s smootherstep，向上 30 px 抛物线，旋转到卡片倾斜角，白边+阴影 30% 后淡入 |
+| 飞行动画 | 0.32 s smootherstep，向上 30 px 抛物线，旋转到卡片倾斜角，白边和阴影 30% 后淡入。系统关闭动画时直接落位 |
 | 最大保留 | 50 张（超出只出清单，不删文件） |
 
 **上绳手势（2026-11-15 00:45 用户最终确认的三条路径）**
@@ -450,9 +450,11 @@ round 3: close（双双 LOW）→ re-open（NORMAL）→ restoreSurface ×2 → 
 三件事彼此独立，不要合并：
 
 1. **✓ 接受 = 只复制**，和绳子无关。`handleToolSignal(REQ_CLOSE_GUI)` 里没有任何绳子代码。
-2. **「上绳」按钮（工具栏向上的箭头）= 立即入绳**。`HangRopeTool` 发 `REQ_HANG_ON_ROPE` → `CaptureWidget::hangSelectionOnRope()`：存图 → `emit captureCancelled()` → `close()` → `landNewShot(id, 选区全局矩形)`。浮层必须先关，否则它盖住飞行窗口第一帧。图绳未开启时**不关浮层**，只推一条 `OverlayMessage` 提示去设置里打开。
+2. **「上绳」按钮**　`REQ_HANG_ON_ROPE` 先检查图绳开关。关闭时保留浮层并提示开启。开启时由 `CaptureWidget::hangSelectionOnRope()` 固定当前图像和选区全局矩形，等待后台写入期间防止重复提交。保存失败保留选区供重试。成功后依次执行 `emit captureCancelled()`、`close()` 和 `landNewShot(id, 选区全局矩形, image)`，避免浮层盖住飞行窗口首帧。
 3. **贴图（Pin）= 只置顶**。`FlameshotDaemon::attachPin()` 只建 `PinWidget`，不入绳（2026-11-14 的「贴图即上绳」已作废）。
-4. **把置顶窗口拖到屏幕顶部 = 入绳**。`PinWidget` 里自己处理拖动（**不能用 `startSystemMove()`**：原生移动循环独占窗口几何，途中无法缩小）。拖进顶部带时窗口 `setWindowOpacity(0.0)`（不能 `hide()`，会丢隐式鼠标抓取），由 `RopeDragGhost` 画缩小卡片 + 「松手挂在绳上」胶囊；松手在带内 → `hangOnRopeAt()` → `landNewShot(id, ghostRect, this)`，否则恢复透明度。
+4. **把置顶窗口拖到屏幕顶部**　`PinWidget` 自己处理拖动，使用 `startSystemMove()` 会被原生移动循环占用窗口几何。进顶部带后用 `setWindowOpacity(0.0)` 保留鼠标抓取，`RopeDragGhost` 显示缩小卡片。松手后 `holdForSave()` 保留最后一帧。成功时 `landNewShot(id, ghostRect, image, pin)` 使用内存中的图像，失败时恢复贴图透明度。`finishSave()` 只收起本次拖动的预览并释放图像。
+
+**保存和缩略图**　`RopeStore::addImageAsync` 将 PNG 编码和写入放在单独的串行工作线程。主线程用 `QSaveFile` 提交清单后才公布卡片，失败时移除本次新增的 PNG。退出时等待已提交的写入并处理待入库结果，跳过界面回调。窗口通过 `QPointer` 检查存活状态。每个图片 ID 只缓存一个尺寸的缩略图，默认边界为 142 × 98。换图更新缓存，移除或淘汰清掉对应项，重载清空缓存。
 
 **拖动时的数值与顺序（2026-11-15 01:30 按用户第三轮反馈定稿，别改错）**
 
@@ -481,7 +483,7 @@ round 3: close（双双 LOW）→ re-open（NORMAL）→ restoreSurface ×2 → 
 **验证手法（不要再靠人眼盯屏幕）**
 
 - `PostMessage(WM_RBUTTONDOWN)` **不能替代真实鼠标**：窗口此时若还是 `WS_EX_TRANSPARENT`，消息会被桌面接走（表现为弹出桌面右键菜单）。用 `user32.mouse_event(MOUSEEVENTF_RIGHTDOWN)` 注入真实输入，并且先 `SetCursorPos()` 到卡片中心，让 30ms 轮询先解除穿透。
-- 坐标要用**卡片中心**（`start + i*172 + 86`），不是自己估的屏幕中点：9 张卡时第一张中心在 x=272，点 x=960 落进卡片间隙照样穿透。
+- 点击坐标按 `cardRect()` 实际中心计算。绳尾给「＋」预留了 64 个逻辑像素，宽屏居中时第一张卡片会相应左移。窄屏还要扣除当前滚动偏移。
 - 截图用 GDI `BitBlt` + `GetDIBits` 存 32bpp BMP。**BMP 是 BGRA**，某些查看器会按 RGBA 解码，红色按钮会显示成青色——判断颜色请直接看原始字节（`B=77 G=72 R=229` 才是 `QColor(0xE5,0x48,0x4D)`）。
 
 **新按钮登记清单（加一个工具类型必须全改，漏一个就有一个界面看不到）**：`capturetool.h` 枚举 + `toolfactory.cpp` + `tools/CMakeLists.txt` + `confighandler.cpp` 的 `SHORTCUT`（否则配置被判为错误）+ `CaptureToolButton::iterableButtonTypes`（设置页「按钮选择」）+ `buttonTypeOrder`。图标用 `move_up.svg`（黑白都在 qrc 里）。
@@ -489,6 +491,15 @@ round 3: close（双双 LOW）→ re-open（NORMAL）→ restoreSurface ×2 → 
 **不要做的事**：不要给放大视图另画功能按钮（复用置顶窗口即可）；`RopeDragGhost` 的卡片不能用 `setMask`（阴影会被切掉），也不要让它的顶边越过屏幕顶部（飞行起点会跑到桌面外）。
 
 **已知限制**：飞行窗口是 `WA_TranslucentBackground` 的分层窗口，靠 BitBlt 抓屏可以正常拍到（已验证）；不要给它加 `setMask`（会连阴影一起切掉）。拖拽过程中图片保持原尺寸，缩小发生在松手后的飞行里。
+
+**图绳备忘录（2026-12-27）**
+
+- `RopeStore` 在配置目录分别读取 `rope.json`（截图）和 `rope-notes.json`（版本 1 的纯文本记录）。旧版会丢弃没有图片路径的条目，因此两份清单独立保存。缺图检查、缩略图缓存和 50 张上限仅用于截图。图绳是否为空要同时检查两份清单。
+- `RopeWindow` 按创建时间合并显示。文字卡片沿用夹子、倾角、滚动与悬挂动画。行末「＋」和撤销按钮也需要解除鼠标穿透。不要让绳条抢键盘焦点，输入由可聚焦的 `RopeNoteEditor` 处理。
+- 文字单击等待系统双击间隔再打开编辑器，双击只请求复制全文。图片保留原有触发时间和拖出行为。标题和正文分别截取并缓存预览，完整文本保留在数据层。
+- 输入停顿 500 毫秒或点击「完成」后通过 `QSaveFile` 写入，提交成功才更新图绳。取消或 Esc 撤回自本次打开以来的修改，包括已经自动保存的内容。写入失败时编辑器保留草稿并提示重试。空白新卡不保留。
+- 删除文字只更新文字清单，8 秒内可按最近删除的顺序逐条撤销。恢复时使用原 ID、时间和倾角。图片删除仍走原有回收站路径。
+- 回归时用隔离配置验证旧清单、丢失图片、第 51 张截图、写入被拒、连续撤销和重启恢复。记录测试数据和数量即可，不要把用户正文写进日志。
 
 ### 2.11 逐显示器 DPI 契约（2026-12-09）
 

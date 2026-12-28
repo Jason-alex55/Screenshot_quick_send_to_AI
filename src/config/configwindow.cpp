@@ -10,7 +10,9 @@
 #include "config/shortcutswidget.h"
 #include "config/uicoloreditor.h"
 #include "config/visualseditor.h"
-#include "utils/colorutils.h"
+#include "utils/uitheme.h"
+#include "utils/selectionpill.h"
+#include <QPainter>
 #include "utils/confighandler.h"
 #include "utils/globalvalues.h"
 #include "utils/pathinfo.h"
@@ -28,13 +30,7 @@
 #include <QVBoxLayout>
 
 namespace {
-constexpr int kSidebarWidth = 218;
-
-QString foregroundFor(const QColor& background)
-{
-    return ColorUtils::colorIsDark(background) ? QStringLiteral("#ffffff")
-                                               : QStringLiteral("#14161a");
-}
+constexpr int kSidebarWidth = 204;
 
 QString translucent(const QColor& color, int alpha)
 {
@@ -43,12 +39,6 @@ QString translucent(const QColor& color, int alpha)
       .arg(color.green())
       .arg(color.blue())
       .arg(alpha);
-}
-
-QColor inkFor(const QColor& background)
-{
-    return ColorUtils::colorIsDark(background) ? QColor(255, 255, 255)
-                                               : QColor(20, 22, 26);
 }
 
 // Settings item text (check boxes, labels, edits, combo boxes, buttons)
@@ -66,10 +56,10 @@ ConfigWindow::ConfigWindow(QWidget* parent)
     setWindowTitle(tr("Configuration"));
     setObjectName(QStringLiteral("settingsRoot"));
     resize(1000, 680);
-    setMinimumSize(860, 560);
+    setMinimumSize(800, 520);
 
     auto* root = new QHBoxLayout(this);
-    root->setContentsMargins(0, 0, 0, 0);
+    root->setContentsMargins(12, 12, 0, 12);
     root->setSpacing(0);
     root->addWidget(buildSidebar());
 
@@ -96,7 +86,7 @@ ConfigWindow::ConfigWindow(QWidget* parent)
     addPage(tr("AI"), QStringLiteral("auto-awesome.svg"), m_aiConfig);
 
     m_translateConfig = new TranslateConfigWidget();
-    addPage(tr("翻译"), QStringLiteral("graphics.svg"), m_translateConfig);
+    addPage(tr("翻译"), QStringLiteral("translate.svg"), m_translateConfig);
 
     connect(this,
             &ConfigWindow::updateChildren,
@@ -135,6 +125,9 @@ ConfigWindow::ConfigWindow(QWidget* parent)
     // Picking a preset recolours the toolbar *and* this dialog, live.
     connect(m_visuals->colorEditor(),
             &UIcolorEditor::colorsChanged,
+            &UiTheme::instance(),
+            &UiTheme::reload);
+    connect(&UiTheme::instance(), &UiTheme::changed,
             this,
             &ConfigWindow::applyTheme);
 
@@ -165,7 +158,7 @@ QWidget* ConfigWindow::buildSidebar()
     side->setFixedWidth(kSidebarWidth);
 
     auto* layout = new QVBoxLayout(side);
-    layout->setContentsMargins(10, 14, 10, 12);
+    layout->setContentsMargins(10, 16, 10, 14);
     layout->setSpacing(2);
 
     auto* brand = new QWidget(side);
@@ -193,9 +186,11 @@ QWidget* ConfigWindow::buildSidebar()
 
     m_navGroup = new QButtonGroup(this);
     m_navGroup->setExclusive(true);
+    auto* indicator = new SelectionPill(side, SelectionPill::Role::Navigation);
+    indicator->track(m_navGroup);
     m_navLayout = new QVBoxLayout();
     m_navLayout->setContentsMargins(0, 0, 0, 0);
-    m_navLayout->setSpacing(2);
+    m_navLayout->setSpacing(5);
     layout->addLayout(m_navLayout);
     layout->addStretch();
 
@@ -208,19 +203,19 @@ int ConfigWindow::addPage(const QString& title,
 {
     auto* page = new QWidget(m_stack);
     auto* pageLayout = new QVBoxLayout(page);
-    pageLayout->setContentsMargins(26, 22, 22, 14);
+    pageLayout->setContentsMargins(26, 8, 18, 4);
     pageLayout->setSpacing(2);
 
     auto* titleLabel = new QLabel(title, page);
     titleLabel->setObjectName(QStringLiteral("pageTitle"));
     pageLayout->addWidget(titleLabel);
-    pageLayout->addSpacing(8);
+    pageLayout->addSpacing(13);
 
     auto* scroll = new QScrollArea(page);
     scroll->setObjectName(QStringLiteral("pageScroll"));
     scroll->setFrameShape(QFrame::NoFrame);
     scroll->setWidgetResizable(true);
-    scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
 
     auto* holder = new QWidget(scroll);
     auto* holderLayout = new QVBoxLayout(holder);
@@ -241,7 +236,7 @@ int ConfigWindow::addPage(const QString& title,
     button->setCheckable(true);
     button->setAutoRaise(true);
     button->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-    button->setIconSize(QSize(16, 16));
+    button->setIconSize(QSize(34, 26));
     button->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     button->setCursor(Qt::PointingHandCursor);
     m_navGroup->addButton(button, index);
@@ -300,37 +295,54 @@ void ConfigWindow::initErrorIndicator(QWidget* page,
 
 void ConfigWindow::applyTheme()
 {
-    ConfigHandler config;
-    const QColor main = config.uiColor();
-    const QColor contrast = config.contrastUiColor();
-    const QColor accent =
-      ColorUtils::colorIsDark(main) || main.lightness() < 205 ? main : contrast;
-
+    const auto& theme = UiTheme::instance();
     QFont baseFont = font();
     baseFont.setPointSizeF(kSettingsBodyPoint);
     setFont(baseFont);
 
     QFile file(QStringLiteral(":/settings.qss"));
     if (file.open(QIODevice::ReadOnly)) {
-        const QColor navInk = inkFor(contrast);
+        const auto navInk = theme.text;
         QString sheet = QString::fromUtf8(file.readAll());
-        sheet.replace(QStringLiteral("%MAIN%"), main.name());
-        sheet.replace(QStringLiteral("%CONTRAST%"), contrast.name());
-        sheet.replace(QStringLiteral("%ACCENT%"), accent.name());
-        sheet.replace(QStringLiteral("%ON_MAIN%"), foregroundFor(main));
-        sheet.replace(QStringLiteral("%ON_CONTRAST%"), foregroundFor(contrast));
-        sheet.replace(QStringLiteral("%ON_ACCENT%"), foregroundFor(accent));
-        sheet.replace(QStringLiteral("%NAV_TEXT%"), translucent(navInk, 196));
-        sheet.replace(QStringLiteral("%NAV_SUB%"), translucent(navInk, 140));
-        sheet.replace(QStringLiteral("%NAV_HOVER%"), translucent(navInk, 22));
+        sheet.replace("%MAIN%", theme.main.name());
+        sheet.replace("%SIDEBAR%", UiTheme::blend(theme.panel, theme.contrast, .045).name());
+        sheet.replace("%TINT%", UiTheme::blend(theme.panel, theme.main, .085).name());
+        sheet.replace("%ACCENT%", theme.accent.name());
+        sheet.replace("%ON_MAIN%", theme.onMain.name());
+        sheet.replace("%ON_CONTRAST%", navInk.name());
+        sheet.replace("%ON_ACCENT%", theme.onAccent.name());
+        sheet.replace("%NAV_TEXT%", translucent(navInk, 230));
+        sheet.replace("%NAV_HOVER%", translucent(navInk, 24));
+        sheet.replace("%GLYPH%", theme.dark ? "white" : "black");
+        sheet.replace("%CANVAS%", theme.canvas.name());
+        sheet.replace("%PANEL%", theme.panel.name());
+        sheet.replace("%INK%", theme.text.name());
+        sheet.replace("%MUTED%", theme.muted.name());
+        sheet.replace("%BORDER%", theme.border.name());
+        sheet.replace("%HOVER%", theme.hover.name());
         setStyleSheet(sheet);
     }
 
-    const QString prefix = ColorUtils::colorIsDark(contrast)
-                             ? PathInfo::whiteIconPath()
-                             : PathInfo::blackIconPath();
+    // Keep the app-specific mark. Colour only the small category tiles.
+    const QColor colors[] = { QColor("#86868B"), QColor("#007AFF"),
+                              QColor("#FF9500"), QColor("#5856D6"),
+                              QColor("#AF52DE"), QColor("#00A499") };
     for (int i = 0; i < m_navButtons.size() && i < m_navIcons.size(); ++i) {
-        m_navButtons.at(i)->setIcon(QIcon(prefix + m_navIcons.at(i)));
+        QPixmap tile(68, 52);
+        tile.setDevicePixelRatio(2);
+        tile.fill(Qt::transparent);
+        QPainter p(&tile);
+        p.setRenderHint(QPainter::Antialiasing);
+        p.setPen(Qt::NoPen);
+        const QColor base = colors[i % std::size(colors)];
+        QLinearGradient color(0, 0, 0, 26);
+        color.setColorAt(0, base.lighter(118));
+        color.setColorAt(1, base);
+        p.setBrush(color);
+        p.drawRoundedRect(QRectF(0, 0, 26, 26), 7, 7);
+        QIcon(PathInfo::whiteIconPath() + m_navIcons.at(i)).paint(&p, QRect(4, 4, 18, 18));
+        p.end();
+        m_navButtons.at(i)->setIcon(QIcon(tile));
     }
 }
 

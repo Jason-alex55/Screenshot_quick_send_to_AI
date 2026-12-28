@@ -34,7 +34,9 @@ struct WebProvider {
 | `reopenWebProvider(providerId)` | 销毁重建并导航，**仅供用户主动点 Refresh**；自动路径禁止调用。重建后 `loaded=false`，等导航完成再注入 |
 | `ensureWebProviderLoaded(providerId)` | 已加载则只切到该标签，未加载则完整打开 |
 | `injectWebFile(filePath)` | 把文件注入**当前**服务商的 file input（CDP） |
-| `injectWebFileTo(providerId, filePath)` | 注入指定服务商（直接发 CDP） |
+| `clearDeliveries()` | 新问题开始时清除旧状态，取消仍在等待的文字写入和自动提交 |
+| `prepareDelivery(providerId, question, fileReady)` | 仅为本次目标设置问题、发送策略和加载状态。临时文件写入失败时提供重试 |
+| `injectWebFileTo(providerId, filePath)` | 只有本次正在等待页面的目标可以开始添加截图，后续导航不会重复添加 |
 | `reloadWeb()` | 用户点击 Refresh 时重建当前服务商网页（唯一允许丢历史的入口） |
 | `parkOffscreen()` / `restoreFromOffscreen(generation)` | 截图时把**仍可见**的窗口移出虚拟桌面 / 移回；**绝不调用 `hide()`**。`generation` 防止上一轮截图迟到的 `destroyed` 回调误恢复本轮 park |
 | `parkGeneration()` / `isParked()` | 供 `Flameshot::gui()` 绑定恢复代次 |
@@ -59,7 +61,8 @@ struct WebProvider {
 |---|---|
 | `followUpRequested(text)` | 用户输入追问 |
 | `webNavigationCompleted(providerId, url)` | 某服务商页面导航完成 |
-| `webFileInjected(providerId, resultJson)` | 某服务商 CDP 注入结果 |
+| `webFileInjected(providerId, resultJson)` | 附件操作结果，供会话安排临时文件清理 |
+| `retryImageRequested(providerId)` | 用户明确重试尚未添加的截图。若只有问题写入失败，由该页的 `AiDeliveryBar` 单独重试文字 |
 | `webProviderSwitched(providerId)` | 用户切换到某 Web 服务商标签（触发重发截图） |
 
 ## 关键实现要点

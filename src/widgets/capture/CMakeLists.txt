@@ -2,6 +2,10 @@
 target_sources(
         flameshot
         PRIVATE buttonhandler.h
+        glasssurface.cpp
+        glasssurface.h
+        quickaskbar.h
+        quickaskbar.cpp
         capturebutton.h
         capturetoolbutton.h
         capturewidget.h

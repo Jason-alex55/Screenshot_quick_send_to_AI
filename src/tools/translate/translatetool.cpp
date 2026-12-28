@@ -58,7 +58,7 @@ CaptureTool::Type TranslateTool::type() const
 
 QString TranslateTool::description() const
 {
-    return tr("识别选区里的文字并在原位显示译文（本地 OCR 与翻译，不联网）");
+    return tr("原位翻译，再次点击切换原图");
 }
 
 CaptureTool* TranslateTool::copy(QObject* parent)

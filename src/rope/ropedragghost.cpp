@@ -76,6 +76,7 @@ void RopeDragGhost::begin(const QPixmap& pixmap,
     if (pixmap.isNull() || startRect.isEmpty()) {
         return;
     }
+    ++m_generation;
     m_image = pixmap.toImage();
     m_startRect = startRect;
     m_cardRect = startRect;
@@ -147,10 +148,25 @@ void RopeDragGhost::updateTo(const QPoint& cursor)
     update();
 }
 
+quint64 RopeDragGhost::holdForSave()
+{
+    m_active = false;
+    m_ready = false;
+    return m_generation;
+}
+
+void RopeDragGhost::finishSave(quint64 generation)
+{
+    if (generation == m_generation) {
+        end();
+    }
+}
+
 void RopeDragGhost::end()
 {
     m_active = false;
     m_ready = false;
+    m_image = QImage();
     m_thumb = QPixmap();
     m_thumbSize = QSize();
     m_thumbDpr = 0;
@@ -162,7 +178,7 @@ void RopeDragGhost::end()
 void RopeDragGhost::paintEvent(QPaintEvent* event)
 {
     Q_UNUSED(event)
-    if (!m_active || m_image.isNull()) {
+    if (m_image.isNull()) {
         return;
     }
     QPainter painter(this);

@@ -5,12 +5,14 @@
 
 #include "modelruntime.h"
 #include "textanalysis.h"
+#include "translationpolicy.h"
 
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
 #include <QThread>
+#include <QRegularExpression>
 
 #include <ctranslate2/translator.h>
 #include <sentencepiece_processor.h>
@@ -27,6 +29,30 @@ QString MtEngine::modelDir(const QString& modelsRoot, const QString& direction)
 }
 
 namespace {
+
+// Expand ambiguous English shorthand only in prose that is about to enter
+// the local en-zh model. OCR, protected literals and API input stay intact.
+QString clarifyEnglish(QString text)
+{
+    static const QRegularExpression decade(QStringLiteral(
+      R"((?i)\b(?:of|from|in|during|since|through)\s+the\s+(?:(?:early|late|mid)[ -]+)?['‘’ʼ]\s*(?=[5-9]0s\b))"));
+    static const QRegularExpression transmission(QStringLiteral(
+      R"((?i)\b(automatic)\s+(cars?|trucks?|vans?|sedans?|hatchbacks?|suvs?)\b(?=$|[.,!?;:]|\s+(?:of|in|from|on|for|with|and|or|are|is|that|which)\b))"));
+    // Only replace the apostrophe and any OCR space before the digits.
+    const QString original = text;
+    auto matches = decade.globalMatch(original);
+    int offset = 0;
+    while (matches.hasNext()) {
+        const auto match = matches.next();
+        const int end = int(match.capturedEnd());
+        int start = end - 1;
+        while (start > match.capturedStart() && original[start].isSpace()) --start;
+        text.replace(start + offset, end - start, QStringLiteral("19"));
+        offset += 2 - (end - start);
+    }
+    text.replace(transmission, QStringLiteral("\\1 transmission \\2"));
+    return text;
+}
 
 // The files a converted model needs. `model.bin` is the CTranslate2 INT8
 // weights, the two .spm files tokenise source and detokenise target.
@@ -260,47 +286,71 @@ MtResult MtEngine::translate(const QString& direction,
         {
             QStringList sentences;
             QVector<QString> translated;
+            QVector<bool> literal;
         };
         QVector<Pending> pending(texts.size());
         std::vector<Job> jobs;
         std::vector<std::vector<std::string>> input;
-        auto encodeSentence = [&](const QString& sentence) {
-            std::vector<std::string> pieces;
-            model.source->Encode(sentence.toStdString(), &pieces);
-            if (!pieces.empty()) {
-                // Multi-target Marian models (en->zh) need the target-language
-                // token at the front of the source; without it short inputs
-                // make the decoder loop on itself and longer ones drift.
-                if (!model.sourcePrefix.isEmpty()) {
-                    pieces.insert(pieces.begin(), model.sourcePrefix.toStdString());
-                }
-                // Raw sentencepiece does not add the end-of-sentence token the
-                // model was trained to see at the end of a source segment.
-                // Without it the decoder runs on and repeats itself.
-                pieces.push_back("</s>");
-            }
-            return pieces;
-        };
+        // Keep enough headroom for the language token, EOS and target
+        // expansion. Split the source string so that fallback is lossless.
+        constexpr size_t maxPieces = 180;
         for (int ti = 0; ti < texts.size(); ++ti) {
-            const QString trimmed = texts.at(ti).trimmed();
-            if (trimmed.isEmpty()) {
-                continue; // empty line: answered as empty below, never sent
-            }
-            QStringList sentences = splitSentences(trimmed);
-            if (sentences.isEmpty()) {
-                sentences.append(trimmed);
-            }
-            Pending p;
-            p.sentences = sentences;
-            p.translated.resize(sentences.size());
-            pending[ti] = p;
-            for (int si = 0; si < sentences.size(); ++si) {
-                std::vector<std::string> pieces = encodeSentence(sentences.at(si));
-                if (pieces.empty()) {
+            Pending& p = pending[ti];
+            const ProtectedText protectedText(texts[ti].trimmed());
+            auto append = [&](const QString& source, bool literal) {
+                const int index = int(p.sentences.size());
+                p.sentences.append(source);
+                p.translated.append(literal ? source : QString());
+                p.literal.append(literal);
+                return index;
+            };
+            auto queue = [&](auto&& self, const QString& source) -> void {
+                std::vector<std::string> pieces;
+                const auto status = model.source->Encode(source.toStdString(), &pieces);
+                if (!status.ok() || pieces.empty()) {
+                    append(source, true);
+                    return;
+                }
+                if (pieces.size() > maxPieces && source.size() > 1) {
+                    const int middle = int(source.size() / 2);
+                    int cut = middle;
+                    int score = int(source.size()) * 4;
+                    for (int i = qMax(1, middle / 2); i <= middle + middle / 2; ++i) {
+                        const QChar ch = source[i - 1];
+                        const int penalty = QStringLiteral(",;:，、；：。！？").contains(ch)
+                                              ? 0 : ch.isSpace() ? middle : 2 * middle;
+                        if (!ch.isHighSurrogate() && penalty + qAbs(i - middle) < score) {
+                            score = penalty + qAbs(i - middle);
+                            cut = i;
+                        }
+                    }
+                    if (source[cut - 1].isHighSurrogate()) {
+                        append(source, true);
+                        return;
+                    }
+                    self(self, source.left(cut).trimmed());
+                    self(self, source.mid(cut).trimmed());
+                    return;
+                }
+                if (!model.sourcePrefix.isEmpty())
+                    pieces.insert(pieces.begin(), model.sourcePrefix.toStdString());
+                pieces.push_back("</s>");
+                jobs.push_back({ ti, append(source, false) });
+                input.push_back(std::move(pieces));
+            };
+            for (int i = 0; i < protectedText.parts.size(); ++i) {
+                const QString& part = protectedText.parts[i];
+                if (part.isEmpty()) continue;
+                if (i % 2 || detectLanguage(part) == Language::Unknown) {
+                    append(part, true);
                     continue;
                 }
-                jobs.push_back({ ti, si });
-                input.push_back(std::move(pieces));
+                if (part.front().isSpace()) append(QStringLiteral(" "), true);
+                const QString prose = direction == QStringLiteral("en-zh")
+                                        ? clarifyEnglish(part.trimmed()) : part.trimmed();
+                for (const auto& sentence : splitSentences(prose))
+                    if (!sentence.isEmpty()) queue(queue, sentence);
+                if (part.back().isSpace()) append(QStringLiteral(" "), true);
             }
         }
         result.translations = QStringList();
@@ -329,6 +379,9 @@ MtResult MtEngine::translate(const QString& direction,
             }
             for (size_t k = 0; k < outputs.size(); ++k) {
                 const Job& job = jobs[k];
+                // A decoder stopped at the hard cap may have dropped the
+                // tail. Leave this chunk intact in that case.
+                if (outputs[k].output().size() >= options.max_decoding_length) continue;
                 pending[job.textIndex].translated[job.sentenceIndex] =
                   d->detokenize(*model.target, outputs[k].output());
             }
@@ -349,12 +402,16 @@ MtResult MtEngine::translate(const QString& direction,
             }
             QString joined;
             for (int si = 0; si < p.sentences.size(); ++si) {
-                QString piece = p.translated.value(si).trimmed();
+                QString piece = p.literal[si] ? p.translated[si] : p.translated[si].trimmed();
                 if (piece.isEmpty()) {
                     piece = p.sentences.at(si);
                 }
-                if (!joined.isEmpty()) {
-                    bool space = !targetCjk;
+                if (!joined.isEmpty() && !piece.isEmpty() &&
+                    !joined.back().isSpace() && !piece.front().isSpace()) {
+                    const bool adjacentWords = joined.back().isLetterOrNumber() &&
+                                               piece.front().isLetterOrNumber();
+                    bool space = !targetCjk && (adjacentWords ||
+                        (!p.literal[si] && !p.literal[si - 1]));
                     if (targetCjk && isLatinWordChar(joined.back()) &&
                         isLatinWordChar(piece.front())) {
                         space = true;

@@ -10,6 +10,7 @@ class QButtonGroup;
 class QCheckBox;
 class QLabel;
 class QLineEdit;
+class PromptEditor;
 class QPushButton;
 class QRadioButton;
 class QVBoxLayout;
@@ -48,8 +49,9 @@ private:
     // "Send it for me": press the page's own Send control right after the
     // screenshot is attached, instead of leaving it in the composer.
     QCheckBox* m_autoSendCheck = nullptr;
+    QCheckBox* m_quickInput = nullptr;
     // The question typed into the chat box together with every screenshot.
-    QLineEdit* m_promptEdit = nullptr;
+    PromptEditor* m_promptEdit = nullptr;
 
     QLineEdit* m_customNameEdit = nullptr;
     QLineEdit* m_customUrlEdit = nullptr;

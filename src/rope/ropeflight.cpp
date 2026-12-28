@@ -14,7 +14,7 @@
 
 namespace {
 constexpr int kFrameMs = 15;
-constexpr qreal kDuration = 0.55;
+constexpr qreal kDuration = 0.32;
 constexpr qreal kHopPixels = 30.0;
 constexpr int kPrintBorder = 6;
 // Room around the travel path for the shadow, the rotation and the hop.

@@ -182,6 +182,7 @@ private:
     QToolButton* m_maxButton{ nullptr };
     QToolButton* m_closeButton{ nullptr };
     bool m_onTop{ true };
+    bool m_controlsVisible = false;
     bool m_maximized{ false };
     bool m_applyingMaximizedPixmap{ false };
     QRect m_restoreGeometry;

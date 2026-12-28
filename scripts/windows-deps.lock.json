@@ -1,0 +1,82 @@
+[
+  {
+    "path": "qtcolorwidgets-src",
+    "source": "mattbas/Qt-Color-Widgets 5d52e907e50dc88cf969b41cea44665ff6c475b1",
+    "sha256": "41a312fca6026a3392bb3a8addc36bd429a038178414dea0b09dae8ccaef5a37"
+  },
+  {
+    "path": "kdsingleapplication-src",
+    "source": "KDAB/KDSingleApplication v1.2.1",
+    "sha256": "6033b4825fb6ebe576b66c79e13fa56bef5a63bce615b9f7933274ab5239a5cb"
+  },
+  {
+    "path": "qhotkey-src",
+    "source": "flameshot-org/QHotkey 1.5.0 local snapshot",
+    "sha256": "c2c59b583b50d0702ee5120a759106d18f55ac5d030cfc0880f8b15ac8842506"
+  },
+  {
+    "path": "ct2-src/include",
+    "source": "OpenNMT/CTranslate2 4.9.3 (d2922925)",
+    "sha256": "37aea8064d81238d154c17a5b9d867e19279d6c82e730f2bab09029b023905da"
+  },
+  {
+    "path": "ct2-src/third_party/spdlog/include",
+    "source": "gabime/spdlog 1.10.0",
+    "sha256": "100575df9687136af93a0b3b355a5c38d7431b5b4eeb572fa2dc4bb98f50ddb2"
+  },
+  {
+    "path": "ct2-import/ctranslate2.lib",
+    "source": "CTranslate2 4.9.3 MSVC import",
+    "sha256": "32285c45bdfdbc606d4f2c86708ae80650f0de860930f2dd2f1270a6eb80368a"
+  },
+  {
+    "path": "ct2/ctranslate2/ctranslate2.dll",
+    "source": "CTranslate2 4.9.3 Windows x64",
+    "sha256": "14b6670714bd7969e6d2f310ee46a2b3901b77e317e1d75d62870401a00823df"
+  },
+  {
+    "path": "ct2/ctranslate2/libiomp5md.dll",
+    "source": "CTranslate2 4.9.3 OpenMP runtime",
+    "sha256": "982233366b0afcda1e0f55a0b134097e35b779613f54ddb69e685e6cd06b755f"
+  },
+  {
+    "path": "sp199/sentencepiece/src",
+    "source": "google/sentencepiece 0.1.99 sdist",
+    "sha256": "e42f786521f03078b690d3948c7364768ba747c201e329b44a15ac86adfbaff0"
+  },
+  {
+    "path": "sp-build/src/Release/sentencepiece.lib",
+    "source": "SentencePiece 0.1.99 MSVC static",
+    "sha256": "b0e85d5937cb77a4f0f99cc538ab958afade71750b43420c28df114ad68c35a2"
+  },
+  {
+    "path": "ort-headed/include",
+    "source": "microsoft/onnxruntime 1.32.0",
+    "sha256": "682ee6f2aec202516bc2910bb2737b32b4b17aa827f2abc56838bba9d3f0bd9d"
+  },
+  {
+    "path": "ort-headed/onnxruntime.lib",
+    "source": "ONNX Runtime 1.32.0 MSVC import",
+    "sha256": "a8ee129046187b0a6ba06662feb73fae2a410413a6f585e3913716cbeacc434f"
+  },
+  {
+    "path": "ort-headed/onnxruntime/capi/onnxruntime.dll",
+    "source": "ONNX Runtime 1.32.0 Windows x64",
+    "sha256": "bf0927ca8efb68ad67f6cad3851641dc78e21a687a3fd959ae262d3252e9fa0a"
+  },
+  {
+    "path": "ocr/det.onnx",
+    "source": "PP-OCRv5 mobile det",
+    "sha256": "4d97c44a20d30a81aad087d6a396b08f786c4635742afc391f6621f5c6ae78ae"
+  },
+  {
+    "path": "ocr/rec.onnx",
+    "source": "PP-OCRv5 mobile rec",
+    "sha256": "5825fc7ebf84ae7a412be049820b4d86d77620f204a041697b0494669b1742c5"
+  },
+  {
+    "path": "ocr/cls.onnx",
+    "source": "optional orientation model",
+    "sha256": "e47acedf663230f8863ff1ab0e64dd2d82b838fceb5957146dab185a89d6215c"
+  }
+]

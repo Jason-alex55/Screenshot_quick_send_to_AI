@@ -65,13 +65,6 @@ void FileNameEditor::initWidgets()
     // preview
     m_outputLabel = new QLineEdit(this);
     m_outputLabel->setDisabled(true);
-    QString foreground = this->palette().windowText().color().name();
-    m_outputLabel->setStyleSheet(QStringLiteral("color: %1").arg(foreground));
-    QPalette pal = m_outputLabel->palette();
-    QColor color =
-      pal.color(QPalette::Disabled, m_outputLabel->backgroundRole());
-    pal.setColor(QPalette::Active, m_outputLabel->backgroundRole(), color);
-    m_outputLabel->setPalette(pal);
 
     connect(m_nameEditor,
             &QLineEdit::textChanged,

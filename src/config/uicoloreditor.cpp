@@ -62,6 +62,7 @@ UIcolorEditor::UIcolorEditor(QWidget* parent)
     initColorWheel();
 
     m_vLayout->addSpacing(space);
+    m_hLayout->addSpacing(35);
     m_hLayout->addLayout(m_vLayout);
     m_hLayout->addItem(new QSpacerItem(space, space, QSizePolicy::Expanding));
     setLayout(m_hLayout);
@@ -145,9 +146,10 @@ void UIcolorEditor::initButtons()
     const int extraSize = GlobalValues::buttonBaseSize() / 3;
     int frameSize = GlobalValues::buttonBaseSize() + extraSize;
 
-    m_vLayout->addWidget(new QLabel(tr("Select a Button to modify it"), this));
+    auto* pair = new QHBoxLayout;
+    m_vLayout->addLayout(pair);
 
-    auto* frame = new QGroupBox();
+    auto* frame = new QWidget(this);
     frame->setFixedSize(frameSize, frameSize);
 
     m_buttonMainColor = new CaptureToolButton(m_buttonIconType, frame);
@@ -157,12 +159,12 @@ void UIcolorEditor::initButtons()
     h1->addWidget(frame);
     m_labelMain = new ClickableLabel(tr("Main Color"), this);
     h1->addWidget(m_labelMain);
-    m_vLayout->addLayout(h1);
+    pair->addLayout(h1);
 
     m_buttonMainColor->setToolTip(tr("Click on this button to set the edition"
                                      " mode of the main color."));
 
-    auto* frame2 = new QGroupBox();
+    auto* frame2 = new QWidget(this);
     m_buttonContrast = new CaptureToolButton(m_buttonIconType, frame2);
     m_buttonContrast->move(m_buttonContrast->x() + extraSize / 2,
                            m_buttonContrast->y() + extraSize / 2);
@@ -171,9 +173,9 @@ void UIcolorEditor::initButtons()
     h2->addWidget(frame2);
     frame2->setFixedSize(frameSize, frameSize);
     m_labelContrast = new ClickableLabel(tr("Contrast Color"), this);
-    m_labelContrast->setStyleSheet(QStringLiteral("color : gray"));
+    m_labelContrast->setStyleSheet(QStringLiteral("color: palette(dark)"));
     h2->addWidget(m_labelContrast);
-    m_vLayout->addLayout(h2);
+    pair->addLayout(h2);
 
     m_buttonContrast->setToolTip(tr("Click on this button to set the edition"
                                     " mode of the contrast color."));
@@ -211,8 +213,11 @@ void UIcolorEditor::initHexColorInput()
       new QRegularExpressionValidator(rgbRegex, m_hexColorEdit);
     m_hexColorEdit->setValidator(validator);
     m_hexColorEdit->setMaxLength(7);
-    m_vLayout->addWidget(m_hexColorLabel);
-    m_vLayout->addWidget(m_hexColorEdit);
+    m_hexColorEdit->setMinimumWidth(112);
+    auto* hex = new QHBoxLayout;
+    hex->addWidget(m_hexColorLabel, 1);
+    hex->addWidget(m_hexColorEdit);
+    m_vLayout->addLayout(hex);
 }
 // visual update for the selected button
 void UIcolorEditor::changeLastButton(CaptureToolButton* b)
@@ -220,7 +225,7 @@ void UIcolorEditor::changeLastButton(CaptureToolButton* b)
     if (m_lastButtonPressed != b) {
         m_lastButtonPressed = b;
 
-        QString offStyle(QStringLiteral("QLabel { color : gray; }"));
+        QString offStyle(QStringLiteral("QLabel { color: palette(dark); }"));
 
         if (b == m_buttonMainColor) {
             m_colorWheel->setColor(m_uiColor);
@@ -233,7 +238,6 @@ void UIcolorEditor::changeLastButton(CaptureToolButton* b)
             m_labelMain->setStyleSheet(offStyle);
             m_hexColorLabel->setText(tr("Hex for Contrast Color"));
         }
-        b->setIcon(b->icon());
     }
 }
 
@@ -243,7 +247,7 @@ void UIcolorEditor::initPresetPairs()
 
     auto* grid = new QGridLayout();
     grid->setContentsMargins(0, 0, 0, 0);
-    grid->setSpacing(4);
+    grid->setSpacing(8);
 
     int index = 0;
     for (const PresetPair& pair : kPresetPairs) {
@@ -251,17 +255,19 @@ void UIcolorEditor::initPresetPairs()
         const QString contrast = QString::fromLatin1(pair.contrast);
 
         auto* chip = new QPushButton(this);
-        chip->setFixedSize(64, 22);
+        chip->setObjectName("palettePreset");
+        chip->setFixedSize(62, 28);
+        chip->setAccessibleName(main + QStringLiteral(" / ") + contrast);
         chip->setCursor(Qt::PointingHandCursor);
         chip->setToolTip(QStringLiteral("%1 / %2").arg(main, contrast));
         // One button, two halves: the swatch literally is the pair that gets
         // applied, so the user never has to map two hex codes onto two rows.
         chip->setStyleSheet(
           QStringLiteral(
-            "QPushButton{border:1px solid rgba(0,0,0,40);border-radius:3px;"
-            "background:qlineargradient(x1:0,y1:0,x2:1,y2:0,"
+            "QPushButton{border:1px solid rgba(0,0,0,40);border-radius:14px;"
+            "background:qlineargradient(x1:0.25,y1:0,x2:0.75,y2:1,"
             "stop:0 %1,stop:0.499 %1,stop:0.501 %2,stop:1 %2);}"
-            "QPushButton:hover{border:1px solid rgba(0,0,0,140);}")
+            "QPushButton:hover,QPushButton:focus{border:2px solid palette(text);}")
             .arg(main, contrast));
         connect(chip, &QPushButton::clicked, this, [this, main, contrast]() {
             ConfigHandler config;

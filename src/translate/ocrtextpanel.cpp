@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 AIShot Contributors
 
 #include "ocrtextpanel.h"
+#include "utils/uitheme.h"
 
 #include <QApplication>
 #include <QClipboard>
@@ -43,17 +44,11 @@ OcrTextPanel::OcrTextPanel(QWidget* parent)
     header->addWidget(m_closeButton);
     root->addLayout(header);
 
-    m_status = new QLabel(this);
-    m_status->setObjectName(QStringLiteral("ocrPanelStatus"));
-    m_status->setWordWrap(true);
-    root->addWidget(m_status);
-
     m_editor = new QPlainTextEdit(this);
     m_editor->setObjectName(QStringLiteral("ocrPanelText"));
     m_editor->setReadOnly(true);
     m_editor->setLineWrapMode(QPlainTextEdit::WidgetWidth);
     m_editor->setFocusPolicy(Qt::StrongFocus);
-    m_editor->setPlaceholderText(tr("正在识别文字…"));
     root->addWidget(m_editor, 1);
 
     auto* footer = new QHBoxLayout();
@@ -65,25 +60,22 @@ OcrTextPanel::OcrTextPanel(QWidget* parent)
     footer->addWidget(m_copyButton);
     root->addLayout(footer);
 
-    setStyleSheet(QStringLiteral(
-      "QWidget#ocrTextPanel { background-color: rgba(22, 22, 26, 246); "
-      "border: 1px solid rgba(255, 255, 255, 40); border-radius: 10px; }"
-      "QLabel#ocrPanelTitle { color: #f2f2f6; font-size: 13px; font-weight: 600; "
-      "background: transparent; }"
-      "QLabel#ocrPanelStatus { color: #b6b6c0; font-size: 12px; background: transparent; }"
-      "QPlainTextEdit#ocrPanelText { background-color: rgba(255, 255, 255, 16); "
-      "color: #ececf0; border: 1px solid rgba(255, 255, 255, 30); border-radius: 6px; "
-      "padding: 6px; font-size: 13px; selection-background-color: rgba(84, 159, 255, 150); "
-      "selection-color: #ffffff; }"
-      "QToolButton#ocrPanelClose { color: #c8c8d2; border: none; background: transparent; "
-      "font-size: 16px; }"
-      "QToolButton#ocrPanelClose:hover { color: #ffffff; background: rgba(255, 255, 255, 28); "
-      "border-radius: 4px; }"
-      "QPushButton#ocrPanelCopy { background-color: rgba(84, 159, 255, 235); color: #ffffff; "
-      "border: none; border-radius: 5px; padding: 5px 16px; font-size: 12px; }"
-      "QPushButton#ocrPanelCopy:hover { background-color: rgba(105, 175, 255, 255); }"
-      "QPushButton#ocrPanelCopy:disabled { background-color: rgba(255, 255, 255, 24); "
-      "color: rgba(255, 255, 255, 96); }"));
+    UiTheme::instance().bindStyle(this, QStringLiteral(
+      "#ocrTextPanel { background: palette(base); border: 1px solid palette(mid);"
+      " border-radius: 18px; }"
+      "#ocrPanelTitle { color: palette(text); font-size: 14px; font-weight: 600;"
+      " background: transparent; }"
+      "#ocrPanelText { background: palette(window); color: palette(text);"
+      " border: none; border-radius: 11px; padding: 9px; font-size: 14px;"
+      " selection-background-color: palette(highlight);"
+      " selection-color: palette(highlighted-text); }"
+      "#ocrPanelClose { color: palette(dark); border: none; background: transparent;"
+      " font-size: 17px; border-radius: 12px; }"
+      "#ocrPanelClose:hover { color: palette(text); background: palette(alternate-base); }"
+      "#ocrPanelCopy { background: palette(highlight); color: palette(highlighted-text);"
+      " border: none; border-radius: 15px; padding: 6px 16px; min-height: 18px; }"
+      "#ocrPanelCopy:hover { background: %MAIN%; color: %ON_MAIN%; }"
+      "#ocrPanelCopy:disabled { background: palette(alternate-base); color: palette(dark); }"));
     resize(360, 300);
     hide();
 
@@ -99,85 +91,36 @@ QString OcrTextPanel::text() const
     return m_editor != nullptr ? m_editor->toPlainText() : QString();
 }
 
-QString OcrTextPanel::statusText() const
+void OcrTextPanel::showText(const QString& text, int lineCount, const QRect& selection)
 {
-    return m_status != nullptr ? m_status->text() : QString();
-}
-
-void OcrTextPanel::setStatus(const QString& text, const QString& color)
-{
-    if (m_status == nullptr) {
-        return;
-    }
-    m_status->setText(text);
-    m_status->setStyleSheet(QStringLiteral("color: %1; background: transparent;").arg(color));
-}
-
-void OcrTextPanel::resetCopyButton()
-{
-    if (m_copyButton != nullptr) {
-        m_copyButton->setText(tr("复制全部"));
-    }
-}
-
-void OcrTextPanel::showBusy(const QRect& selection, const QString& message)
-{
-    m_busy = true;
-    m_baseStatus.clear();
-    resetCopyButton();
-    m_editor->clear();
-    m_editor->setPlaceholderText(tr("正在识别文字…"));
-    m_copyButton->setEnabled(false);
-    setStatus(message.isEmpty()
-                ? tr("正在识别文字…（首次使用会自动加载 OCR 模型）")
-                : message,
-              QStringLiteral("#8ac4ff"));
-    relocate(selection);
-    show();
-    raise();
-}
-
-void OcrTextPanel::showText(const QString& text,
-                            int lineCount,
-                            qint64 ocrMs,
-                            const QRect& selection)
-{
-    m_busy = false;
-    resetCopyButton();
+    m_title->setText(tr("文字识别 · %1 行").arg(lineCount));
     m_editor->setPlainText(text);
-    m_editor->setPlaceholderText(QString());
+    m_editor->setPlaceholderText({});
+    m_copyButton->setText(tr("复制全部"));
     m_copyButton->setEnabled(!text.isEmpty());
-    m_baseStatus = tr("识别到 %1 行文字 · OCR %2 ms").arg(lineCount).arg(ocrMs);
-    setStatus(m_baseStatus, QStringLiteral("#9ee6a4"));
     relocate(selection);
     show();
     raise();
     m_editor->setFocus(Qt::OtherFocusReason);
 }
 
-void OcrTextPanel::showEmpty(const QRect& selection, qint64 ocrMs)
+void OcrTextPanel::showEmpty(const QRect& selection)
 {
-    m_busy = false;
-    m_baseStatus.clear();
-    resetCopyButton();
-    m_editor->clear();
-    m_editor->setPlaceholderText(tr("没有识别到文字"));
-    m_copyButton->setEnabled(false);
-    setStatus(tr("没有识别到文字 · OCR %1 ms").arg(ocrMs), QStringLiteral("#c8c8d2"));
-    relocate(selection);
-    show();
-    raise();
+    showMessage(tr("没有识别到文字"), selection);
 }
 
 void OcrTextPanel::showError(const QString& error, const QRect& selection)
 {
-    m_busy = false;
-    m_baseStatus.clear();
-    resetCopyButton();
+    showMessage(tr("识别失败\n%1").arg(error), selection);
+}
+
+void OcrTextPanel::showMessage(const QString& message, const QRect& selection)
+{
+    m_title->setText(tr("文字识别"));
     m_editor->clear();
-    m_editor->setPlaceholderText(tr("识别失败"));
+    m_editor->setPlaceholderText(message);
+    m_copyButton->setText(tr("复制全部"));
     m_copyButton->setEnabled(false);
-    setStatus(tr("识别失败：%1").arg(error), QStringLiteral("#ff8e8e"));
     relocate(selection);
     show();
     raise();
@@ -193,14 +136,9 @@ void OcrTextPanel::copyAll()
         clipboard->setText(content);
     }
     m_copyButton->setText(tr("已复制"));
-    setStatus(tr("已复制全部文字（%1 行）").arg(content.count(QLatin1Char('\n')) + 1),
-              QStringLiteral("#9ee6a4"));
     emit textCopied(content);
     QTimer::singleShot(1600, this, [this]() {
-        resetCopyButton();
-        if (!m_baseStatus.isEmpty()) {
-            setStatus(m_baseStatus, QStringLiteral("#9ee6a4"));
-        }
+        m_copyButton->setText(tr("复制全部"));
     });
 }
 

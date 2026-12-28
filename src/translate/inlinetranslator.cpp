@@ -81,7 +81,6 @@ void InlineTranslator::failWith(const QString& status, const QString& error)
 void InlineTranslator::start(const QImage& image, const QString& directionId)
 {
     // New session: invalidate every answer still in flight for the old one.
-    ++m_counter;
     m_image = image;
     m_ocr = OcrResult();
     m_model = RenderModel();
@@ -103,7 +102,7 @@ void InlineTranslator::start(const QImage& image, const QString& directionId)
         emit finished(false);
         return;
     }
-    m_ocrRequest = ++m_counter;
+    m_ocrRequest = TranslateService::nextRequestId();
     m_clickClock.start();
     m_state = State::Recognizing;
     emit stateChanged();
@@ -119,7 +118,6 @@ void InlineTranslator::retranslate(const QString& directionId)
     if (!hasOcr()) {
         return;
     }
-    ++m_counter; // drop a pending OCR answer or old translation answer
     m_translateRequest = 0;
     m_ocrRequest = 0;
     m_requestedDirection = normalizedDirection(directionId);
@@ -128,15 +126,14 @@ void InlineTranslator::retranslate(const QString& directionId)
     m_renderMs = 0;
     m_clickToShowMs = -1;
     m_showTranslation = false;
-    if (!m_clickClock.isValid()) {
-        m_clickClock.start();
-    }
+    m_clickClock.start();
+    applyTranslations(&m_model, {});
+    m_plan.clear();
     beginTranslation();
 }
 
 void InlineTranslator::cancel()
 {
-    ++m_counter;
     m_ocrRequest = 0;
     m_translateRequest = 0;
     m_image = QImage();
@@ -172,6 +169,7 @@ void InlineTranslator::onOcrFinished(quint64 requestId, const OcrResult& result)
     if (requestId == 0 || requestId != m_ocrRequest) {
         return; // stale answer from a cancelled selection
     }
+    m_ocrRequest = 0;
     m_ocr = result;
     if (!result.ok) {
         failWith(tr("识别失败：%1（原图已保留）").arg(result.error), result.error);
@@ -204,12 +202,18 @@ void InlineTranslator::beginTranslation()
         QString text;
         for (const OcrLine& line : m_ocr.lines) {
             text += line.text;
-            text += QLatin1Char(' ');
+            text += QLatin1Char('\n');
         }
         direction = autoDirection(text);
         if (direction == Direction::None) {
-            failWith(tr("无法判断语言方向：识别到的文字里没有中文、英文或日文，请手动选择目标语言"),
-                     tr("无法判断语言方向"));
+            // Standalone shortcuts, paths and code deliberately have no
+            // source language. Leave them on the original layer.
+            if (detectLanguage(text) != Language::Unknown) {
+                setState(State::Done);
+                setStatus(tr("没有需要翻译的文字"));
+            } else {
+                failWith(tr("无法判断语言方向，请手动选择目标语言"), tr("无法判断语言方向"));
+            }
             emit finished(false);
             return;
         }
@@ -255,7 +259,7 @@ void InlineTranslator::beginTranslation()
     m_showTranslation = false;
     m_state = State::Translating;
     emit stateChanged();
-    m_translateRequest = ++m_counter;
+    m_translateRequest = TranslateService::nextRequestId();
     const bool remoteBackend =
       QCoreApplication::instance() != nullptr &&
       ConfigHandler().translateBackend().trimmed().toLower() ==
@@ -287,9 +291,10 @@ void InlineTranslator::onTranslateFinished(quint64 requestId,
                                            const QString& error,
                                            qint64 totalMs)
 {
-    if (requestId == 0 || requestId != m_translateRequest) {
+    if (requestId == 0 || requestId != m_translateRequest || direction != m_directionUsed) {
         return;
     }
+    m_translateRequest = 0;
     if (!error.isEmpty()) {
         failWith(tr("翻译失败：%1（原图和 OCR 结果已保留）").arg(error), error);
         AiLog::warn(QStringLiteral("translate-inline: %1 translation failed: %2")
@@ -306,6 +311,13 @@ void InlineTranslator::onTranslateFinished(quint64 requestId,
     m_renderMs += clock.elapsed();
     m_translateMs = totalMs;
     m_clickToShowMs = m_clickClock.isValid() ? m_clickClock.elapsed() : totalMs;
+    if (!m_model.anyTranslated()) {
+        const auto reason = translations.isEmpty() ? tr("没有可用的译文，已保留原图")
+                                                   : tr("译文放不下，已保留原图");
+        failWith(reason, reason);
+        emit finished(false);
+        return;
+    }
     m_showTranslation = true;
     m_error.clear();
     setState(State::Done);

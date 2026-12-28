@@ -9,6 +9,9 @@
 #include <QFontMetricsF>
 #include <QHash>
 #include <QPainter>
+#include <QSet>
+#include <QTextBoundaryFinder>
+#include <QtMath>
 
 #include <algorithm>
 #include <cmath>
@@ -83,131 +86,6 @@ QStringList fontFamiliesFor(const QString& text)
     return fontFamiliesForLanguage(detectLanguage(text));
 }
 
-bool isCjkGlyph(QChar c)
-{
-    const ushort u = c.unicode();
-    return (u >= 0x4E00 && u <= 0x9FFF) || (u >= 0x3400 && u <= 0x4DBF) ||
-           (u >= 0x3040 && u <= 0x30FF) || (u >= 0x3000 && u <= 0x303F) ||
-           (u >= 0xFF00 && u <= 0xFFEF);
-}
-
-bool isPunctOnlyToken(const QString& token)
-{
-    if (token.isEmpty()) {
-        return false;
-    }
-    for (QChar c : token) {
-        if (c.isLetterOrNumber()) {
-            return false;
-        }
-    }
-    return true;
-}
-
-bool isAsciiWordToken(const QString& token)
-{
-    return !token.isEmpty() && token.at(0).unicode() < 128 &&
-           token.at(0).isLetterOrNumber();
-}
-
-bool isCjkToken(const QString& token)
-{
-    for (QChar c : token) {
-        if (isCjkGlyph(c)) {
-            return true;
-        }
-    }
-    return false;
-}
-
-bool isClosingPunctuation(const QString& token)
-{
-    if (token.size() != 1) {
-        return false;
-    }
-    static const QString closing =
-      QStringLiteral("。，、；：！？）】」』》〉.,;:!?)]}%");
-    return closing.contains(token.at(0));
-}
-
-// Splits translated text into layout tokens: Latin words stay whole, each CJK
-// glyph (and each CJK punctuation mark) is its own token, and runs of ASCII
-// punctuation ("...", "?!") stay together.
-QStringList tokenizeForLayout(const QString& text)
-{
-    QStringList tokens;
-    const int n = text.size();
-    int i = 0;
-    while (i < n) {
-        const QChar c = text.at(i);
-        if (c.isSpace()) {
-            ++i;
-            continue;
-        }
-        if (isCjkGlyph(c)) {
-            tokens.append(QString(c));
-            ++i;
-            continue;
-        }
-        if (!c.isLetterOrNumber()) {
-            int j = i + 1;
-            while (j < n && !text.at(j).isSpace() && !isCjkGlyph(text.at(j)) &&
-                   !text.at(j).isLetterOrNumber()) {
-                ++j;
-            }
-            tokens.append(text.mid(i, j - i));
-            i = j;
-            continue;
-        }
-        int j = i + 1;
-        while (j < n && !text.at(j).isSpace() && !isCjkGlyph(text.at(j)) &&
-               (text.at(j).isLetterOrNumber() || text.at(j) == QLatin1Char('\'') ||
-                text.at(j) == QLatin1Char('-') || text.at(j) == QLatin1Char('_'))) {
-            ++j;
-        }
-        tokens.append(text.mid(i, j - i));
-        i = j;
-    }
-    return tokens;
-}
-
-QString joinLayoutTokens(const QStringList& tokens,
-                         int begin,
-                         int end,
-                         Language target)
-{
-    QString out;
-    for (int i = begin; i < end; ++i) {
-        const QString& token = tokens.at(i);
-        if (i > begin) {
-            const QString& prev = tokens.at(i - 1);
-            bool space = false;
-            if (target == Language::English) {
-                space = !isCjkToken(prev) && !isCjkToken(token);
-                if (isPunctOnlyToken(token)) {
-                    space = false; // "Hello" + "," / "world" + "!"
-                }
-                if (isPunctOnlyToken(prev) && prev.size() == 1 &&
-                    QStringLiteral("([{\"'\u201c\u2018").contains(prev.at(0))) {
-                    space = false;
-                }
-            } else {
-                // CJK output: characters join directly; only two neighbouring
-                // Latin words/numbers keep a space.
-                space = isAsciiWordToken(prev) && isAsciiWordToken(token);
-            }
-            if (isClosingPunctuation(token)) {
-                space = false;
-            }
-            if (space) {
-                out += QLatin1Char(' ');
-            }
-        }
-        out += token;
-    }
-    return out;
-}
-
 // Placement of the translated line in `patchTarget` units: exactly the ink
 // box's left, top, width and height mapped from image pixels, so the original
 // start and end of the line are what the fit has to hit.
@@ -247,147 +125,220 @@ Qt::Alignment alignmentFor(const OcrLine& line, const QRect& blockRect)
     return Qt::AlignLeft;
 }
 
-// Placement rectangle inside a patch: a hair of padding on each side so text
-// does not touch the edge of the repair fill.
-QRectF insetForText(const QRectF& patchTarget, qreal scale)
+QFont lineFont(const RenderLine& line, int px, qreal spacing = 0)
 {
-    const qreal margin = qMax<qreal>(1.0, 1.5 * scale);
-    return patchTarget.adjusted(margin, 0.5 * scale, -margin, -0.5 * scale);
-}
-
-} // namespace
-
-FittedText fitTranslationText(const RenderLine& line,
-                              const QRectF& patchTarget,
-                              qreal scale)
-{
-    FittedText result;
-    const QString text = line.translation.trimmed();
-    if (text.isEmpty() || patchTarget.isEmpty()) {
-        return result;
-    }
-    const QRectF rect = textRectFor(line, patchTarget, scale);
-    if (rect.width() < 2 || rect.height() < 2) {
-        result.bounds = rect;
-        return result;
-    }
-    QFont font;
-    font.setFamilies(fontFamiliesFor(text));
-    font.setStyleStrategy(QFont::PreferAntialias);
-    font.setLetterSpacing(QFont::AbsoluteSpacing, 0.0);
-    const qreal basePx = qMax<qreal>(6.0, line.fontSizePx * scale);
-    auto naturalWidthAt = [&](int pixel) {
-        font.setPixelSize(pixel);
-        font.setLetterSpacing(QFont::AbsoluteSpacing, 0.0);
-        return QFontMetricsF(font).horizontalAdvance(text);
-    };
-    // Tracking that makes the line end where the original line ended: solve
-    // for the absolute letter spacing, clamped to a readable range.
-    auto solveSpacing = [&](int pixel, qreal* spacingOut, qreal* finalOut) {
-        const qreal natural = naturalWidthAt(pixel);
-        font.setLetterSpacing(QFont::AbsoluteSpacing, 1.0);
-        const qreal unit = QFontMetricsF(font).horizontalAdvance(text) - natural;
-        qreal spacing = 0.0;
-        if (unit > 0.05) {
-            spacing = (rect.width() - natural) / unit;
-        }
-        spacing = qBound(-0.08 * pixel, spacing, 0.42 * pixel);
-        font.setLetterSpacing(QFont::AbsoluteSpacing, spacing);
-        const qreal finalWidth = QFontMetricsF(font).horizontalAdvance(text);
-        *spacingOut = spacing;
-        *finalOut = finalWidth;
-    };
-    // Start at the original font size; only shrink when the translation would
-    // run past the original line end.
-    int pixel = qMax(4, int(std::lround(basePx)));
-    while (naturalWidthAt(pixel) > rect.width() * 1.02 && pixel > 4) {
-        const int next = qMax(4, int(std::floor(pixel * 0.95)));
-        if (next == pixel) {
-            break;
-        }
-        pixel = next;
-    }
-    qreal spacing = 0.0;
-    qreal finalWidth = 0.0;
-    solveSpacing(pixel, &spacing, &finalWidth);
-    // If tighter tracking is not enough (hit its limit on a very long or very
-    // short line), step the font down until the line really stays in bounds.
-    while (finalWidth > rect.width() + 0.5 && pixel > 4) {
-        pixel -= 1;
-        solveSpacing(pixel, &spacing, &finalWidth);
-    }
-    // Vertical fit: the glyph ink (Latin descenders, CJK bottom strokes) has to
-    // stay inside the original ink box. The old code sized the font from the
-    // ink height alone and drew centred inside the box, which let the font's
-    // line height overflow and had Qt clip the bottom of the glyphs at the
-    // repair patch. Measure the tight glyph box instead and step down until it
-    // fits.
-    auto tightHeightAt = [&](int px) {
-        font.setPixelSize(px);
-        font.setLetterSpacing(QFont::AbsoluteSpacing, 0.0);
-        return QFontMetricsF(font).tightBoundingRect(text).height();
-    };
-    while (tightHeightAt(pixel) > rect.height() + 0.5 && pixel > 4) {
-        pixel -= 1;
-        solveSpacing(pixel, &spacing, &finalWidth);
-    }
-    font.setPixelSize(pixel);
-    font.setLetterSpacing(QFont::AbsoluteSpacing, spacing);
-    const QFontMetricsF finalMetrics(font);
-    QRectF tight = finalMetrics.tightBoundingRect(text);
-    if (tight.width() <= 0.0 || tight.height() <= 0.0) {
-        tight = finalMetrics.boundingRect(text);
-    }
-    // Centre the actual ink vertically in the original line box and put the
-    // ink's left edge on the original start x (baseline drawing, no rect clip).
-    const qreal baselineY = rect.center().y() - tight.center().y();
-    result.pixelSize = pixel;
-    result.letterSpacing = spacing;
-    result.bounds = QRectF(rect.x(), rect.y(), qMin(finalWidth, rect.width()),
-                           rect.height());
-    result.glyphs = QRectF(rect.x(), baselineY + tight.top(),
-                           qMin(tight.width(), rect.width()), tight.height());
-    result.baseline = QPointF(rect.x() - tight.left(), baselineY);
-    result.fits = finalWidth <= rect.width() + 1.0 &&
-                  tight.height() <= rect.height() + 1.0;
-    return result;
-}
-
-namespace {
-
-// One translated line: the font size and tracking come from
-// fitTranslationText; the glyphs are drawn from the QString at paint time so
-// nothing is baked into the model and toggling stays lossless.
-void paintLine(QPainter* painter,
-               const RenderLine& line,
-               const QRectF& patchTarget,
-               qreal scale)
-{
-    if (line.translation.trimmed().isEmpty() || patchTarget.isEmpty()) {
-        return;
-    }
-    const FittedText fitted = fitTranslationText(line, patchTarget, scale);
-    if (fitted.pixelSize <= 0 || fitted.bounds.width() <= 0) {
-        return;
-    }
     QFont font;
     font.setFamilies(fontFamiliesFor(line.translation));
     font.setStyleStrategy(QFont::PreferAntialias);
-    font.setPixelSize(qMax(4, fitted.pixelSize));
-    font.setLetterSpacing(QFont::AbsoluteSpacing, fitted.letterSpacing);
-    painter->save();
-    painter->setClipRect(patchTarget, Qt::IntersectClip);
-    painter->setFont(font);
-    painter->setPen(line.textColor);
-    // Draw from the fitted baseline instead of inside the text rect:
-    // drawText(QRectF, ...) clips to that rect, which used to cut the lower
-    // part of the glyphs (descenders / CJK bottom strokes). The patch clip
-    // still bounds the result and the glyph box is already inside it.
-    painter->drawText(fitted.baseline, line.translation.trimmed());
-    painter->restore();
+    font.setWeight(line.bold ? QFont::DemiBold : QFont::Normal);
+    font.setPixelSize(px);
+    font.setLetterSpacing(QFont::AbsoluteSpacing, spacing);
+    return font;
+}
+
+FittedText fitRow(const RenderLine& line, const QString& text, const QRectF& rect,
+                  int firstPx, int minimumPx)
+{
+    FittedText fit;
+    if (text.isEmpty() || rect.isEmpty()) return fit;
+    int px = firstPx;
+    while (px >= minimumPx) {
+        QFont font = lineFont(line, px);
+        const QFontMetricsF natural(font);
+        const qreal width = natural.horizontalAdvance(text);
+        const qreal spacing = qBound(-0.055 * px,
+          (rect.width() - width) / qMax(1, int(text.size()) - 1), 0.);
+        font.setLetterSpacing(QFont::AbsoluteSpacing, spacing);
+        const QFontMetricsF metrics(font);
+        const QRectF ink = metrics.tightBoundingRect(text);
+        if (!ink.isEmpty() && ink.width() <= rect.width() + 0.5 &&
+            ink.height() <= rect.height() + 0.5) {
+            qreal x = rect.left();
+            if (line.alignment & Qt::AlignHCenter)
+                x = rect.center().x() - ink.width() / 2;
+            else if (line.alignment & Qt::AlignRight)
+                x = rect.right() - ink.width();
+            fit.displayText = text;
+            fit.pixelSize = px;
+            fit.letterSpacing = spacing;
+            fit.baseline = { x - ink.left(), rect.center().y() - ink.center().y() };
+            fit.glyphs = ink.translated(fit.baseline);
+            fit.bounds = { x, rect.y(), ink.width(), rect.height() };
+            fit.fits = true;
+            return fit;
+        }
+        if (px == minimumPx) break;
+        const qreal ratio = qMin(rect.width() / qMax(1., ink.width()),
+                                 rect.height() / qMax(1., ink.height()));
+        px = qMax(minimumPx, qMin(px - 1, qCeil(px * ratio)));
+    }
+    return fit;
+}
+
+int colorGap(QRgb a, QRgb b)
+{
+    return qMax(qAbs(qRed(a) - qRed(b)),
+                qMax(qAbs(qGreen(a) - qGreen(b)), qAbs(qBlue(a) - qBlue(b))));
+}
+
+// Stop at the first non-background pixel, including icons and rules which
+// are invisible to OCR. Never borrow space from the next recognized item.
+int freeMargin(const QImage& image, const QRect& rect, QRgb bg,
+               int dx, int dy, int limit)
+{
+    for (int n = 1; n <= limit; ++n) {
+        QRect strip = rect.translated(dx * n, dy * n);
+        if (dx < 0) strip.setRight(strip.left());
+        if (dx > 0) strip.setLeft(strip.right());
+        if (dy > 0) strip.setTop(strip.bottom());
+        if (dy < 0) strip.setBottom(strip.top());
+        if (!image.rect().contains(strip)) return n - 1;
+        for (int y = strip.top(); y <= strip.bottom(); ++y) {
+            const auto* row = reinterpret_cast<const QRgb*>(image.constScanLine(y));
+            for (int x = strip.left(); x <= strip.right(); ++x)
+                if (colorGap(row[x], bg) > 16) return n - 1;
+        }
+    }
+    return limit;
+}
+
+void inferStyle(RenderLine& line, const QImage& image, const QColor& ink,
+                int typicalHeight)
+{
+    const QRect r = line.ink;
+    const QRgb bg = line.background.solid.rgb();
+    const int threshold = qMax(25, colorGap(bg, ink.rgb()) / 2);
+    int strong = 0, samples = 0;
+    for (int y = r.top(); y <= r.bottom(); y += qMax(1, r.height() / 40)) {
+        const auto* row = reinterpret_cast<const QRgb*>(image.constScanLine(y));
+        for (int x = r.left(); x <= r.right(); x += qMax(1, r.width() / 160)) {
+            ++samples;
+            strong += colorGap(row[x], bg) >= threshold;
+        }
+    }
+    const bool heading = r.height() > typicalHeight * 1.32 && line.source.size() < 80;
+    line.bold = !line.background.complex && samples &&
+                strong > samples * (heading ? 0.22 : 0.36);
+    if (line.alignment != Qt::AlignLeft || line.source.size() > 32) return;
+    const int limit = qBound(16, r.height() * 4, 128);
+    const int left = freeMargin(image, r, bg, -1, 0, limit);
+    const int right = freeMargin(image, r, bg, 1, 0, limit);
+    if (left >= 4 && right >= 4 && qMax(left, right) < limit &&
+        qAbs(left - right) <= qMax(2, r.height() / 4))
+        line.alignment = Qt::AlignHCenter;
+    else if (right >= 2 && right <= r.height() && left > right * 3 &&
+             left >= r.height() * 2)
+        line.alignment = Qt::AlignRight;
+}
+
+QRect availableArea(const RenderModel& model, const RenderLine& line, int extra, bool wrapped)
+{
+    const QRect r = line.ink;
+    const QRgb bg = line.background.solid.rgb();
+    if (line.background.complex) return r;
+    const int cap = wrapped ? r.height() : qMin(144, qMin(6 * r.height(), r.width() + r.height()));
+    const int limit = extra ? qMin(extra + 3, cap + 3) : 0;
+    int left = 0, right = 0;
+    if (!wrapped && line.alignment != Qt::AlignLeft)
+        left = qMax(0, freeMargin(model.original, r, bg, -1, 0, limit) - 3);
+    if (wrapped || line.alignment != Qt::AlignRight)
+        right = qMax(0, freeMargin(model.original, r, bg, 1, 0, limit) - 3);
+    // Reserve the other half of the gap for a neighbour that may also grow.
+    for (const auto& other : model.lines) {
+        if (!left && !right) break;
+        const QRect b = other.patch.united(other.textArea);
+        if (&other == &line || b.bottom() < r.top() || b.top() > r.bottom()) continue;
+        if (b.intersects(r)) {
+            if (b.left() <= r.left()) left = 0;
+            if (b.right() >= r.right()) right = 0;
+        }
+        if (b.left() > r.right()) right = qMin(right, (b.left() - r.right()) / 2);
+        if (b.right() < r.left()) left = qMin(left, (r.left() - b.right()) / 2);
+    }
+    if (!wrapped && line.alignment == Qt::AlignHCenter)
+        left = right = qMin(qMin(left, right), (extra + 1) / 2);
+    QRect area = r.adjusted(-left, 0, right, 0);
+    int top = qMax(0, freeMargin(model.original, area, bg, 0, -1, 3) - 1);
+    // Extra lines are only useful in an isolated region. Never turn one
+    // row of a paragraph or table into a block spanning the next row.
+    const bool canWrap = !wrapped && area.width() < r.width() + extra;
+    const int maxBottom = canWrap ? r.height() + 6 : 3;
+    int bottom = qMax(0, freeMargin(model.original, area, bg, 0, 1, maxBottom) - 1);
+    for (const auto& other : model.lines) {
+        const QRect b = other.patch.united(other.textArea);
+        if (&other == &line) continue;
+        if (b.right() < area.left() || b.left() > area.right()) {
+            if (b.bottom() >= r.top() && b.top() <= r.bottom())
+                bottom = qMin(bottom, 2);
+            continue;
+        }
+        if (b.intersects(area)) {
+            if (b.top() <= area.top()) top = 0;
+            if (b.bottom() >= area.bottom()) bottom = 0;
+        }
+        if (b.top() > area.bottom()) bottom = qMin(bottom, qMax(0, b.top() - area.bottom() - 3));
+        if (b.bottom() < area.top()) top = qMin(top, qMax(0, area.top() - b.bottom() - 1));
+    }
+    return area.adjusted(0, -top, 0, bottom);
+}
+
+void layoutRows(RenderModel* model, const QSet<int>& wrappedIds = {})
+{
+    for (auto& line : model->lines) {
+        line.rows.clear();
+        line.textArea = {};
+    }
+    for (auto& line : model->lines) {
+        if (!line.hasTranslation || line.ink.isEmpty()) continue;
+        const QString text = line.translation.trimmed();
+        const int desired = qBound(8, qRound(line.fontSizePx), 220);
+        const int floor = qMin(desired, qBound(8, desired / 2, 10));
+        const QFontMetricsF metrics(lineFont(line, desired));
+        const int extra = qMax(0, qCeil(metrics.horizontalAdvance(text)) - line.ink.width());
+        const bool wrapped = wrappedIds.contains(line.lineId);
+        const QRect area = availableArea(*model, line, extra, wrapped);
+        QRect first = area;
+        first.setBottom(qMin(area.bottom(), line.ink.bottom() + 2));
+        auto fitted = fitRow(line, text, first, desired, floor);
+        if (!wrapped && (!fitted.fits || fitted.pixelSize < desired * 0.78) &&
+            area.height() >= 2 * floor + 2 && extra > 0) {
+            QVector<RenderLine> halves(2, line);
+            for (auto& half : halves) half.ink = area;
+            const auto parts = splitTranslationAcrossLines(text, halves, Language::Unknown);
+            const int height = (area.height() - 2) / 2;
+            QRect upper = area;
+            upper.setHeight(height);
+            auto a = fitRow(line, parts[0], upper, desired, floor);
+            auto b = fitRow(line, parts[1], upper.translated(0, height + 2),
+                            desired, floor);
+            const int px = qMin(a.pixelSize, b.pixelSize);
+            if (px > fitted.pixelSize) {
+                a = fitRow(line, parts[0], upper, px, px);
+                b = fitRow(line, parts[1], upper.translated(0, height + 2), px, px);
+                if (a.fits && b.fits) {
+                    line.rows = { a, b };
+                    line.textArea = area;
+                }
+            }
+        }
+        if (line.rows.isEmpty()) {
+            if (fitted.fits) line.rows.append(fitted);
+            line.textArea = first;
+        }
+        if (line.repair.isNull() && !line.rows.isEmpty())
+            line.repair = repairTextPatch(model->original, line.patch,
+                                          line.background, line.textColor);
+    }
 }
 
 } // namespace
+
+FittedText fitTranslationText(const RenderLine& line, const QRectF& patchTarget, qreal scale)
+{
+    const int px = qMax(1, qRound(line.fontSizePx * scale));
+    return fitRow(line, line.translation.trimmed(), textRectFor(line, patchTarget, scale),
+                  px, qMin(px, qMax(1, qRound(8 * scale))));
+}
 
 QColor readableTextColor(const QColor& wanted, const QColor& background)
 {
@@ -429,12 +380,17 @@ RenderModel buildRenderModel(const QImage& original,
         }
     }
 
+    QVector<int> heights;
+    for (const auto& line : ocr.lines) heights.append(line.box.height());
+    std::sort(heights.begin(), heights.end());
+    const int typicalHeight = heights.value(heights.size() / 2);
     model.lines.reserve(ocr.lines.size());
     for (const OcrLine& line : ocr.lines) {
         RenderLine render;
         render.lineId = line.lineId;
         render.source = line.text;
         render.box = line.box.intersected(QRect(QPoint(0, 0), model.imageSize));
+        if (render.box.isEmpty()) continue;
         render.confidence = line.confidence;
         render.lowConfidence = line.confidence < 0.6;
         const BackgroundFill fill =
@@ -451,10 +407,12 @@ RenderModel buildRenderModel(const QImage& original,
         }
         // Detector boxes already include some padding; the glyph height is the
         // honest measure of the original font size.
-        render.fontSizePx = qBound<qreal>(8.0, render.ink.height() * 1.24, 220.0);
+        const qreal emRatio = detectLanguage(line.text) == Language::English ? 1.25 : 1.10;
+        render.fontSizePx = qBound<qreal>(8.0, render.ink.height() * emRatio, 220.0);
         render.alignment = alignmentFor(line, blockRects.value(line.blockId));
         const QColor originalInk =
           estimateTextColor(model.original, render.box, fill.solid);
+        inferStyle(render, model.original, originalInk, typicalHeight);
         render.textColor = readableTextColor(originalInk, fill.solid);
         model.byLineId.insert(render.lineId, int(model.lines.size()));
         model.lines.append(render);
@@ -471,6 +429,7 @@ void applyTranslations(RenderModel* model, const QHash<int, QString>& translatio
     }
     int translated = 0;
     for (RenderLine& line : model->lines) {
+        line.clearOnly = false;
         const auto it = translations.find(line.lineId);
         if (it != translations.end() && !it.value().trimmed().isEmpty()) {
             line.translation = it.value().trimmed();
@@ -480,6 +439,14 @@ void applyTranslations(RenderModel* model, const QHash<int, QString>& translatio
         } else {
             line.translation.clear();
             line.hasTranslation = false;
+        }
+    }
+    layoutRows(model);
+    for (auto& line : model->lines) {
+        if (line.hasTranslation && line.rows.isEmpty()) {
+            line.hasTranslation = false;
+            line.translation.clear();
+            --translated;
         }
     }
     model->translated = translated;
@@ -493,7 +460,6 @@ QStringList splitTranslationAcrossLines(const QString& translated,
     const int lineCount = lines.size();
     result.reserve(lineCount);
     const QString trimmed = translated.trimmed();
-    const QStringList tokens = tokenizeForLayout(trimmed);
     if (lineCount <= 0) {
         return result;
     }
@@ -501,7 +467,7 @@ QStringList splitTranslationAcrossLines(const QString& translated,
         result.append(trimmed);
         return result;
     }
-    if (tokens.isEmpty()) {
+    if (trimmed.isEmpty()) {
         for (int i = 0; i < lineCount; ++i) {
             result.append(QString());
         }
@@ -510,68 +476,38 @@ QStringList splitTranslationAcrossLines(const QString& translated,
     if (targetLanguage == Language::Unknown) {
         targetLanguage = detectLanguage(trimmed);
     }
-    const QStringList families = fontFamiliesForLanguage(targetLanguage);
-    const int total = tokens.size();
-    // Distribute tokens by the ratio of the original line widths, not by how
-    // many glyphs fit at the original size: the translation is usually
-    // longer or shorter than the source, and what has to match is the share
-    // of the paragraph each line occupies on screen.
-    QFont measureFont;
-    measureFont.setFamilies(families);
-    measureFont.setPixelSize(qBound(6, qRound(lines.first().fontSizePx), 220));
-    const QFontMetricsF measure(measureFont);
-    const qreal wholeWidth = qMax<qreal>(1.0, measure.horizontalAdvance(trimmed));
-    qreal totalLineWidth = 0.0;
-    for (const RenderLine& line : lines) {
-        totalLineWidth += qMax<qreal>(8.0, qreal(line.ink.width()));
+    // Keep slices of the original string. Reconstructing words with guessed
+    // spaces used to turn paths, shortcuts and decimal numbers into new text.
+    QFont font;
+    font.setFamilies(fontFamiliesForLanguage(targetLanguage));
+    font.setPixelSize(qBound(8, qRound(lines.first().fontSizePx), 220));
+    font.setBold(lines.first().bold);
+    const QFontMetricsF measure(font);
+    QTextBoundaryFinder finder(QTextBoundaryFinder::Line, trimmed);
+    QVector<int> cuts{ 0 };
+    QVector<qreal> widths{ 0. };
+    for (int end = finder.toNextBoundary(); end > 0; end = finder.toNextBoundary()) {
+        const auto chunk = trimmed.mid(cuts.last(), end - cuts.last());
+        widths.append(widths.last() + measure.horizontalAdvance(chunk));
+        cuts.append(end);
     }
-    int cursor = 0;
-    qreal consumedLineWidth = 0.0;
-    for (int lineIndex = 0; lineIndex < lineCount; ++lineIndex) {
-        const int linesLeft = lineCount - lineIndex;
-        if (cursor >= total) {
-            result.append(QString());
-            continue;
+    qreal remainingWidth = 0;
+    for (const auto& line : lines) remainingWidth += qMax(1, line.ink.width());
+    int start = 0;
+    for (const auto& line : lines) {
+        const qreal width = qMax(1, line.ink.width());
+        const qreal goal = widths[start] + (widths.last() - widths[start]) *
+                           width / qMax(1., remainingWidth);
+        int end = start;
+        if (end + 1 < cuts.size()) {
+            ++end;
+            while (end + 1 < cuts.size() &&
+                   qAbs(widths[end + 1] - goal) <= qAbs(widths[end] - goal)) ++end;
         }
-        if (linesLeft == 1) {
-            result.append(joinLayoutTokens(tokens, cursor, total, targetLanguage));
-            cursor = total;
-            continue;
-        }
-        const int tokensLeft = total - cursor;
-        const qreal lineWidth = qMax<qreal>(8.0, qreal(lines.at(lineIndex).ink.width()));
-        consumedLineWidth += lineWidth;
-        const qreal targetCumulative =
-          wholeWidth * consumedLineWidth / qMax<qreal>(1.0, totalLineWidth);
-        int take = 0;
-        qreal candidateWidth = 0.0;
-        while (cursor + take < total) {
-            // Leave at least one token for every remaining line.
-            if (tokensLeft - (take + 1) < linesLeft - 1) {
-                break;
-            }
-            // Cumulative width from the start of the paragraph, so the cut
-            // happens where the running total reaches this line's share.
-            const QString candidate =
-              joinLayoutTokens(tokens, 0, cursor + take + 1, targetLanguage);
-            candidateWidth = measure.horizontalAdvance(candidate);
-            ++take;
-            if (candidateWidth > targetCumulative + 0.5) {
-                break; // closest cut: this token crosses the proportional share
-            }
-        }
-        if (take <= 0) {
-            take = 1;
-        }
-        // A closing punctuation mark never starts the next line.
-        while (cursor + take < total &&
-               tokensLeft - (take + 1) >= linesLeft - 1 &&
-               isClosingPunctuation(tokens.at(cursor + take))) {
-            ++take;
-        }
-        take = qBound(1, take, tokensLeft - (linesLeft - 1));
-        result.append(joinLayoutTokens(tokens, cursor, cursor + take, targetLanguage));
-        cursor += take;
+        if (remainingWidth <= width) end = int(cuts.size()) - 1;
+        result.append(trimmed.mid(cuts[start], cuts[end] - cuts[start]).trimmed());
+        start = end;
+        remainingWidth -= width;
     }
     return result;
 }
@@ -587,9 +523,11 @@ QHash<int, QString> applyGroupTranslations(RenderModel* model,
     }
     for (RenderLine& line : model->lines) {
         line.translation.clear();
+        line.clearOnly = false;
         line.hasTranslation = false;
         line.translatePending = false;
     }
+    QSet<int> wrappedIds;
     for (const TranslateItem& item : plan) {
         if (!item.translate) {
             continue;
@@ -616,6 +554,7 @@ QHash<int, QString> applyGroupTranslations(RenderModel* model,
             pieces.append(translated);
         } else {
             for (const RenderLine* line : group) {
+                wrappedIds.insert(line->lineId);
                 views.append(*line);
             }
             pieces = splitTranslationAcrossLines(translated, views, targetLanguage);
@@ -624,9 +563,10 @@ QHash<int, QString> applyGroupTranslations(RenderModel* model,
             const QString piece = i < pieces.size() ? pieces.at(i).trimmed() : QString();
             RenderLine* line = group.at(i);
             line->translation = piece;
-            // Never clear a line without replacement text: if the split has no
-            // words left for it, leave the original line visible instead of
-            // turning the patch into an empty hole.
+            line->clearOnly = piece.isEmpty();
+            if (line->clearOnly && line->repair.isNull())
+                line->repair = repairTextPatch(model->original, line->patch,
+                                               line->background, line->textColor);
             line->hasTranslation = !piece.isEmpty();
             line->translatePending = false;
             if (line->hasTranslation) {
@@ -634,13 +574,44 @@ QHash<int, QString> applyGroupTranslations(RenderModel* model,
             }
         }
     }
-    int translatedCount = 0;
-    for (const RenderLine& line : model->lines) {
-        if (line.hasTranslation) {
-            ++translatedCount;
+    layoutRows(model, wrappedIds);
+    // Either the entire paragraph is readable or the underlying screenshot
+    // stays intact. Never erase the tail of an incomplete translation.
+    for (const auto& item : plan) {
+        QVector<RenderLine*> group;
+        int commonSize = 220;
+        bool complete = true;
+        for (int id : item.lineIds) {
+            const int index = model->byLineId.value(id, -1);
+            if (index < 0) continue;
+            auto& line = model->lines[index];
+            if (!line.hasTranslation && !line.clearOnly) continue;
+            group.append(&line);
+            if (line.clearOnly) continue;
+            if (line.rows.isEmpty()) complete = false;
+            else commonSize = qMin(commonSize, line.rows.first().pixelSize);
+        }
+        if (!complete) {
+            for (auto* line : group) {
+                byLine.remove(line->lineId);
+                line->rows.clear();
+                line->translation.clear();
+                line->hasTranslation = line->clearOnly = false;
+            }
+        } else if (group.size() > 1) {
+            // A wrapped paragraph has one left margin. Align its actual ink
+            // within each original row without mutating the source style.
+            for (auto* line : group) {
+                if (line->clearOnly) continue;
+                RenderLine style = *line;
+                style.alignment = Qt::AlignLeft;
+                const auto row = fitRow(style, line->translation, line->textArea,
+                                        commonSize, commonSize);
+                if (row.fits) line->rows = { row };
+            }
         }
     }
-    model->translated = translatedCount;
+    model->translated = int(byLine.size());
     return byLine;
 }
 
@@ -655,31 +626,31 @@ void paintTranslationOverlay(QPainter* painter,
     }
     const qreal sx = target.width() / model.imageSize.width();
     const qreal sy = target.height() / model.imageSize.height();
-    auto mapRect = [&](const QRect& r) {
-        return QRectF(target.x() + r.x() * sx,
-                      target.y() + r.y() * sy,
-                      r.width() * sx,
-                      r.height() * sy);
-    };
-    auto visible = [&](const RenderLine& line) {
-        return visibleImage.isEmpty() || visibleImage.intersects(line.patch);
-    };
     painter->save();
-    // Layer 2: background repair patches for translated lines. The original
-    // stays underneath the whole time; clearing a line means not painting its
-    // patch, which is why toggling back is lossless.
+    painter->translate(target.topLeft());
+    painter->scale(sx, sy);
+    painter->setClipRect(model.original.rect(), Qt::IntersectClip);
+    auto visible = [&](const RenderLine& line) {
+        return visibleImage.isEmpty() ||
+               visibleImage.intersects(line.patch.united(line.textArea));
+    };
     for (const RenderLine& line : model.lines) {
-        if (!line.hasTranslation || !visible(line)) {
-            continue;
-        }
-        paintBackground(painter, mapRect(line.patch), line.background);
+        if ((!line.clearOnly && line.rows.isEmpty()) || !visible(line)) continue;
+        if (line.repair.isNull())
+            paintBackground(painter, line.patch, line.background);
+        else
+            painter->drawImage(line.patch, line.repair, line.repair.rect());
     }
-    // Layer 3: translated text as vector glyphs laid out per line.
     for (const RenderLine& line : model.lines) {
-        if (!line.hasTranslation || !visible(line)) {
-            continue;
+        if (line.rows.isEmpty() || !visible(line)) continue;
+        painter->save();
+        painter->setClipRect(line.textArea, Qt::IntersectClip);
+        painter->setPen(line.textColor);
+        for (const auto& row : line.rows) {
+            painter->setFont(lineFont(line, row.pixelSize, row.letterSpacing));
+            painter->drawText(row.baseline, row.displayText);
         }
-        paintLine(painter, line, mapRect(line.patch), qMin(sx, sy));
+        painter->restore();
     }
     painter->restore();
 }
@@ -710,22 +681,8 @@ QImage composeTranslated(const RenderModel& model, bool showTranslation)
     QPainter painter(&output);
     painter.setRenderHint(QPainter::Antialiasing, true);
     painter.setRenderHint(QPainter::TextAntialiasing, true);
-    if (showTranslation && model.anyTranslated()) {
-        const qreal sx = 1.0;
-        auto mapRect = [](const QRect& r) {
-            return QRectF(r.x(), r.y(), r.width(), r.height());
-        };
-        for (const RenderLine& line : model.lines) {
-            if (line.hasTranslation) {
-                paintBackground(&painter, mapRect(line.patch), line.background);
-            }
-        }
-        for (const RenderLine& line : model.lines) {
-            if (line.hasTranslation) {
-                paintLine(&painter, line, mapRect(line.patch), sx);
-            }
-        }
-    }
+    if (showTranslation)
+        paintTranslationOverlay(&painter, model, output.rect());
     painter.end();
     return output;
 }
@@ -734,6 +691,7 @@ QString translatedPlainText(const RenderModel& model)
 {
     QStringList parts;
     for (const RenderLine& line : model.lines) {
+        if (line.clearOnly) continue;
         parts.append(line.hasTranslation ? line.translation : line.source);
     }
     return parts.join(QLatin1Char('\n'));

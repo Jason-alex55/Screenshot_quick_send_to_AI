@@ -6,6 +6,10 @@
 #include "ai/ailogging.h"
 #include "deepseekengine.h"
 #include "modelruntime.h"
+#include "translationpolicy.h"
+
+#include <QCryptographicHash>
+#include <QDataStream>
 #include "ocrengine.h"
 #include "utils/confighandler.h"
 
@@ -26,6 +30,22 @@ namespace {
 
 constexpr int kCacheCapacity = 2048;
 
+QByteArray recognitionKey(const QImage& image, const OcrOptions& options, const QString& dir)
+{
+    QByteArray header;
+    QDataStream data(&header, QIODevice::WriteOnly);
+    data << dir << image.size() << int(image.format()) << image.colorTable()
+         << options.upscaleSmallMax << options.upscaleSmallBelow << options.enhance
+         << options.minConfidence << options.detMinSide << options.threads;
+    QCryptographicHash hash(QCryptographicHash::Sha256);
+    hash.addData(header);
+    // Skip uninitialised row padding. No image is held by this cache.
+    const qsizetype width = (qsizetype(image.width()) * image.depth() + 7) / 8;
+    for (int y = 0; y < image.height(); ++y)
+        hash.addData(QByteArrayView(image.constScanLine(y), width));
+    return hash.result();
+}
+
 } // namespace
 
 struct TranslateService::Impl
@@ -35,6 +55,19 @@ struct TranslateService::Impl
     QMutex cacheMutex;
     QHash<QString, QString> cache;
     int cacheHits{ 0 };
+    QByteArray lastOcrKey;
+    OcrResult lastOcr;
+
+    void remember(const QString& key, const QString& value)
+    {
+        if (value.trimmed().isEmpty()) return;
+        if (cache.size() >= kCacheCapacity) {
+            auto it = cache.begin();
+            for (int n = 0; n < kCacheCapacity / 10 && it != cache.end(); ++n)
+                it = cache.erase(it);
+        }
+        cache.insert(key, value);
+    }
 
     // Guarded by the mutexes above; the atomics are readable from the UI.
     OcrEngine ocr;
@@ -70,6 +103,12 @@ TranslateService* TranslateService::instance()
 {
     static TranslateService* service = new TranslateService();
     return service;
+}
+
+quint64 TranslateService::nextRequestId()
+{
+    static std::atomic<quint64> sequence{ 1 };
+    return sequence.fetch_add(1, std::memory_order_relaxed);
 }
 
 QString TranslateService::modelsRoot() const
@@ -115,7 +154,22 @@ void TranslateService::requestOcr(quint64 requestId,
               Qt::QueuedConnection);
             AiLog::info(QStringLiteral("translate: OCR models loaded in %1 ms").arg(ms));
         }
-        result = d->ocr.recognize(image, options);
+        const auto key = recognitionKey(image, options, d->ocr.modelDir());
+        {
+            QMutexLocker cacheLock(&d->cacheMutex);
+            if (key == d->lastOcrKey) {
+                result = d->lastOcr;
+                result.preprocessMs = result.detectMs = result.recognizeMs = result.ocrMs = 0;
+            }
+        }
+        if (!result.ok) {
+            result = d->ocr.recognize(image, options);
+            if (result.ok) {
+                QMutexLocker cacheLock(&d->cacheMutex);
+                d->lastOcrKey = key;
+                d->lastOcr = result;
+            }
+        }
         AiLog::info(QStringLiteral("translate: OCR %1 lines in %2 ms "
                                    "(prep %3 det %4 rec %5)")
                       .arg(result.lines.size())
@@ -155,7 +209,7 @@ void TranslateService::requestTranslate(quint64 requestId,
         backend = QStringLiteral("local");
     }
     QThreadPool::globalInstance()->start(
-      [this, requestId, direction, items, root, backend, dsConfig]() {
+      [this, requestId, direction, items, root, backend, dsConfig]() mutable {
         QHash<int, QString> translations;
         QString error;
         qint64 totalMs = 0;
@@ -166,12 +220,32 @@ void TranslateService::requestTranslate(quint64 requestId,
         // and asking again, must not touch the model. The backend is part of
         // the key so switching to the API does not reuse local results.
         QVector<QPair<int, QString>> missing;
-        const QString cachePrefix =
-          backend + QChar(2) + direction + QChar(1);
+        dsConfig.domain = translationDomain(items);
+        const bool remote = backend == QStringLiteral("deepseek") && !dsConfig.apiKey.isEmpty();
+        const QString localPrefix = QStringLiteral("local") + QChar(2) + root +
+          QChar(2) + direction + QChar(2) + dsConfig.domain + QChar(1);
+        QString cachePrefix = localPrefix;
+        if (remote) {
+            QByteArray context;
+            QDataStream stream(&context, QIODevice::WriteOnly);
+            stream << deepSeekEndpoint(dsConfig.baseUrl) << dsConfig.model << direction
+                   << dsConfig.domain << items;
+            cachePrefix = QStringLiteral("api") +
+              QString::fromLatin1(QCryptographicHash::hash(context, QCryptographicHash::Sha256).toHex())
+              + QChar(1);
+        }
+        auto keyFor = [&](const auto& item) {
+            return cachePrefix + (remote ? QString::number(item.first) : item.second);
+        };
         {
             QMutexLocker cacheLock(&d->cacheMutex);
             for (const auto& item : items) {
-                const QString key = cachePrefix + item.second;
+                const auto label = translateLabel(item.second, direction, dsConfig.domain);
+                if (!label.isEmpty()) {
+                    translations.insert(item.first, label);
+                    continue;
+                }
+                const QString key = keyFor(item);
                 const auto it = d->cache.constFind(key);
                 if (it != d->cache.constEnd()) {
                     translations.insert(item.first, it.value());
@@ -182,7 +256,10 @@ void TranslateService::requestTranslate(quint64 requestId,
             }
         }
 
-        QString backendInfo = QStringLiteral("本地模型");
+        QString backendInfo = remote ? QStringLiteral("DeepSeek API（%1）").arg(dsConfig.model)
+                                     : QStringLiteral("本地模型");
+        if (missing.isEmpty() && !items.isEmpty())
+            backendInfo = QStringLiteral("术语表或缓存");
         QString deepSeekReason;
         if (!missing.isEmpty()) {
             QVector<QPair<int, QString>> remaining = missing;
@@ -210,17 +287,7 @@ void TranslateService::requestTranslate(quint64 requestId,
                                 continue;
                             }
                             translations.insert(item.first, it.value());
-                            const QString key = cachePrefix + item.second;
-                            if (d->cache.size() >= kCacheCapacity) {
-                                auto evict = d->cache.begin();
-                                for (int n = 0;
-                                     n < kCacheCapacity / 10 &&
-                                     evict != d->cache.end();
-                                     ++n) {
-                                    evict = d->cache.erase(evict);
-                                }
-                            }
-                            d->cache.insert(key, it.value());
+                            d->remember(keyFor(item), it.value());
                         }
                         remaining = left;
                     }
@@ -297,18 +364,7 @@ void TranslateService::requestTranslate(quint64 requestId,
                          ++i) {
                         translations.insert(remaining[i].first,
                                             mtResult.translations[i]);
-                        const QString key = cachePrefix + remaining[i].second;
-                        if (d->cache.size() >= kCacheCapacity) {
-                            // Coarse eviction: drop an arbitrary tenth so the
-                            // bookkeeping stays O(1) and the cache stays bounded.
-                            auto it = d->cache.begin();
-                            for (int n = 0;
-                                 n < kCacheCapacity / 10 && it != d->cache.end();
-                                 ++n) {
-                                it = d->cache.erase(it);
-                            }
-                        }
-                        d->cache.insert(key, mtResult.translations[i]);
+                        d->remember(localPrefix + remaining[i].second, mtResult.translations[i]);
                     }
                 }
             }
@@ -455,6 +511,8 @@ void TranslateService::clearCache()
 {
     QMutexLocker lock(&d->cacheMutex);
     d->cache.clear();
+    d->lastOcrKey.clear();
+    d->lastOcr = {};
     d->cacheHits = 0;
 }
 

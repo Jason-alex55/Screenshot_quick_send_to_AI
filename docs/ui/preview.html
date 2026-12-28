@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self' file:; connect-src 'none'; img-src file: data:; style-src 'self' file: 'unsafe-inline'; script-src 'self' file:">
+  <title>AIShot · 交互预览</title>
+  <link rel="icon" href="../../data/img/app/flameshot.svg">
+  <link rel="stylesheet" href="preview.css">
+  <script defer src="landscape.js"></script>
+  <script defer src="preview.js"></script>
+</head>
+<body>
+  <header>
+    <div class="brand"><img alt="" src="../../data/img/app/flameshot.svg"><b>AIShot</b><span>交互预览</span></div>
+    <nav aria-label="预览场景">
+      <button data-scene="capture">截图提问</button>
+      <button data-scene="chat">AI 对话</button>
+      <button data-scene="rope">图绳</button>
+      <button data-scene="settings">设置</button>
+    </nav>
+    <div id="utilities"></div>
+  </header>
+  <main id="desktop">
+    <canvas id="wallpaper" aria-hidden="true"></canvas>
+    <section id="capture" aria-label="截图提问">
+      <div id="selection">
+        <span id="size"></span>
+        <canvas id="marks"></canvas>
+        <i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i>
+      </div>
+      <div id="dock">
+        <div id="tools" role="toolbar" aria-label="截图工具"></div>
+        <div id="entry">
+          <textarea rows="1" id="question" aria-label="临时问题" placeholder="输入问题，或选择快捷指令…" maxlength="500"></textarea>
+          <div id="targets"></div>
+        </div>
+      </div>
+    </section>
+    <section id="chat" aria-label="AI 对话" hidden></section>
+    <section id="rope" aria-label="图绳" hidden></section>
+    <section id="settings" aria-label="设置" hidden></section>
+    <div id="floating"></div>
+    <div id="menu" hidden></div>
+    <div id="toast" role="status" hidden></div>
+    <dialog id="editor"></dialog>
+  </main>
+  <footer><span id="tips"></span><span class="offline">本地演示 · 不会上传图片或问题</span></footer>
+</body>
+</html>

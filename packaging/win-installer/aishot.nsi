@@ -1,12 +1,11 @@
 ﻿; AIShot Windows installer (NSIS 3.x, Unicode)
 ;
 ; Usage (from any directory):
-;   python packaging/win-installer/stage_payload.py
-;   makensis /DVERSION=15.0.0 packaging/win-installer/aishot.nsi
+;   python packaging/win-installer/stage_payload.py --installer
 ; Defaults assume the layout of this project:
 ;   <root>/packaging/win-installer/aishot.nsi
-;   <root>/build/installer-payload/       <- staged by stage_payload.py
-;   <root>/build/AIShot-Setup-<ver>.exe   <- output
+;   <root>/build/stage05/installer-payload/  <- staged by stage_payload.py
+;   <root>/build/stage05/AIShot-Setup-<ver>.exe
 ;
 ; The payload built by stage_payload.py contains Qt, onnxruntime, the built-in
 ; OCR models (models/ocr/*.onnx) and the OCR runtime, but NOT ctranslate2.dll /
@@ -27,13 +26,13 @@ SetCompressor /SOLID lzma
 SetCompressorDictSize 64
 
 !ifndef VERSION
-  !define VERSION "15.0.0"
+  !error "Use stage_payload.py --installer to supply the CMake version."
 !endif
 !ifndef PAYLOAD
-  !define PAYLOAD "..\..\build\installer-payload"
+  !define PAYLOAD "..\..\build\stage05\installer-payload"
 !endif
 !ifndef OUTFILE
-  !define OUTFILE "..\..\build\AIShot-Setup-${VERSION}.exe"
+  !define OUTFILE "..\..\build\stage05\AIShot-Setup-${VERSION}.exe"
 !endif
 
 ; Guard against shipping the old downloadable translation runtime in the
@@ -46,6 +45,12 @@ SetCompressorDictSize 64
 !endif
 !if /FileExists "${PAYLOAD}\aishot.ini"
   !error "Payload must not contain aishot.ini (user configuration)."
+!endif
+!if /FileExists "${PAYLOAD}\portable.flag"
+  !error "Portable marker in installer payload."
+!endif
+!if ! /FileExists "${PAYLOAD}\models\ocr\rec.onnx"
+  !error "Missing OCR recognition model."
 !endif
 !if ! /FileExists "${PAYLOAD}\models\ocr\det.onnx"
   !error "Payload is missing built-in OCR models (models\ocr\det.onnx). Run stage_payload.py first."

@@ -16,6 +16,16 @@
 
 namespace translate {
 
+struct FittedText
+{
+    QString displayText;
+    int pixelSize{ 0 };
+    qreal letterSpacing{ 0.0 }; // extra tracking per gap, in target units
+    QRectF bounds;              // logical line bounds
+    QRectF glyphs;              // tight box around the glyph ink actually drawn
+    QPointF baseline;           // where drawText places the baseline origin
+    bool fits{ false };         // glyphs stay inside the original line box
+};
 // One renderable OCR line. It is the unit the overlay updates: source text,
 // translation, boxes, background, font size estimate, alignment and state.
 struct RenderLine
@@ -27,6 +37,11 @@ struct RenderLine
     QRect ink;   // tight box around the glyph pixels (falls back to box)
     QRect patch; // area covered when showing the translation (image px)
     BackgroundFill background;
+    QImage repair; // optional masked restoration at native resolution
+    bool bold{ false };
+    bool clearOnly{ false }; // a shorter paragraph used fewer rows
+    QRect textArea;
+    QVector<FittedText> rows; // measured once in native pixels, shared by preview/export
     QColor textColor{ Qt::black };
     qreal fontSizePx{ 14.0 }; // estimated original font size, image pixels
     Qt::Alignment alignment{ Qt::AlignLeft };
@@ -74,7 +89,7 @@ QStringList splitTranslationAcrossLines(const QString& translated,
 // Applies paragraph-level translations: `plan` groups consecutive lines of a
 // paragraph, `groupTranslations` maps groupId -> translated paragraph. The
 // paragraph text is split across its lines with splitTranslationAcrossLines
-// and every translated line is laid out to keep its original start/end x.
+// and each line is laid out within the available blank space.
 // Returns the resulting per-line map (lineId -> text) as well.
 QHash<int, QString> applyGroupTranslations(RenderModel* model,
                                            const QVector<TranslateItem>& plan,
@@ -106,19 +121,7 @@ QImage composeTranslated(const RenderModel& model, bool showTranslation);
 // Plain text (all translations in reading order, one per line) for copying.
 QString translatedPlainText(const RenderModel& model);
 
-// The layout chosen for a translated line: the text keeps the original line's
-// start and end x (the width of the ink box). The font size shrinks when the
-// translation is too wide at the original size, then the letter spacing is
-// adjusted so the line fills the same width as the original text.
-struct FittedText
-{
-    int pixelSize{ 0 };
-    qreal letterSpacing{ 0.0 }; // extra tracking per gap, in target units
-    QRectF bounds;              // the logical line box (original start x and width)
-    QRectF glyphs;              // tight box around the glyph ink actually drawn
-    QPointF baseline;           // where drawText places the baseline origin
-    bool fits{ false };         // glyphs stay inside the original line box
-};
+// Measure a single row within its original ink rectangle.
 FittedText fitTranslationText(const RenderLine& line,
                               const QRectF& patchTarget,
                               qreal scale);

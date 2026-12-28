@@ -7,6 +7,11 @@
 #include "config/extendedslider.h"
 #include "config/uicoloreditor.h"
 #include "utils/confighandler.h"
+#include "utils/uitheme.h"
+#include "utils/selectionpill.h"
+#include "utils/uicombobox.h"
+#include <QButtonGroup>
+#include <QToolButton>
 
 #include <QDirIterator>
 #include <QGroupBox>
@@ -20,7 +25,7 @@ VisualsEditor::VisualsEditor(QWidget* parent)
 {
     m_layout = new QVBoxLayout();
     m_layout->setContentsMargins(0, 0, 0, 0);
-    m_layout->setSpacing(0);
+    m_layout->setSpacing(9);
     setLayout(m_layout);
     initWidgets();
 }
@@ -32,6 +37,8 @@ void VisualsEditor::updateComponents()
     // colour preview of the icons needs its own refresh.
     m_buttonList->refreshIcons();
     m_colorEditor->updateComponents();
+    const auto mode = ConfigHandler().uiTheme();
+    m_theme->button(mode == "dark" ? 2 : mode == "light" ? 1 : 0)->setChecked(true);
     int opacity = ConfigHandler().contrastOpacity();
     m_opacitySlider->setMapedValue(0, opacity, 255);
 }
@@ -73,8 +80,7 @@ void VisualsEditor::initWidgets()
 {
     initTranslations();
 
-    // Toolbar buttons comes straight after Language: the list is long, and it
-    // is what most people open this page for.
+    // Toolbar choices come before colour customisation.
     auto* boxButtons = new QGroupBox(tr("Toolbar buttons"), this);
     auto* listLayout = new QVBoxLayout(boxButtons);
     m_buttonList = new ButtonListView(boxButtons);
@@ -127,8 +133,41 @@ void VisualsEditor::initWidgets()
 void VisualsEditor::initTranslations()
 {
     auto* localLayout = new QHBoxLayout();
+    localLayout->addWidget(new QLabel(tr("Theme")));
+    auto* segments = new QWidget(this);
+    segments->setObjectName("themeSegments");
+    auto* choices = new QHBoxLayout(segments);
+    choices->setContentsMargins(2, 2, 2, 2);
+    choices->setSpacing(0);
+    m_theme = new QButtonGroup(segments);
+    m_theme->setObjectName("uiTheme");
+    const auto selected = ConfigHandler().uiTheme();
+    const auto add = [&](int index, const QString& text, const QString& value) {
+        auto* button = new QToolButton(segments);
+        button->setText(text);
+        button->setCheckable(true);
+        button->setCursor(Qt::PointingHandCursor);
+        button->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        button->setProperty("mode", value);
+        choices->addWidget(button);
+        m_theme->addButton(button, index);
+        if (!index || selected == value) {
+            button->setChecked(true);
+        }
+    };
+    add(0, tr("Follow system"), "system");
+    add(1, tr("Light"), "light");
+    add(2, tr("Dark"), "dark");
+    auto* indicator = new SelectionPill(segments, SelectionPill::Role::Segment);
+    indicator->track(m_theme);
+    connect(m_theme, &QButtonGroup::buttonClicked, this, [](QAbstractButton* button) {
+        ConfigHandler().setUiTheme(button->property("mode").toString());
+        UiTheme::instance().reload();
+    });
+    localLayout->addWidget(segments);
+    localLayout->addSpacing(24);
     localLayout->addWidget(new QLabel(tr("UI language")));
-    m_selectTranslation = new QComboBox(this);
+    m_selectTranslation = new UiComboBox(this);
 
     QStringList translations;
     QString tmpFilename;
@@ -153,17 +192,21 @@ void VisualsEditor::initTranslations()
     }
     translations.sort();
     translations.push_front(QStringLiteral("auto"));
-    m_selectTranslation->addItems(translations);
+    for (const auto& code : translations) {
+        const QString display = code == "auto" ? tr("Follow system")
+            : (code == "zh_CN" || code == "zh_TW") ? QLocale(code).nativeLanguageName() : code;
+        m_selectTranslation->addItem(display, code);
+    }
 
     QString language = ConfigHandler().value("uiLanguage").toString();
     m_selectTranslation->setCurrentIndex(
-      m_selectTranslation->findText(language));
+      m_selectTranslation->findData(language));
 
     connect(m_selectTranslation,
-            &QComboBox::currentTextChanged,
+            &QComboBox::currentIndexChanged,
             this,
-            [this](const QString& text) {
-                ConfigHandler().setUiLanguage(text);
+            [this] {
+                ConfigHandler().setUiLanguage(m_selectTranslation->currentData().toString());
                 // TODO: Retranslate UI without restart
                 QMessageBox::information(
                   this,
@@ -174,8 +217,9 @@ void VisualsEditor::initTranslations()
     localLayout->addWidget(m_selectTranslation);
     localLayout->addStretch();
 
-    auto* box = new QGroupBox(tr("Language"), this);
+    auto* box = new QGroupBox(tr("Appearance and language"), this);
     auto* boxLayout = new QVBoxLayout(box);
     boxLayout->addLayout(localLayout);
+
     m_layout->addWidget(box);
 }

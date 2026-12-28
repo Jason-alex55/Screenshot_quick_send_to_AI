@@ -31,7 +31,7 @@ protected:
     QColor foregroundColor() const;
 
 private:
-    static QColor m_mainColor;
+    QColor m_mainColor;
 
     void init();
 };

@@ -4,6 +4,11 @@ target_sources(
   ailogging.h
   aiproviders.h
   aiproviders.cpp
+  quickcommands.cpp
+  quickcommands.h
+  aideliverybar.h
+  aideliverybar.cpp
+  aideliverystyle.cpp
   aisession.h
   aisession.cpp
   aiconversationwindow.h

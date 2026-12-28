@@ -73,6 +73,11 @@ BoxBackground analyzeBoxBackground(const QImage& image,
                                    int expandPx = 2,
                                    int ringPx = 5);
 
+// Restore only likely strokes on non-uniform backgrounds. An empty image
+// requests the usual solid/gradient fill. Input is the model's RGB32 image.
+QImage repairTextPatch(const QImage& image, const QRect& patch,
+                       const BackgroundFill& fill, const QColor& ink);
+
 // Paints the fill into `target` (the mapped patch rectangle in device
 // coordinates). `qreal scale` lets gradient sampling stay crisp on hidpi.
 void paintBackground(QPainter* painter,

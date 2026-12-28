@@ -17,6 +17,7 @@ struct DeepSeekConfig
     QString baseUrl{ QStringLiteral("https://api.deepseek.com") };
     QString model{ QStringLiteral("deepseek-chat") };
     int timeoutMs{ 25000 };
+    QString domain;
 };
 
 struct DeepSeekResult

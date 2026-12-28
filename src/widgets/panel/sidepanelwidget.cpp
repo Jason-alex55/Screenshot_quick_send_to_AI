@@ -4,6 +4,7 @@
 #include "sidepanelwidget.h"
 #include "utils/colorutils.h"
 #include "utils/pathinfo.h"
+#include "utils/uispinbox.h"
 #include "widgets/panel/colorgrabwidget.h"
 #include "widgets/panel/utilitypanel.h"
 
@@ -36,7 +37,7 @@ SidePanelWidget::SidePanelWidget(QPixmap* p, QWidget* parent)
     auto* toolSizeHBox = new QHBoxLayout();
     auto* activeToolSizeText = new QLabel(tr("Active tool size: "));
 
-    m_toolSizeSpin = new QSpinBox(this);
+    m_toolSizeSpin = new UiSpinBox(this);
     m_toolSizeSpin->setRange(1, maxToolSize);
     m_toolSizeSpin->setSingleStep(1);
     m_toolSizeSpin->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
@@ -83,7 +84,7 @@ SidePanelWidget::SidePanelWidget(QPixmap* p, QWidget* parent)
 
     QHBoxLayout* gridHBoxLayout = new QHBoxLayout();
     m_gridCheck = new QCheckBox(tr("Display grid"), this);
-    m_gridSizeSpin = new QSpinBox(this);
+    m_gridSizeSpin = new UiSpinBox(this);
     m_gridSizeSpin->setRange(5, 50);
     m_gridSizeSpin->setSingleStep(5);
     m_gridSizeSpin->setValue(10);

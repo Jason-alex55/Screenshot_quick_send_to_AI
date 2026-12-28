@@ -58,8 +58,8 @@ struct OcrOptions
     // Lines below this are dropped as noise. Lines between this and 0.6 are
     // kept and reported as low-confidence.
     qreal minConfidence{ 0.30 };
-    // Detection runs at its native size when the image is larger than this;
-    // smaller images are grown to this side (capped by upscaleSmallMax).
+    // Target long side for small crops, subject to the same total scale cap
+    // as preprocessing. The recognizer still samples the prepared image.
     int detMinSide{ 960 };
     int threads{ 0 }; // 0 = ONNX Runtime's default
 };

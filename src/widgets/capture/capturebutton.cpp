@@ -2,8 +2,7 @@
 // SPDX-FileCopyrightText: 2017-2019 Alejandro Sirgo Rica & Contributors
 
 #include "capturebutton.h"
-#include "utils/colorutils.h"
-#include "utils/confighandler.h"
+#include "utils/uitheme.h"
 #include "utils/globalvalues.h"
 
 #include <QGraphicsDropShadowEffect>
@@ -30,6 +29,7 @@ CaptureButton::CaptureButton(const QIcon& icon,
 
 void CaptureButton::init()
 {
+    m_mainColor = UiTheme::instance().main;
     setCursor(Qt::ArrowCursor);
     setFocusPolicy(Qt::NoFocus);
 
@@ -48,20 +48,9 @@ QString CaptureButton::globalStyleSheet()
 
 QColor CaptureButton::foregroundColor() const
 {
-    if (m_mainColor.isValid()) {
-        ConfigHandler config;
-        const QColor ui = config.uiColor();
-        const QColor uiContrast = config.contrastUiColor();
-        if (ui != uiContrast) {
-            if (m_mainColor == ui) {
-                return uiContrast;
-            }
-            if (m_mainColor == uiContrast) {
-                return ui;
-            }
-        }
-    }
-    return ColorUtils::colorIsDark(m_mainColor) ? Qt::white : Qt::black;
+    const auto& theme = UiTheme::instance();
+    return UiTheme::ink(m_mainColor, m_mainColor == theme.main
+                                       ? theme.contrast : theme.main);
 }
 
 QString CaptureButton::styleSheet() const
@@ -75,7 +64,7 @@ QString CaptureButton::styleSheet() const
                         "CaptureButton:pressed:!hover { "
                         "background-color: %1; }";
     // define color when mouse is hovering
-    QColor contrast = ColorUtils::contrastColor(m_mainColor);
+    QColor contrast = UiTheme::blend(m_mainColor, foregroundColor(), 0.10);
     // foreground color: the other half of the main/contrast pair
     QColor color = foregroundColor();
 
@@ -90,5 +79,3 @@ void CaptureButton::setColor(const QColor& c)
     m_mainColor = c;
     setStyleSheet(styleSheet());
 }
-
-QColor CaptureButton::m_mainColor;

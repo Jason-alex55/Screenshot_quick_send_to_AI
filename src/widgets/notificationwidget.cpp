@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2017-2019 Alejandro Sirgo Rica & Contributors
 
 #include "notificationwidget.h"
+#include "utils/uitheme.h"
 
 #include <QFrame>
 #include <QIcon>
@@ -24,16 +25,23 @@ NotificationWidget::NotificationWidget(QWidget* parent)
     m_label->hide();
 
     m_showAnimation = new QPropertyAnimation(m_content, "geometry", this);
-    m_showAnimation->setDuration(300);
+    m_showAnimation->setEasingCurve(QEasingCurve::OutCubic);
+    m_showAnimation->setDuration(UiTheme::animationsEnabled() ? 210 : 0);
 
     m_hideAnimation = new QPropertyAnimation(m_content, "geometry", this);
-    m_hideAnimation->setDuration(300);
+    m_hideAnimation->setEasingCurve(QEasingCurve::InCubic);
+    m_hideAnimation->setDuration(UiTheme::animationsEnabled() ? 135 : 0);
     connect(
       m_hideAnimation, &QPropertyAnimation::finished, m_label, &QLabel::hide);
 
     auto* mainLayout = new QVBoxLayout();
     setLayout(mainLayout);
 
+    m_content->setObjectName("notice");
+    UiTheme::instance().bindStyle(m_content, QStringLiteral(
+        "QFrame#notice{background:palette(base);border:1px solid palette(mid);border-radius:18px;}"
+        "QFrame#notice QLabel{color:palette(text);background:transparent;}"));
+    mainLayout->setContentsMargins(0, 0, 0, 0);
     mainLayout->addWidget(m_content);
     m_layout->addWidget(m_label, 0, Qt::AlignHCenter);
     m_content->setLayout(m_layout);

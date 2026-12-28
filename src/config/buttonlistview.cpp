@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2017-2019 Alejandro Sirgo Rica & Contributors
 
 #include "buttonlistview.h"
+#include "utils/uitheme.h"
 #include "tools/toolfactory.h"
 #include "utils/confighandler.h"
 
@@ -21,10 +22,8 @@ int dragThreshold()
     return qMax(QApplication::startDragDistance(), 6);
 }
 
-// Draw the icon the way the capture toolbar draws that button: a filled
-// circle in the main UI colour with the glyph in the contrast colour. The tool
-// only knows black/white glyphs, so the tint is applied here.
-QPixmap toolPreviewIcon(CaptureTool* tool,
+// Use the toolbar's symbols and colour pair in the compact list swatches.
+QPixmap toolPreviewIcon(CaptureTool::Type type,
                         const QColor& mainColor,
                         const QColor& glyphColor)
 {
@@ -41,25 +40,11 @@ QPixmap toolPreviewIcon(CaptureTool* tool,
     painter.setBrush(mainColor);
     painter.drawEllipse(QRectF(0, 0, kSide, kSide));
 
-    const QPixmap glyph = tool->icon(mainColor, true).pixmap(kGlyph, kGlyph);
-    if (!glyph.isNull()) {
-        QPixmap tinted(glyph.size());
-        // Same rule as the capture toolbar: the ratio has to be set before
-        // painting, or a high-DPI glyph is drawn at its logical size into the
-        // top-left quarter of the canvas.
-        tinted.setDevicePixelRatio(glyph.devicePixelRatio());
-        tinted.fill(Qt::transparent);
-        QPainter tintPainter(&tinted);
-        tintPainter.drawPixmap(0, 0, glyph);
-        tintPainter.setCompositionMode(QPainter::CompositionMode_SourceIn);
-        tintPainter.fillRect(
-          QRect(QPoint(0, 0), tinted.size() / tinted.devicePixelRatio()),
-          glyphColor);
-        tintPainter.end();
-        painter.drawPixmap(QPointF((kSide - kGlyph) / 2.0,
-                                   (kSide - kGlyph) / 2.0),
-                           tinted);
-    }
+    painter.setBrush(Qt::NoBrush);
+    painter.setPen(UiTheme::toolInk(mainColor, glyphColor));
+    painter.translate((kSide - kGlyph) / 2., (kSide - kGlyph) / 2.);
+    painter.scale(kGlyph / 24., kGlyph / 24.);
+    CaptureToolButton::drawGlyph(painter, type);
     return out;
 }
 } // namespace
@@ -108,15 +93,11 @@ QListWidgetItem* ButtonListView::createRow(CaptureTool::Type type,
     CaptureTool* tool = factory.CreateTool(type);
 
     auto* item = new QListWidgetItem();
-    // Preview the real toolbar: filled with the main colour, glyph in the
-    // contrast colour. The old code asked the tool for a monochrome glyph
-    // picked from the list background, so every row stayed black and white.
-    item->setIcon(toolPreviewIcon(tool,
+    item->setIcon(toolPreviewIcon(type,
                                   ConfigHandler().uiColor(),
                                   ConfigHandler().contrastUiColor()));
     item->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable |
                    Qt::ItemIsUserCheckable);
-    item->setForeground(this->palette().color(QWidget::foregroundRole()));
     item->setText(tool->name());
     item->setToolTip(tool->description());
     item->setData(Qt::UserRole, static_cast<int>(type));
@@ -155,14 +136,11 @@ void ButtonListView::refreshIcons()
     m_hoverColor.setAlpha(34);
     viewport()->update();
     const QColor glyphColor = ConfigHandler().contrastUiColor();
-    ToolFactory factory;
     for (int i = 0; i < count(); ++i) {
         auto* row = item(i);
         const auto type = static_cast<CaptureTool::Type>(
           row->data(Qt::UserRole).toInt());
-        CaptureTool* tool = factory.CreateTool(type);
-        row->setIcon(toolPreviewIcon(tool, mainColor, glyphColor));
-        tool->deleteLater();
+        row->setIcon(toolPreviewIcon(type, mainColor, glyphColor));
     }
 }
 

@@ -10,6 +10,12 @@
 > 逐条"不能改成什么"、改动前检查清单、以及一条冒烟验证命令。
 > **违反任何一条都会复现已修复两次的白屏 bug。**
 
+## 阶段 05 发送反馈
+
+`AiDeliveryBar::bind` 按页面信号接收导航、附件、问题和提交结果。重绑先解除与旧页面的连接。只有已准备好的请求可进入添加附件状态。文字超时后只允许重填文字，导航会取消延时提交。应用在构造状态栏后调用 `applyTheme()`，实现位于 `aideliverystyle.cpp`。独立的 `tests/offline/delivery.cpp` 使用相同状态栏和内存页面替身，未加载用户主题或浏览器。
+
+`AiLog::failure` 使用固定的 `delivery.storage`、`delivery.navigation`、`delivery.load_timeout`、`delivery.attachment`、`delivery.prompt`、`delivery.submission`。诊断只保留阶段、计数、耗时等必要信息。不要把页面响应、输入内容、凭据或截图写入日志。历史日志不会随更新自动清除。
+
 ## 一、模块定位
 
 AIShot 只有**一种** AI 传输方式：**Web 模式**。截图通过 CDP 注入服务商官方
@@ -39,15 +45,15 @@ AIShot 只有**一种** AI 传输方式：**Web 模式**。截图通过 CDP 注�
 ## 三、整体数据流（截图 → AI 页面）
 
 ```
-用户按 Alt+S
+用户启动截图
   └─> Flameshot::gui() 创建 CaptureWidget
-        └─> 用户框选 + 点"AI 搜"按钮 (AISearchTool)
-              └─> CaptureWidget::aiSearchRequested(editedSelectionImage)
-                    └─> Flameshot 的 lambda
-                          └─> AiSession::submitScreenshot(image, getLastRegion())
-                                ├─ savePendingImage: RGB888 → JPEG 临时文件
-                                └─> sendToTarget(defaultTargetId = 最左标签)
-                                      └─> sendImageToProvider(id)
+        └─> 用户框选后单击 AI 主按钮，或在 QuickAskBar 确认问题
+              └─> CaptureWidget::aiSearchRequested(image, anchor, question)
+                    └─> Flameshot 转交本次提问
+                          └─> AiSession::submitScreenshot(image, anchor, question)
+                                ├─ resolveQuestion 解析文字、目标和发送方式
+                                └─> sendToTarget(本次指定站点或最左 AI 标签)
+                                      └─> sendImageToProvider(id) 保存 JPEG，准备状态条
                                             ├─ 已加载（常态）：activateWebProvider
                                             │     + 120ms 后 injectWebFileTo
                                             │     └─> 复用原页面，对话历史原样保留（CDP）
@@ -70,12 +76,13 @@ AIShot 只有**一种** AI 传输方式：**Web 模式**。截图通过 CDP 注�
 2. **WebView2Host 独立**：WebView2 的 COM 细节封装在 `webview2host.{h,cpp}` 内，
    上层只通过 `navigate / executeScript / injectFile / autoSend / insertPrompt`
    等高层方法交互，且非 Windows 平台有空实现兜底。
-3. **对话窗口不关心谁在驱动它**：它只发 `webNavigationCompleted` /
-   `webFileInjected` / `webProviderSwitched` / `pinToggled` 四个信号。
-   前三个由 `AiSession` 接，`pinToggled` 留在 `Flameshot`（它要关截图浮层）。
+3. **发送反馈**　`AiSession` 处理导航、附件结果、切站和手动重试图片。
+   各 AI 标签的 `AiDeliveryBar` 负责问题写入、重试文字和提交反馈。
+   `pinToggled` 仍由 `Flameshot` 处理。
 4. **配置走 ConfigHandler**：AI 相关键是 `General/defaultAiProvider`、
    `General/customAiProviders`（JSON 数组：`[{id,name,url}]`，由设置页增删）、
    `General/aiScreenshotPrompt`、`General/autoSendAiScreenshot`、
+   `General/aiQuickInput`（默认开启）和 `General/aiQuickCommands`（JSON 数组，未设置时提供五条默认指令，`[]` 表示用户已清空）、
    `General/preloadAiWeb`、`General/trimInactiveWebMemory`。
    站点描述/URL 校验与自定义 JSON 解析在 `src/ai/aiproviders.{h,cpp}`；
    设置页 `AiConfigWidget` 负责增删自定义网站并调用

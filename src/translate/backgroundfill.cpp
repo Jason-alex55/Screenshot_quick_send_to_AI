@@ -383,6 +383,110 @@ BoxBackground analyzeBoxBackground(const QImage& image,
     return result;
 }
 
+QImage repairTextPatch(const QImage& image, const QRect& patch,
+                       const BackgroundFill& fill, const QColor& ink)
+{
+    if (patch.isEmpty() || !image.rect().contains(patch) ||
+        image.format() != QImage::Format_RGB32 ||
+        qint64(patch.width()) * patch.height() > 512 * 1024) {
+        return {};
+    }
+    const int w = patch.width(), h = patch.height();
+    const QRgb bg = fill.solid.rgb(), fg = ink.rgb();
+    auto distance = [](QRgb a, QRgb b) {
+        return qMax(qAbs(qRed(a) - qRed(b)),
+                    qMax(qAbs(qGreen(a) - qGreen(b)), qAbs(qBlue(a) - qBlue(b))));
+    };
+    const int contrast = distance(fg, bg);
+    if (contrast < 24) {
+        return {};
+    }
+    auto sample = [&](int x, int y) {
+        return reinterpret_cast<const QRgb*>(
+          image.constScanLine(patch.y() + y))[patch.x() + x];
+    };
+    // A long, continuous rule at a box edge is not part of the glyphs.
+    QVector<bool> ruleX(w), ruleY(h);
+    bool rules = false;
+    for (int x = 0; x < w; ++x) {
+        if (x >= 3 && x < w - 3) continue;
+        int count = 0;
+        for (int y = 0; y < h; ++y)
+            count += distance(sample(x, y), bg) > 19;
+        if (h >= 9 && count >= h * 0.95) rules = ruleX[x] = true;
+    }
+    for (int y = 0; y < h; ++y) {
+        if (y >= 3 && y < h - 3) continue;
+        int count = 0;
+        for (int x = 0; x < w; ++x)
+            count += distance(sample(x, y), bg) > 19;
+        if (w >= 10 && count >= w * 0.96) rules = ruleY[y] = true;
+    }
+    if (!rules && (fill.kind == BackgroundFill::Kind::Gradient ||
+                   (!fill.complex && fill.spread < 3 && fill.maxDistance < 12)))
+        return {};
+    QImage output = image.copy(patch);
+    if (output.isNull()) return {};
+    // A pixel on the background-to-ink colour ramp can be an antialiased
+    // edge. Grow that mask one pixel, never across a border.
+    QVector<quint8> mask(w * h);
+    const int tolerance = qBound(12, contrast / 5, 42);
+    auto mix = [](QRgb a, QRgb b, qreal t) {
+        return qRgb(qRound(qRed(a) + (qRed(b) - qRed(a)) * t),
+                    qRound(qGreen(a) + (qGreen(b) - qGreen(a)) * t),
+                    qRound(qBlue(a) + (qBlue(b) - qBlue(a)) * t));
+    };
+    int marked = 0;
+    for (int y = 0; y < h; ++y) {
+        for (int x = 0; x < w; ++x) {
+            if (ruleX[x] || ruleY[y]) continue;
+            const QRgb p = sample(x, y);
+            const qreal t = qMin(1., distance(p, bg) / qreal(contrast));
+            if (t < 0.15 || distance(p, mix(bg, fg, t)) > tolerance) continue;
+            ++marked;
+            for (int yy = qMax(0, y - 1); yy <= qMin(h - 1, y + 1); ++yy)
+                for (int xx = qMax(0, x - 1); xx <= qMin(w - 1, x + 1); ++xx)
+                    if (!ruleX[xx] && !ruleY[yy]) mask[yy * w + xx] = 1;
+        }
+    }
+    if (!rules && (marked < 3 || marked > w * h * 0.7)) return {};
+    // Interpolate between clean samples on opposite sides of each stroke.
+    // Prefer the axis with the least colour discontinuity, then proximity.
+    const int radius = qBound(4, h / 2, 16);
+    for (int y = 0; y < h; ++y) {
+        auto* row = reinterpret_cast<QRgb*>(output.scanLine(y));
+        for (int x = 0; x < w; ++x) {
+            if (ruleX[x] || ruleY[y] || (marked >= 3 && !mask[y * w + x])) continue;
+            QRgb best = bg;
+            int score = 1000;
+            auto along = [&](int dx, int dy) {
+                auto offset = [&](int sign) {
+                    for (int k = 1; k <= radius; ++k) {
+                        const int xx = x + dx * sign * k, yy = y + dy * sign * k;
+                        if (xx < 0 || xx >= w || yy < 0 || yy >= h ||
+                            ruleX[xx] || ruleY[yy]) break;
+                        if (!mask[yy * w + xx]) return k;
+                    }
+                    return 0;
+                };
+                const int a = offset(-1), b = offset(1);
+                if (!a || !b) return;
+                const QRgb lo = sample(x - dx * a, y - dy * a);
+                const QRgb hi = sample(x + dx * b, y + dy * b);
+                const int cost = distance(lo, hi) + a + b;
+                if (cost < score) {
+                    score = cost;
+                    best = mix(lo, hi, qreal(a) / (a + b));
+                }
+            };
+            along(1, 0);
+            along(0, 1);
+            row[x] = best;
+        }
+    }
+    return output;
+}
+
 void paintBackground(QPainter* painter,
                      const QRectF& target,
                      const BackgroundFill& fill)

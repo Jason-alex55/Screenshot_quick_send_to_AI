@@ -79,6 +79,8 @@ target_sources(
           ocrengine.cpp
           textanalysis.h
           textanalysis.cpp
+          translationpolicy.h
+          translationpolicy.cpp
           mtengine.h
           mtengine.cpp
           modelruntime.h

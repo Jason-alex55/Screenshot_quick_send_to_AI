@@ -3,6 +3,9 @@
 
 #include "aiconversationwindow.h"
 
+#include "ai/aideliverybar.h"
+#include "utils/uitheme.h"
+#include "utils/selectionpill.h"
 #include "ai/ailogging.h"
 #include "ai/webview2host.h"
 #include "utils/confighandler.h"
@@ -14,6 +17,7 @@
 #include <windows.h>
 #endif
 
+#include <utility>
 #include <QAction>
 #include <QCloseEvent>
 #include <QDateTime>
@@ -36,15 +40,11 @@
 #include <QTabBar>
 #include <QTabWidget>
 #include <QTimer>
-#include <QJsonDocument>
-#include <QJsonObject>
-#include <QPointer>
 #include <QToolButton>
 #include <QUrl>
 #include <QVBoxLayout>
 #include <QWindow>
 
-#include <memory>
 
 namespace {
 constexpr auto kGeometryKey = "conversationWindow/geometry";
@@ -68,7 +68,7 @@ constexpr int kMinWindowHeight = 260;
 // card, which is where the soft shadow is painted. Without the margin there is
 // no room for a shadow outside the 1 px border.
 constexpr int kWindowMargin = 5;
-constexpr int kCornerRadius = 16;
+constexpr int kCornerRadius = 21;
 // Distance from the window edge to the square content box (left/right/bottom).
 // 21 px (kWindowMargin + kCornerRadius) looked too wide; 12 px keeps the box
 // clear of the rounded corners without eating the page.
@@ -78,25 +78,6 @@ constexpr int kContentInsetBottom = 14;
 // kWindowMargin tall. This many pixels of the bar's own top edge are handed
 // back to the border, which makes the top strip as easy to grab as the others.
 constexpr int kTopResizeBand = 4;
-constexpr QColor kCardBorder(0xD9, 0xD9, 0xD9);
-
-// Rounded pill that fills the toolbar row. The refresh button is added as a
-// trailing QLineEdit action, so it sits inside the same rounded outline.
-QString addressBarStyleSheet(const QPalette& pal)
-{
-    return QStringLiteral("QLineEdit {"
-                          " border: 1px solid %1;"
-                          " border-radius: 9px;"
-                          " padding-left: 10px;"
-                          " padding-right: 4px;"
-                          " background: %2;"
-                          "}"
-                          "QLineEdit:focus { border: 1px solid %3; }")
-      .arg(pal.color(QPalette::Mid).name(),
-           pal.color(QPalette::Base).name(),
-           pal.color(QPalette::Highlight).name());
-}
-
 // The window is frameless, so the title bar has to move it by hand. Children
 // (the buttons) get their own clicks; everything else starts a system move,
 // which keeps the snap/aero behaviour Windows gives a real title bar.
@@ -267,12 +248,25 @@ AiConversationWindow::AiConversationWindow(QWidget* parent)
 
     m_tabs = new QTabWidget(this);
     m_tabs->setMovable(true);
+    m_tabs->setElideMode(Qt::ElideNone);
+    m_tabs->setUsesScrollButtons(true);
+    UiTheme::instance().bindStyle(m_tabs, QStringLiteral(
+      "QTabWidget::pane{background:palette(base);border:none;border-radius:15px;}"
+      "QTabBar{background:transparent;}"
+      "QTabBar::tab{color:palette(text);padding:7px 11px;margin:0 3px 4px 0;"
+      "background:transparent;border:none;border-radius:15px;font-size:10pt;}"
+      "QTabBar::tab:hover:!selected{background:palette(alternate-base);}"
+      "QTabBar::tab:selected{font-weight:600;background:transparent;}"
+      "QTabBar QToolButton{background:palette(window);border:0;width:18px;}"
+      "QTabBar QToolButton:hover{background:palette(mid);}"));
     // Close buttons are enabled globally and then removed from every fixed tab
     // (DeepSeek / Doubao). Only user-opened browsing tabs keep theirs: the AI
     // pages must never be closable, their conversations are the product.
     m_tabs->setTabsClosable(true);
     m_tabBar = m_tabs->findChild<QTabBar*>();
     if (m_tabBar) {
+        auto* selection = new SelectionPill(m_tabs, SelectionPill::Role::Tab);
+        selection->track(m_tabBar);
         // A drag is the user choosing the new default: the leftmost provider
         // tab is always the send target, so persist the new order too (the
         // next launch registers that provider first).
@@ -293,6 +287,15 @@ AiConversationWindow::AiConversationWindow(QWidget* parent)
                                kWindowMargin);
     layout->setSpacing(0);
     layout->addWidget(buildTitleBar());
+    connect(&UiTheme::instance(), &UiTheme::changed, this, [this] {
+        // Refresh only the painted glyphs, leaving every native host in place.
+        const auto ink = UiTheme::instance().text;
+        m_minButton->setIcon(QIcon(windowGlyph(0, ink)));
+        m_closeButton->setIcon(QIcon(windowGlyph(3, ink)));
+        updatePinButton();
+        updateMaxButton();
+        update();
+    });
 
     // The content is inset kContentInset (left/right) and kContentInsetBottom
     // from the window edge (12/12/14 px, settled by the user 2026-11-15; 21 px
@@ -336,40 +339,39 @@ QWidget* AiConversationWindow::buildTitleBar()
     auto* bar = new TitleBar(this);
     bar->setObjectName(QStringLiteral("aiTitleBar"));
     bar->setAttribute(Qt::WA_StyledBackground, true);
-    bar->setFixedHeight(32);
+    bar->setFixedHeight(39);
     // Transparent on purpose: the window paints the rounded card behind it, and
     // an opaque rectangle here would square off the top corners.
     bar->setStyleSheet(
       QStringLiteral("QWidget#aiTitleBar { background: transparent; }"));
 
     auto* row = new QHBoxLayout(bar);
-    row->setContentsMargins(10, 0, 4, 0);
+    row->setContentsMargins(13, 0, 7, 0);
     row->setSpacing(2);
 
     m_titleLabel = new QLabel(tr("AIShot AI Chat"), bar);
-    m_titleLabel->setStyleSheet(
-      QStringLiteral("color: %1; background: transparent;")
-        .arg(pal.color(QPalette::WindowText).name()));
+    UiTheme::instance().bindStyle(m_titleLabel, QStringLiteral(
+      "color:palette(window-text);background:transparent;font-weight:600;font-size:11pt;padding-left:2px;"));
     row->addWidget(m_titleLabel);
     row->addStretch(1);
 
     const QString buttonStyle =
-      QStringLiteral("QToolButton { border: 0; border-radius: 5px;"
+      QStringLiteral("QToolButton { border: 0; border-radius: 14px;"
                      " background: transparent; }"
-                     "QToolButton:hover { background: %1; }"
-                     "QToolButton:pressed { background: %2; }")
-        .arg(pal.color(QPalette::Midlight).name(),
-             pal.color(QPalette::Mid).name());
+                     "QToolButton:checked { background: %TINT%; }"
+                     "QToolButton:hover { background: palette(base); }"
+                     "QToolButton:pressed { background: palette(mid); }"
+                     "QToolButton#closeButton:hover { background: rgba(221,62,75,95); }");
 
     auto makeButton = [&](const QPixmap& icon, const QString& tip) {
         auto* button = new QToolButton(bar);
         button->setIcon(QIcon(icon));
         button->setIconSize(QSize(16, 16));
-        button->setFixedSize(30, 24);
+        button->setFixedSize(28, 28);
         button->setToolTip(tip);
-        button->setCursor(Qt::ArrowCursor);
+        button->setCursor(Qt::PointingHandCursor);
         button->setFocusPolicy(Qt::NoFocus);
-        button->setStyleSheet(buttonStyle);
+        UiTheme::instance().bindStyle(button, buttonStyle);
         return button;
     };
 
@@ -411,7 +413,7 @@ void AiConversationWindow::updateMaxButton()
     if (m_maxButton == nullptr) {
         return;
     }
-    const QColor color = palette().color(QPalette::WindowText);
+    const QColor color = UiTheme::instance().text;
     m_maxButton->setIcon(QIcon(windowGlyph(m_maximized ? 2 : 1, color)));
     m_maxButton->setToolTip(m_maximized ? tr("Restore") : tr("Maximize"));
 }
@@ -451,7 +453,7 @@ void AiConversationWindow::updatePinButton()
         return;
     }
     const QColor color = m_pinned ? QColor(0x35, 0xc7, 0x59)
-                                  : palette().color(QPalette::WindowText);
+                                  : UiTheme::instance().text;
     QPixmap icon =
       tintedPixmap(PathInfo::whiteIconPath() + QStringLiteral("pin.svg"),
                    color,
@@ -626,8 +628,14 @@ void AiConversationWindow::registerWebProvider(const WebProvider& provider,
     tab->widget = new QWidget();
 
     auto* webLayout = new QVBoxLayout(tab->widget);
-    webLayout->setContentsMargins(4, 4, 4, 4);
+    webLayout->setContentsMargins(6, 6, 6, 6);
+    webLayout->setSpacing(5);
     webLayout->addWidget(buildWebToolbar(tab));
+    tab->delivery = new AiDeliveryBar(tab->widget);
+    tab->delivery->applyTheme();
+    webLayout->addWidget(tab->delivery);
+    connect(tab->delivery, &AiDeliveryBar::retryImage, this,
+            [this, id = provider.id] { emit retryImageRequested(id); });
     setAddressText(tab, provider.url);
 
     // addTab()/insertTab() may emit currentChanged; suppress it so
@@ -794,71 +802,18 @@ void AiConversationWindow::attachWebViewSignals(WebTab* tab)
                     openBrowserTab(url);
                 });
             });
-    connect(tab->webView, &WebView2Host::fileInjected, this,
-            [this, providerId, tab](const QString& resultJson) {
-                emit webFileInjected(providerId, resultJson);
-                // "Send it for me" mode: the page's own Send control is
-                // pressed once the image has settled. Failures do nothing -
-                // the screenshot is still sitting in the composer, which is
-                // exactly the old manual behaviour.
-                const QJsonObject result =
-                  QJsonDocument::fromJson(resultJson.toUtf8()).object();
-                if (result.contains(QStringLiteral("error"))) {
-                    return;
-                }
-                const QPointer<WebView2Host> host = tab->webView;
-                if (host.isNull()) {
-                    return;
-                }
-                // The question that travels with the screenshot. Typed a beat
-                // after the injection so the site has finished attaching the
-                // image and stopped re-rendering the composer. Wait for the
-                // prompt ladder to finish (typed or verified failed) before
-                // auto-send: a custom site can take a few fallback attempts.
-                const QString prompt = ConfigHandler().aiScreenshotPrompt();
-                if (prompt.isEmpty()) {
-                    if (ConfigHandler().autoSendAiScreenshot()) {
-                        QTimer::singleShot(700, host, [host]() {
-                            if (!host.isNull()) {
-                                host->autoSend();
-                            }
-                        });
-                    }
-                    return;
-                }
-                auto fired = std::make_shared<bool>(false);
-                auto sendOnce = [host, fired]() {
-                    if (*fired) {
-                        return;
-                    }
-                    *fired = true;
-                    if (host.isNull() || !ConfigHandler().autoSendAiScreenshot()) {
-                        return;
-                    }
-                    QTimer::singleShot(350, host, [host]() {
-                        if (!host.isNull()) {
-                            host->autoSend();
-                        }
-                    });
-                };
-                auto conn = std::make_shared<QMetaObject::Connection>();
-                *conn = connect(host,
-                                &WebView2Host::promptInserted,
-                                host,
-                                [conn, sendOnce](bool) {
-                                    QObject::disconnect(*conn);
-                                    sendOnce();
-                                });
-                QTimer::singleShot(3000, host, [conn, sendOnce]() {
-                    QObject::disconnect(*conn);
-                    sendOnce();
+    connect(tab->webView, &WebView2Host::navigationFailed, this, [this, tab] {
+        tab->loading = false;
+        updateTabIcon(tab);
+        updateSpinnerTimer();
+    });
+    if (tab->delivery) {
+        tab->delivery->bind(tab->webView);
+        connect(tab->webView, &WebView2Host::fileInjected, this,
+                [this, providerId](const QString& result) {
+                    emit webFileInjected(providerId, result);
                 });
-                QTimer::singleShot(250, host, [host, prompt]() {
-                    if (!host.isNull()) {
-                        host->insertPrompt(prompt);
-                    }
-                });
-            });
+    }
 }
 
 void AiConversationWindow::runScriptForDiagnostic(const QString& script)
@@ -880,9 +835,13 @@ QWidget* AiConversationWindow::buildWebToolbar(WebTab* tab)
     tab->address->setPlaceholderText(
       tr("Enter an address, or search with Bing"));
     tab->address->setClearButtonEnabled(false);
-    tab->address->setMinimumHeight(26);
+    tab->address->setMinimumHeight(32);
     tab->address->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-    tab->address->setStyleSheet(addressBarStyleSheet(palette()));
+    UiTheme::instance().bindStyle(tab->address, QStringLiteral(
+      "QLineEdit{background:palette(window);color:palette(dark);border:1px solid transparent;"
+      "border-radius:16px;padding:0 9px 0 13px;font-size:10pt;}"
+      "QLineEdit:hover{border-color:palette(mid);}"
+      "QLineEdit:focus{border-color:palette(highlight);color:palette(text);background:palette(base);}"));
 
     // The refresh button lives inside the rounded bar as a trailing action, so
     // the whole row reads as one control (Edge style). Its meaning is unchanged:
@@ -989,8 +948,7 @@ void AiConversationWindow::navigateFromAddressBar(WebTab* tab)
         target = QStringLiteral("https://www.bing.com/search?q=") +
                  QString::fromLatin1(QUrl::toPercentEncoding(text));
     }
-    AiLog::info(QStringLiteral("address bar: %1 -> %2")
-                  .arg(text.left(60), AiLog::safeUrl(target)));
+    AiLog::info(QStringLiteral("address bar: navigation requested"));
     // Always a new tab: the page the user was on (possibly a provider
     // conversation) must stay exactly as it was.
     openBrowserTab(target);
@@ -1391,11 +1349,27 @@ bool AiConversationWindow::isProviderLoaded(const QString& providerId) const
     return tab && tab->webView && tab->loaded;
 }
 
+void AiConversationWindow::clearDeliveries()
+{
+    for (auto* tab : std::as_const(m_webTabs)) {
+        tab->delivery->reset();
+    }
+}
+
+void AiConversationWindow::prepareDelivery(const QString& providerId,
+                                           const ai::Question& question,
+                                           bool fileReady)
+{
+    if (auto* tab = webTabForProvider(providerId)) {
+        tab->delivery->prepare(question, fileReady);
+    }
+}
+
 void AiConversationWindow::injectWebFileTo(const QString& providerId,
                                            const QString& filePath)
 {
     WebTab* tab = webTabForProvider(providerId);
-    if (tab && tab->webView) {
+    if (tab && tab->webView && tab->delivery && tab->delivery->beginAttachment()) {
         tab->webView->injectFile(filePath, tab->provider.custom);
     }
 }
@@ -1845,8 +1819,16 @@ void AiConversationWindow::paintEvent(QPaintEvent* event)
     }
 
     // Half-pixel inset so the 1 px border lands on exact device pixels.
-    painter.setPen(QPen(kCardBorder, 1.0));
-    painter.setBrush(cardColor);
+    const auto& theme = UiTheme::instance();
+    QLinearGradient surface(0, 0, 0, 136);
+    surface.setColorAt(0, UiTheme::blend(cardColor, theme.main, theme.dark ? .13 : .072));
+    surface.setColorAt(1, cardColor);
+    QLinearGradient rim(cardRect.topLeft(), cardRect.bottomLeft());
+    rim.setColorAt(0, QColor(255, 255, 255, theme.dark ? 100 : 225));
+    rim.setColorAt(.24, theme.border);
+    rim.setColorAt(1, theme.border);
+    painter.setPen(QPen(rim, 1));
+    painter.setBrush(surface);
     painter.drawRoundedRect(cardRect.adjusted(0.5, 0.5, -0.5, -0.5),
                             kCornerRadius,
                             kCornerRadius);

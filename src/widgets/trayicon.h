@@ -17,10 +17,6 @@ public:
     // underneath (see trayicon.cpp).
     void handleGlobalMouseDown();
 
-    // Rounds the tray menu's window corners: the menu stays a plain popup, so
-    // the corners are cut with a mask instead.
-    bool eventFilter(QObject* watched, QEvent* event) override;
-
 private:
     void initTrayIcon();
     void initMenu();

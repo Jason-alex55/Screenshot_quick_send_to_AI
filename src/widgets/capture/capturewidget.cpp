@@ -10,6 +10,8 @@
 // <http://www.gnu.org/licenses/old-licenses/library.txt>
 
 #include "capturewidget.h"
+#include "quickaskbar.h"
+#include "utils/uitheme.h"
 #include "ai/ailogging.h"
 #include "config/cacheutils.h"
 #include "config/generalconf.h"
@@ -43,8 +45,8 @@
 #include <QDateTime>
 #include <QFontMetrics>
 #include <QHash>
-#include <QLabel>
 #include <QMessageBox>
+#include <QMetaMethod>
 #include <QPaintEvent>
 #include <QCursor>
 #include <QPainter>
@@ -91,6 +93,16 @@ LRESULT CALLBACK escapeHookProc(int code, WPARAM wParam, LPARAM lParam)
         const auto* info = reinterpret_cast<const KBDLLHOOKSTRUCT*>(lParam);
         if (info && info->vkCode == VK_ESCAPE) {
             CaptureWidget* target = g_escapeTarget.data();
+            // Only the quick question's own popups consume Escape first.
+            auto* popup = QApplication::activePopupWidget();
+            if (!popup) {
+                popup = QApplication::activeModalWidget();
+            }
+            for (auto* owner = popup; owner; owner = owner->parentWidget()) {
+                if (qobject_cast<QuickAskBar*>(owner)) {
+                    return CallNextHookEx(g_escapeHook, code, wParam, lParam);
+                }
+            }
             // debug level: only written with AISHOT_AI_DEBUG=1, used by the
             // unattended hook test to prove the hook really fires.
             AiLog::debug(QStringLiteral(
@@ -172,7 +184,6 @@ CaptureWidget::CaptureWidget(const CaptureRequest& req,
     setAttribute(Qt::WA_QuitOnClose, false);
     m_opacity = m_config.contrastOpacity();
     m_uiColor = m_config.uiColor();
-    m_contrastUiColor = m_config.contrastUiColor();
     setMouseTracking(true);
     initContext(fullScreen, req);
 
@@ -357,42 +368,35 @@ CaptureWidget::CaptureWidget(const CaptureRequest& req,
 
     // In-place translation: the controller runs OCR + translation on worker
     // threads; this widget paints its overlay right on the selection.
-    m_translateToast = new QLabel(this);
-    m_translateToast->setObjectName(QStringLiteral("translateToast"));
-    m_translateToast->setAttribute(Qt::WA_TransparentForMouseEvents);
-    m_translateToast->setWordWrap(true);
-    m_translateToast->setMaximumWidth(640);
-    m_translateToast->hide();
-
+    m_activityDelay.setSingleShot(true);
+    m_noticeTimer.setSingleShot(true);
+    connect(&m_activityDelay, &QTimer::timeout, this, [this] {
+        m_activityStarted = true;
+        refreshActivity();
+    });
+    connect(&m_noticeTimer, &QTimer::timeout, this, [this] { refreshActivity(); });
     m_translate = new translate::InlineTranslator(this);
-    connect(m_translate,
-            &translate::InlineTranslator::statusChanged,
-            this,
-            [this](const QString& status) {
-                if (m_translateSelection.isEmpty()) {
-                    return;
-                }
-                int kind = 3;
-                switch (m_translate->state()) {
-                    case translate::InlineTranslator::State::Recognizing:
-                    case translate::InlineTranslator::State::Translating:
-                        kind = 0;
-                        break;
-                    case translate::InlineTranslator::State::Done:
-                        kind = m_translate->hasResult() ? 1 : 3;
-                        break;
-                    case translate::InlineTranslator::State::Failed:
-                        kind = 2;
-                        break;
-                    default:
-                        break;
-                }
-                showTranslateToast(status, kind);
-            });
-    connect(m_translate,
-            &translate::InlineTranslator::stateChanged,
-            this,
-            [this]() { update(); });
+    connect(m_translate, &translate::InlineTranslator::statusChanged, this, [this] {
+        using State = translate::InlineTranslator::State;
+        if (m_translateSelection.isEmpty()) {
+            return;
+        }
+        QString notice;
+        if (m_translate->state() == State::Failed) {
+            notice = m_translate->status();
+        } else if (m_translate->state() == State::Done && !m_translate->hasResult()) {
+            notice = m_translate->hasOcr() ? tr("没有需要翻译的文字") : tr("没有识别到文字");
+        }
+        refreshActivity(notice);
+    });
+    connect(&m_translationReveal, &QVariantAnimation::valueChanged, this,
+            [this] { update(m_translateTarget.toAlignedRect()); });
+    connect(m_translate, &translate::InlineTranslator::stateChanged, this, [this] {
+        m_translationReveal.stop();
+        if (m_translate->showTranslation() && m_translate->hasResult())
+            UiTheme::transition(m_translationReveal, 0., 1., 165);
+        update();
+    });
 
     // Plain OCR side panel: clicking the 文字识别 button recognises the
     // selection and shows the text in a read-only box on the right side so the
@@ -411,6 +415,7 @@ CaptureWidget::CaptureWidget(const CaptureRequest& req,
                     return; // stale answer or a request from the translator
                 }
                 m_ocrPanelRequest = 0;
+                refreshActivity();
                 const QRect anchor = m_selection != nullptr
                                        ? m_selection->geometry().normalized()
                                        : QRect();
@@ -422,10 +427,9 @@ CaptureWidget::CaptureWidget(const CaptureRequest& req,
                 }
                 const QString text = result.plainText();
                 if (text.trimmed().isEmpty()) {
-                    m_ocrPanel->showEmpty(anchor, result.ocrMs);
+                    m_ocrPanel->showEmpty(anchor);
                 } else {
-                    m_ocrPanel->showText(
-                      text, result.lines.size(), result.ocrMs, anchor);
+                    m_ocrPanel->showText(text, result.lines.size(), anchor);
                 }
                 AiLog::info(QStringLiteral("ocr-panel: %1 lines in %2 ms "
                                            "(prep %3 det %4 rec %5)")
@@ -506,7 +510,10 @@ CaptureWidget::CaptureWidget(const CaptureRequest& req,
 
     if (m_config.showHelp()) {
         initHelpMessage();
-        OverlayMessage::push(m_helpMessage);
+        // A supplied initial selection already has its toolbar and editor.
+        if (m_context.request.initialSelection().isNull()) {
+            OverlayMessage::push(m_helpMessage);
+        }
     }
 
     updateCursor();
@@ -612,7 +619,6 @@ void CaptureWidget::initButtons()
     // This will allow keyboard shortcuts for those buttons to work
     for (CaptureTool::Type t : allButtonTypes) {
         auto* b = new CaptureToolButton(t, this);
-        b->setColor(m_uiColor);
         b->hide();
         // must be enabled for SelectionWidget's eventFilter to work correctly
         b->setAttribute(Qt::WA_NoMousePropagation);
@@ -670,9 +676,30 @@ void CaptureWidget::initButtons()
         auto* button = buttonByType.value(t, nullptr);
         if (button != nullptr && !vectorButtons.contains(button)) {
             vectorButtons << button;
+            if (t == CaptureTool::TYPE_AISEARCH && m_context.fullscreen) {
+                m_quickAsk = new QuickAskBar(this, m_buttonHandler);
+                m_quickAsk->setBackdrop(m_context.origScreenshot);
+                connect(m_quickAsk, &QuickAskBar::ask, this, &CaptureWidget::askAi);
+                // Keep commands reachable when the bar is disabled or has
+                // no room beside a full-screen selection.
+                button->setToolTip(button->toolTip() + QLatin1Char('\n') +
+                                   tr("Right-click for quick commands"));
+                connect(button, &CaptureToolButton::pressedButtonRightClick, this,
+                        [this, button] { m_quickAsk->showCommands(button); });
+            }
         }
     }
-    m_buttonHandler->setButtons(vectorButtons);
+    m_buttonHandler->setButtons(vectorButtons, m_context.origScreenshot);
+}
+
+void CaptureWidget::askAi(const ai::Question& question)
+{
+    if (!m_selection || m_context.selection.isEmpty()) {
+        return;
+    }
+    const QRect local = m_selection->geometry();
+    const QRect anchor(mapToGlobal(local.topLeft()), local.size());
+    emit aiSearchRequested(editedSelectionImage(), anchor, question);
 }
 
 void CaptureWidget::handleButtonRightClick(CaptureToolButton* b)
@@ -794,47 +821,53 @@ QImage CaptureWidget::translatedSelectionImage() const
     return base;
 }
 
-void CaptureWidget::showTranslateToast(const QString& text, int kind)
+void CaptureWidget::refreshActivity(const QString& notice)
 {
-    if (m_translateToast == nullptr) {
+    m_noticeTimer.stop();
+    const bool busy = m_ocrPanelRequest || (m_translate && m_translate->isBusy());
+    if (!busy) {
+        m_activityDelay.stop();
+        m_activityStarted = false;
+        displayActivity(notice, false);
+        if (!notice.isEmpty()) {
+            m_noticeTimer.start(4200);
+        }
         return;
     }
-    if (text.isEmpty()) {
-        m_translateToast->hide();
+    // Avoid shifting controls for a cached result or a very short job.
+    if (!m_activityStarted) {
+        if (!m_activityDelay.isActive()) {
+            m_activityDelay.start(140);
+        }
         return;
     }
-    QColor foreground(232, 232, 236);
-    if (kind == 0) {
-        foreground = QColor(138, 196, 255);
-    } else if (kind == 1) {
-        foreground = QColor(158, 230, 164);
-    } else if (kind == 2) {
-        foreground = QColor(255, 142, 142);
+    if (m_ocrPanelRequest) {
+        displayActivity(tr("正在识别文字"), true);
+    } else if (m_translate->state() == translate::InlineTranslator::State::Recognizing) {
+        displayActivity(tr("正在识别待翻译的文字"), true);
+    } else {
+        displayActivity(tr("正在翻译 %1 段文字").arg(m_translate->itemCount()), true);
     }
-    m_translateToast->setStyleSheet(
-      QStringLiteral("QLabel#translateToast { background-color: rgba(22, 22, 26, 228); "
-                     "color: %1; border: 1px solid rgba(255, 255, 255, 28); "
-                     "border-radius: 6px; padding: 5px 10px; font-size: 12px; }")
-        .arg(foreground.name()));
-    m_translateToast->setMaximumWidth(
-      qMax(180, qMin(640, width() - 16)));
-    m_translateToast->setText(text);
-    m_translateToast->adjustSize();
-    const QRect sel = m_selection != nullptr ? m_selection->geometry().normalized() : rect();
-    QPoint pos(sel.left(), sel.bottom() + 8);
-    if (pos.y() + m_translateToast->height() > height() - 4) {
-        pos.setY(qMax(4, sel.top() - m_translateToast->height() - 8));
+}
+
+void CaptureWidget::displayActivity(const QString& text, bool busy)
+{
+    if (!m_buttonHandler->setActivity(text, busy) || !m_selection ||
+        !m_buttonHandler->isVisible() || m_context.selection.isEmpty()) {
+        return;
     }
-    pos.setX(qBound(4, pos.x(), qMax(4, width() - m_translateToast->width() - 4)));
-    m_translateToast->move(pos);
-    m_translateToast->show();
-    m_translateToast->raise();
+    const auto selection = m_selection->geometry();
+    m_buttonHandler->updatePosition(selection);
+    if (m_quickAsk) {
+        m_quickAsk->place(selection);
+    }
 }
 
 void CaptureWidget::resetOcrPanel()
 {
     m_ocrPanelRequest = 0;
     m_ocrPanelSelection = QRect();
+    refreshActivity();
     if (m_ocrPanel != nullptr) {
         m_ocrPanel->hide();
     }
@@ -849,22 +882,24 @@ void CaptureWidget::startOcrTextRecognition()
     if (m_ocrPanel == nullptr) {
         return;
     }
-    const QRect geom = m_selection->geometry().normalized();
-    if (m_ocrPanel->isVisible() && m_ocrPanelSelection == m_context.selection) {
+    m_autoTranslateTimer->stop();
+    if ((m_ocrPanelRequest || m_ocrPanel->isVisible()) &&
+        m_ocrPanelSelection == m_context.selection) {
         resetOcrPanel(); // clicking 文字识别 again closes the panel
         return;
     }
     m_ocrPanelSelection = m_context.selection;
-    // High-bit tag so these ids never collide with the InlineTranslator's own
-    // request counter in the same process (both filter ocrFinished by id).
-    m_ocrPanelRequest = (quint64(1) << 63) | (++m_ocrPanelCounter);
-    m_ocrPanel->showBusy(geom);
+    // OCR and translation share one request sequence across capture windows.
+    m_ocrPanelRequest = translate::TranslateService::nextRequestId();
+    m_ocrPanel->hide();
+    refreshActivity();
     const QImage source = m_context.selectedScreenshotArea().toImage();
     AiLog::info(QStringLiteral("ocr-panel: requested for %1x%2 image")
                   .arg(source.width())
                   .arg(source.height()));
     translate::TranslateService::instance()->requestOcr(m_ocrPanelRequest, source);
 }
+
 
 void CaptureWidget::resetInlineTranslation()
 {
@@ -876,9 +911,7 @@ void CaptureWidget::resetInlineTranslation()
     }
     m_translateSelection = QRect();
     m_translateTarget = QRectF();
-    if (m_translateToast != nullptr) {
-        m_translateToast->hide();
-    }
+    refreshActivity();
     update();
 }
 
@@ -891,9 +924,6 @@ void CaptureWidget::startInlineTranslation(const QString& directionId)
     }
     m_translateSelection = m_context.selection;
     m_translateTarget = QRectF(m_selection->geometry().normalized());
-    if (m_translateToast != nullptr) {
-        m_translateToast->hide();
-    }
     // Raw selection pixels (without any translation already drawn on top).
     const QImage source = m_context.selectedScreenshotArea().toImage();
     m_translate->start(source, directionId);
@@ -944,41 +974,42 @@ void CaptureWidget::closeReplacedOverlayAfterFirstPaint(CaptureWidget* previous)
 
 void CaptureWidget::hangSelectionOnRope()
 {
+    if (m_savingToRope) {
+        return;
+    }
     const QImage image = editedSelectionImage();
     if (image.isNull()) {
         OverlayMessage::push(tr("请先框选一个区域"));
         return;
     }
-    const QString id = RopeStore::instance().addImage(image);
-    if (id.isEmpty()) {
-        AiLog::warn(QStringLiteral("rope: could not save the capture"));
-        OverlayMessage::push(tr("截图保存失败"));
-        return;
-    }
-    // The up-arrow is an explicit "hang this one": if the rope was never
-    // switched on, the shot would be stored and the overlay closed with
-    // nothing appearing anywhere. Turn the rope on instead of swallowing it.
-    if (!RopeWindow::instance()->isEnabled()) {
-        ConfigHandler().setValue(QStringLiteral("ropeEnabled"), true);
-        RopeWindow::instance()->applySettings();
-    }
-    // Global rect of the selection: the flight lifts off exactly there, which
-    // is what makes it read as "this picture shrink-wraps onto the rope".
-    const QRect globalSelection(m_selection->geometry().topLeft() +
-                                  mapToGlobal(QPoint(0, 0)),
-                                m_selection->geometry().size());
-    AiLog::info(QStringLiteral("rope: hang button, image %1x%2")
-                  .arg(image.width())
-                  .arg(image.height()));
-
-    // captureCancelled() before close() is a hard rule (§2.3): the AI window
-    // learns the capture ended before the overlay goes away. It stays parked,
-    // because the picture was taken even though the overlay is closing.
-    emit captureCancelled();
-    close();
-    // After close(): the overlay would otherwise sit on top of the flight for
-    // the first frame or two.
-    RopeWindow::instance()->landNewShot(id, globalSelection);
+    const QRect globalSelection(
+      mapToGlobal(m_selection->geometry().topLeft()),
+      m_selection->geometry().size());
+    m_savingToRope = true;
+    // Preserve the selected pixels and allow repainting during the write.
+    // On failure the user can retry without taking a new screenshot.
+    setEnabled(false);
+    setCursor(Qt::BusyCursor);
+    QPointer<CaptureWidget> capture(this);
+    RopeStore::instance().addImageAsync(
+      image, [capture, image, globalSelection](const QString& id) {
+          if (!capture || !capture->isVisible() || capture->m_beingReplaced) {
+              return;
+          }
+          capture->m_savingToRope = false;
+          capture->setEnabled(true);
+          capture->updateCursor();
+          if (id.isEmpty()) {
+              AiLog::warn(QStringLiteral("rope: could not save the capture"));
+              OverlayMessage::push(tr("截图保存失败"));
+              return;
+          }
+          // Preserve the capture lifecycle: notify before closing and only
+          // start the flight once the overlay has left the screen.
+          emit capture->captureCancelled();
+          capture->close();
+          RopeWindow::instance()->landNewShot(id, globalSelection, image);
+      });
 }
 
 void CaptureWidget::startScrollCapture()
@@ -1203,7 +1234,7 @@ void CaptureWidget::uncheckActiveTool()
 {
     // uncheck active tool
     m_panel->setToolWidget(nullptr);
-    m_activeButton->setColor(m_uiColor);
+    m_activeButton->setToolActive(false);
     updateTool(activeButtonTool());
     m_activeButton = nullptr;
     releaseActiveTool();
@@ -1279,25 +1310,13 @@ void CaptureWidget::paintEvent(QPaintEvent* paintEvent)
     painter.drawPixmap(0, 0, m_context.screenshot);
     if (m_selection && m_xywhDisplay) {
         const QRect& selection = m_selection->geometry().normalized();
-        const qreal scale = m_context.screenshot.devicePixelRatio();
-        QRect xybox;
-        QFontMetrics fm = painter.fontMetrics();
-
-        QString xy =
-          QString("%1x%2+%3+%4")
-            .arg(QString::number(static_cast<int>(selection.width() * scale)),
-                 QString::number(static_cast<int>(selection.height() * scale)),
-                 QString::number(static_cast<int>(selection.left() * scale)),
-                 QString::number(static_cast<int>(selection.top() * scale)));
-
-        xybox = fm.boundingRect(xy);
-        // the small numbers here are just margins so the text doesn't
-        // smack right up to the box; they aren't critical and the box
-        // size itself is tied to the font metrics
-        xybox.adjust(0, 0, 10, 12);
-        // in anticipation of making the position adjustable
+        const QRect pixels = m_context.selection;
+        const QString xy = QStringLiteral("%1 × %2 px   ·   %3, %4")
+                             .arg(pixels.width()).arg(pixels.height())
+                             .arg(pixels.x()).arg(pixels.y());
+        const QFontMetrics fm = painter.fontMetrics();
+        const QSize xybox(fm.horizontalAdvance(xy) + 20, fm.height() + 10);
         int x0, y0;
-        // Move these to header
 
         switch (position) {
             case GeneralConf::xywh_top_left:
@@ -1323,18 +1342,28 @@ void CaptureWidget::paintEvent(QPaintEvent* paintEvent)
                   selection.top() + (selection.height() - xybox.height()) / 2;
         }
 
-        QColor uicolor = ConfigHandler().uiColor();
-        uicolor.setAlpha(200);
-        painter.fillRect(
-          x0, y0, xybox.width(), xybox.height(), QBrush(uicolor));
-        painter.setPen(ColorUtils::colorIsDark(uicolor) ? Qt::white
-                                                        : Qt::black);
-        painter.drawText(x0,
-                         y0,
-                         xybox.width(),
-                         xybox.height(),
-                         Qt::AlignVCenter | Qt::AlignHCenter,
-                         xy);
+        // Inset from the handles, and keep small, edge-aligned selections readable.
+        const QRect area = m_buttonHandler->screenArea(selection);
+        const auto inset = [](int value, int room) { return qMin(value, qMax(0, room)); };
+        if (position != GeneralConf::xywh_center) {
+            x0 += (x0 == selection.left() ? 1 : -1) *
+                  inset(9, selection.width() - xybox.width());
+            y0 += (y0 == selection.top() ? 1 : -1) *
+                  inset(9, selection.height() - xybox.height());
+        }
+        if (!area.isEmpty()) {
+            x0 = qBound(area.left(), x0, qMax(area.left(), area.right() - xybox.width() + 1));
+            y0 = qBound(area.top(), y0, qMax(area.top(), area.bottom() - xybox.height() + 1));
+        }
+        const QRect badge(QPoint(x0, y0), xybox);
+        painter.save();
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.setBrush(QColor(17, 17, 20, 200));
+        painter.setPen(QColor(255, 255, 255, 135));
+        painter.drawRoundedRect(badge, badge.height() / 2., badge.height() / 2.);
+        painter.setPen(Qt::white);
+        painter.drawText(badge, Qt::AlignCenter, xy);
+        painter.restore();
     }
 
     if (m_displayGrid) {
@@ -1374,10 +1403,11 @@ void CaptureWidget::paintEvent(QPaintEvent* paintEvent)
     if (m_translate != nullptr && m_translate->showTranslation() &&
         m_translate->hasResult() && !m_translateTarget.isEmpty() &&
         m_selection != nullptr && m_selection->isVisible()) {
-        if (m_translateToast != nullptr) {
-            m_translateToast->raise();
-        }
+        painter.save();
+        if (m_translationReveal.state() == QAbstractAnimation::Running)
+            painter.setOpacity(m_translationReveal.currentValue().toReal());
         m_translate->paintOverlay(&painter, m_translateTarget);
+        painter.restore();
     }
     // draw inactive region
     drawInactiveRegion(&painter);
@@ -1514,6 +1544,9 @@ void CaptureWidget::mousePressEvent(QMouseEvent* e)
     activateWindow();
     m_startMove = false;
     m_startMovePos = QPoint();
+    if (m_quickAsk && m_quickAsk->isVisible()) {
+        setFocus(Qt::MouseFocusReason);
+    }
     m_mousePressedPos = e->pos();
     m_activeToolOffsetToMouseOnStart = QPoint();
     if (m_colorPicker->isVisible()) {
@@ -1705,7 +1738,11 @@ void CaptureWidget::mouseReleaseEvent(QMouseEvent* e)
         }
     } else if (m_mouseIsClicked) {
         if (m_activeTool) {
-            // end draw/edit
+            // A stroke can end under the floating toolbar without another
+            // mouse move to bring it back.
+            if (m_buttonHandler->buttonsAreInside() && m_selection->isVisible()) {
+                m_buttonHandler->show();
+            }
             m_activeTool->drawEnd(m_context.mousePos);
             if (m_activeTool->isValid()) {
                 pushToolToStack();
@@ -2032,6 +2069,9 @@ void CaptureWidget::initSelection()
         m_context.selection = extendedRect(constrainedToCaptureArea);
 
         m_buttonHandler->hide();
+        if (m_quickAsk) {
+            m_quickAsk->hide();
+        }
         updateCursor();
         updateSizeIndicator();
         OverlayMessage::pop();
@@ -2061,8 +2101,16 @@ void CaptureWidget::initSelection()
             }
             if (!m_aiSelectionCommitted && !m_context.selection.isEmpty()) {
                 m_aiSelectionCommitted = true;
-                emit selectionCommitted(
-                  m_context.origScreenshot.copy(m_context.selection).toImage());
+                // A legacy listener may request the clean selection. Normal
+                // captures have no listener and need no speculative crop.
+                if (isSignalConnected(QMetaMethod::fromSignal(
+                      &CaptureWidget::selectionCommitted))) {
+                    const auto& original = m_context.origScreenshot;
+                    emit selectionCommitted(
+                      original.rect() == m_context.selection
+                        ? original.toImage()
+                        : original.copy(m_context.selection).toImage());
+                }
             }
             auto& req = m_context.request;
             if (req.tasks() & CaptureRequest::ACCEPT_ON_SELECT) {
@@ -2072,6 +2120,9 @@ void CaptureWidget::initSelection()
             }
             m_buttonHandler->updatePosition(m_selection->geometry());
             m_buttonHandler->show();
+            if (m_quickAsk) {
+                m_quickAsk->place(m_selection->geometry());
+            }
             if (m_autoTranslateTimer != nullptr && m_translate != nullptr &&
                 ConfigHandler().translateAutoAfterCapture() &&
                 !m_context.selection.isEmpty()) {
@@ -2079,9 +2130,15 @@ void CaptureWidget::initSelection()
             }
         } else {
             m_buttonHandler->hide();
+            if (m_quickAsk) {
+                m_quickAsk->hide();
+            }
         }
     });
     connect(m_selection, &SelectionWidget::visibilityChanged, this, [this]() {
+        if (m_quickAsk && !m_selection->isVisible()) {
+            m_quickAsk->hide();
+        }
         if (!m_selection->isVisible() && !m_helpMessage.isEmpty()) {
             OverlayMessage::push(m_helpMessage);
         }
@@ -2097,6 +2154,7 @@ void CaptureWidget::initSelection()
     m_selection->setVisible(!initialSelection.isNull());
     if (!initialSelection.isNull()) {
         m_context.selection = extendedRect(m_selection->geometry());
+        updateSizeIndicator();
         emit m_selection->geometrySettled();
     }
     // Launcher "delayed capture": the countdown runs from the moment the
@@ -2184,15 +2242,15 @@ void CaptureWidget::setState(CaptureToolButton* b)
     if (b->tool()->isSelectable()) {
         if (m_activeButton != b) {
             if (m_activeButton) {
-                m_activeButton->setColor(m_uiColor);
+                m_activeButton->setToolActive(false);
             }
             m_activeButton = b;
-            m_activeButton->setColor(m_contrastUiColor);
+            m_activeButton->setToolActive(true);
             m_panel->setActiveLayer(-1);
             m_panel->setToolWidget(b->tool()->configurationWidget());
         } else if (m_activeButton) {
             m_panel->clearToolWidget();
-            m_activeButton->setColor(m_uiColor);
+            m_activeButton->setToolActive(false);
             m_activeButton = nullptr;
         }
         m_context.toolSize = ConfigHandler().toolSize(activeButtonToolType());
@@ -2272,7 +2330,6 @@ void CaptureWidget::handleToolSignal(CaptureTool::Request r)
                 direction = QStringLiteral("auto");
             }
             if (m_translate->isBusy()) {
-                OverlayMessage::push(tr("正在识别/翻译文字，请稍候…"));
                 break;
             }
             const bool sameSelection = !m_translateSelection.isEmpty() &&
@@ -2284,11 +2341,6 @@ void CaptureWidget::handleToolSignal(CaptureTool::Request r)
                 m_translate->requestedDirection() == requested) {
                 const bool show = !m_translate->showTranslation();
                 m_translate->setShowTranslation(show);
-                if (show) {
-                    showTranslateToast(m_translate->status(), 1);
-                } else {
-                    showTranslateToast(tr("已切回原图（再点「翻译」显示译文）"), 3);
-                }
                 update();
                 break;
             }
@@ -2310,18 +2362,7 @@ void CaptureWidget::handleToolSignal(CaptureTool::Request r)
             // was selected. Do NOT close() here - a leftover overlay no longer
             // swallows the shortcut, because Flameshot::gui() replaces it with
             // a fresh capture on the next Alt+A (INVARIANTS §2.5).
-            {
-                // The window opens next to what was just selected, so the
-                // selection has to be handed over with the shot: m_selection
-                // lives in this overlay's coordinates, mapToGlobal() turns it
-                // into the global logical space the window manager uses.
-                QRect selected;
-                if (m_selection != nullptr) {
-                    const QRect local = m_selection->geometry();
-                    selected = QRect(mapToGlobal(local.topLeft()), local.size());
-                }
-                emit aiSearchRequested(editedSelectionImage(), selected);
-            }
+            askAi({});
             break;
         case CaptureTool::REQ_ADD_CHILD_WIDGET:
             if (!m_activeTool) {

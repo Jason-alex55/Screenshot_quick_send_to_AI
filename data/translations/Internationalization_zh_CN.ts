@@ -29,10 +29,16 @@
 </context>
 <context>
     <name>AiConfigWidget</name>
+    <message><source>Default prompt</source><translation>默认提示词</translation></message>
+    <message><source>What should AI do with the screenshot? Leave blank to send the image alone.</source><translation>希望 AI 怎么处理截图？留空时只发送图片。</translation></message>
     <message>
         <location filename="../../src/config/aiconfigwidget.cpp" line="+33"/>
-        <source>&lt;b&gt;AI service&lt;/b&gt; — every screenshot is sent to the service selected below. AIShot uses the official web pages, so you sign in once and the session is reused for the following captures.</source>
-        <translation>&lt;b&gt;AI 服务&lt;/b&gt; — 每张截图都会发送到下面选中的服务。AIShot 使用官方网页版，登录一次后，后续截图都会复用这个会话。</translation>
+        <source>Choose the default AI service. You can pick another service for a single question without changing this setting.</source>
+        <translation>选择默认 AI 站点。每次提问时，你也可以临时选择其他站点，默认设置保持不变。</translation>
+    </message>
+    <message>
+        <source>Show a question box after selecting a region</source>
+        <translation>框选截图后显示问题输入框</translation>
     </message>
     <message>
         <location line="+7"/>
@@ -444,6 +450,10 @@
 </context>
 <context>
     <name>CaptureWidget</name>
+    <message>
+        <source>Right-click for quick commands</source>
+        <translation>右键展开快捷指令</translation>
+    </message>
     <message>
         <location filename="../../src/widgets/capture/capturewidget.cpp" line="+600"/>
         <source>Mouse</source>
@@ -1176,14 +1186,12 @@ Please solve them manually in the configuration file.</source>
 不勾选（默认）：窗口留在原处，可以直接把 AI 页面截进去，Esc 取消时也不会关掉它。</translation>
     </message>
     <message>
-        <location line="+57"/>
-        <source>把截图挂到屏幕顶部的图绳上</source>
-        <translation>把截图挂到屏幕顶部的图绳上</translation>
+        <source>Hang screenshots and notes at the top of the screen</source>
+        <translation>在屏幕顶部挂截图和备忘录</translation>
     </message>
     <message>
-        <location line="+2"/>
-        <source>鼠标碰到屏幕顶部会垂下一条绳子。用截图工具栏上的 ↑ 按钮，或者把置顶的截图拖到屏幕顶部，就能挂上去。把卡片拖出可以复制到任意聊天窗口，双击复制，单击打开。</source>
-        <translation>鼠标碰到屏幕顶部会垂下一条绳子。用截图工具栏上的 ↑ 按钮，或者把置顶的截图拖到屏幕顶部，就能挂上去。把卡片拖出可以复制到任意聊天窗口，双击复制，单击打开。</translation>
+        <source>Move the pointer to the top edge. Click + to write a note, click a note to edit, double-click to copy, or right-click to delete. Hang a screenshot from the capture toolbar or drag a pinned image to the top.</source>
+        <translation>鼠标移到屏幕顶部，点「＋」新建备忘录。单击编辑，双击复制，右键删除。截图可用工具栏的「挂到图绳」，也可把置顶的截图拖到屏幕顶部。</translation>
     </message>
     <message>
         <location line="+132"/>
@@ -2076,11 +2084,81 @@ You may need to escape the &apos;#&apos; sign as in &apos;\#FFF&apos;</source>
     </message>
 </context>
 <context>
+    <name>RopeNoteEditor</name>
+    <message>
+        <source>Note</source>
+        <translation>备忘录</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>取消</translation>
+    </message>
+    <message>
+        <source>Done</source>
+        <translation>完成</translation>
+    </message>
+    <message>
+        <source>Write a note. The first line is the title.</source>
+        <translation>写点什么，首行会作为标题</translation>
+    </message>
+    <message>
+        <source>Saves automatically on this device</source>
+        <translation>自动保存到本机</translation>
+    </message>
+    <message>
+        <source>Editing…</source>
+        <translation>正在编辑…</translation>
+    </message>
+    <message>
+        <source>Empty notes are not saved</source>
+        <translation>空白备忘录不会保存</translation>
+    </message>
+    <message>
+        <source>Enter text or cancel to keep the original.</source>
+        <translation>请输入内容，或点「取消」保留原文</translation>
+    </message>
+    <message>
+        <source>Could not save. Draft kept here. Click Done to retry.</source>
+        <translation>保存失败，草稿仍在窗口中。点「完成」重试</translation>
+    </message>
+    <message>
+        <source>Saved on this device</source>
+        <translation>已保存到本机</translation>
+    </message>
+    <message>
+        <source>Could not undo the save. Click Cancel to retry.</source>
+        <translation>恢复原文失败，请再点「取消」重试</translation>
+    </message>
+</context>
+<context>
     <name>RopeWindow</name>
     <message>
-        <location filename="../../src/rope/ropewindow.cpp" line="+657"/>
-        <source>截图接受后，图片会自动挂在这条绳子上</source>
-        <translation>截图接受后，图片会自动挂在这条绳子上</translation>
+        <source>New note</source>
+        <translation>新建备忘录</translation>
+    </message>
+    <message>
+        <source>Note deleted    Undo</source>
+        <translation>已删除备忘录    撤销</translation>
+    </message>
+    <message>
+        <source>Cannot read notes. Check rope-notes.json.</source>
+        <translation>无法读取备忘录，请检查 rope-notes.json</translation>
+    </message>
+    <message>
+        <source>Could not delete this note.</source>
+        <translation>删除失败，备忘录仍在图绳上</translation>
+    </message>
+    <message>
+        <source>Could not restore this note. Try again.</source>
+        <translation>恢复失败，请重试</translation>
+    </message>
+    <message>
+        <source>Add a note with + or hang a screenshot here</source>
+        <translation>点「＋」新建备忘录，也可以把截图挂到这里</translation>
+    </message>
+    <message>
+        <source>Note copied</source>
+        <translation>已复制备忘录</translation>
     </message>
     <message>
         <location line="+156"/>
@@ -2910,6 +2988,11 @@ Custom key bindings will be lost.</source>
 </context>
 <context>
     <name>VisualsEditor</name>
+    <message><source>Theme</source><translation>界面模式</translation></message>
+    <message><source>Follow system</source><translation>跟随系统</translation></message>
+    <message><source>Light</source><translation>浅色</translation></message>
+    <message><source>Dark</source><translation>深色</translation></message>
+    <message><source>Appearance and language</source><translation>外观与语言</translation></message>
     <message>
         <location filename="../../src/config/visualseditor.cpp" line="+54"/>
         <source>Opacity of area outside selection:</source>
@@ -3163,6 +3246,276 @@ Custom key bindings will be lost.</source>
     <message>
         <source>Open the settings window</source>
         <translation>打开设置</translation>
+    </message>
+</context>
+<context>
+    <name>QuickCommands</name>
+    <message>
+        <source>Write a short, natural reply to this conversation.</source>
+        <translation>请根据对话内容，帮我写一条简短自然的回复。</translation>
+    </message>
+    <message>
+        <source>Draft a reply</source>
+        <translation>帮我回复</translation>
+    </message>
+    <message>
+        <source>Turn the data in this screenshot into a copyable table.</source>
+        <translation>请把截图中的数据整理成可复制的表格。</translation>
+    </message>
+    <message>
+        <source>Extract table</source>
+        <translation>提取表格</translation>
+    </message>
+    <message>
+        <source>Summarize this screenshot in three key points.</source>
+        <translation>请用三点概括这张截图的主要内容。</translation>
+    </message>
+    <message>
+        <source>Summarize</source>
+        <translation>提炼要点</translation>
+    </message>
+    <message>
+        <source>Find the cause of this error and suggest steps to fix it.</source>
+        <translation>请分析报错原因，并给出具体的解决步骤。</translation>
+    </message>
+    <message>
+        <source>Analyze error</source>
+        <translation>分析报错</translation>
+    </message>
+    <message>
+        <source>Explain the main content of this image.</source>
+        <translation>请解释这张图片的主要内容。</translation>
+    </message>
+    <message>
+        <source>Explain image</source>
+        <translation>解释图片</translation>
+    </message>
+</context>
+<context>
+    <name>PromptEditor</name>
+    <message><source>Clear</source><translation>清空</translation></message>
+    <message><source>Clear prompt</source><translation>清空提示词</translation></message>
+</context>
+<context>
+    <name>QuickCommandEditor</name>
+    <message><source>Describe how AI should respond to this screenshot.</source><translation>写下这条指令要 AI 完成的任务，例如提取表格并保留列名。</translation></message>
+    <message>
+        <source>Save</source>
+        <translation>保存</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>取消</translation>
+    </message>
+    <message>
+        <source>Remove %1?</source>
+        <translation>确定删除指令「%1」吗？</translation>
+    </message>
+    <message>
+        <source>Remove command</source>
+        <translation>删除指令</translation>
+    </message>
+    <message>
+        <source>Send mode</source>
+        <translation>发送方式</translation>
+    </message>
+    <message>
+        <source>Service</source>
+        <translation>目标站点</translation>
+    </message>
+    <message>
+        <source>Service removed. Choose another.</source>
+        <translation>原站点已删除，请重新选择</translation>
+    </message>
+    <message>
+        <source>Prompt</source>
+        <translation>提示词</translation>
+    </message>
+    <message>
+        <source>Name</source>
+        <translation>指令名称</translation>
+    </message>
+    <message>
+        <source>Edit command</source>
+        <translation>编辑指令</translation>
+    </message>
+    <message>
+        <source>Follow settings</source>
+        <translation>跟随设置</translation>
+    </message>
+    <message>
+        <source>Manual</source>
+        <translation>手动发送</translation>
+    </message>
+    <message>
+        <source>Automatic</source>
+        <translation>自动发送</translation>
+    </message>
+    <message>
+        <source>Service removed</source>
+        <translation>站点已删除</translation>
+    </message>
+    <message>
+        <source>Default service</source>
+        <translation>默认站点</translation>
+    </message>
+    <message>
+        <source>Move down</source>
+        <translation>下移</translation>
+    </message>
+    <message>
+        <source>Move up</source>
+        <translation>上移</translation>
+    </message>
+    <message>
+        <source>Remove</source>
+        <translation>删除</translation>
+    </message>
+    <message>
+        <source>Edit</source>
+        <translation>编辑</translation>
+    </message>
+    <message>
+        <source>New command</source>
+        <translation>新建指令</translation>
+    </message>
+    <message>
+        <source>Quick commands</source>
+        <translation>快捷指令</translation>
+    </message>
+</context>
+<context>
+    <name>QuickAskBar</name>
+    <message>
+        <source>Quick commands</source>
+        <translation>展开快捷指令</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation>关闭</translation>
+    </message>
+    <message>
+        <source>Manage commands</source>
+        <translation>管理快捷指令</translation>
+    </message>
+    <message>
+        <source>Manage commands…</source>
+        <translation>管理指令…</translation>
+    </message>
+    <message>
+        <source>Type a question…</source>
+        <translation>输入问题…</translation>
+    </message>
+    <message>
+        <source>Choose an available AI service.</source>
+        <translation>请选择可用的 AI 站点。</translation>
+    </message>
+    <message>
+        <source>Choose AI</source>
+        <translation>选择 AI</translation>
+    </message>
+    <message>
+        <source>Default AI</source>
+        <translation>默认 AI</translation>
+    </message>
+    <message>
+        <source>Ask with screenshot</source>
+        <translation>带图提问</translation>
+    </message>
+    <message>
+        <source>Service for this question only</source>
+        <translation>仅本次提问使用的站点</translation>
+    </message>
+    <message>
+        <source>Enter to ask, Shift+Enter for a new line</source>
+        <translation>Enter 提问，Shift+Enter 换行</translation>
+    </message>
+    <message>
+        <source>Ask about this screenshot…</source>
+        <translation>想问这张图什么？</translation>
+    </message>
+</context>
+<context>
+    <name>AiDeliveryBar</name>
+    <message>
+        <source>Could not save screenshot. Check disk space and permissions.</source>
+        <translation>截图保存失败，请检查磁盘空间和写入权限。</translation>
+    </message>
+    <message>
+        <source>Question not verified. Retry or paste it manually.</source>
+        <translation>未能确认问题已填入，请重试或手动粘贴。</translation>
+    </message>
+    <message>
+        <source>Submission uncertain. Check the web page before sending manually.</source>
+        <translation>提交结果未知，请先检查网页，避免重复发送。</translation>
+    </message>
+    <message>
+        <source>Submission triggered. Check the web page for confirmation.</source>
+        <translation>已触发提交，请在网页中确认结果。</translation>
+    </message>
+    <message>
+        <source>Ready. Send from the web page.</source>
+        <translation>截图已就绪，请在网页中发送。</translation>
+    </message>
+    <message>
+        <source>Preparing to submit…</source>
+        <translation>准备提交…</translation>
+    </message>
+    <message>
+        <source>Question not verified. Auto-send paused.</source>
+        <translation>未能确认问题已填入，已暂停自动发送。</translation>
+    </message>
+    <message>
+        <source>Waiting for the send button…</source>
+        <translation>正在等待网页允许发送…</translation>
+    </message>
+    <message>
+        <source>Page not ready. Sign in or refresh, then retry.</source>
+        <translation>网页未就绪，请登录或刷新后重试。</translation>
+    </message>
+    <message>
+        <source>Retry question</source>
+        <translation>重试填写</translation>
+    </message>
+    <message>
+        <source>Adding screenshot…</source>
+        <translation>正在添加截图…</translation>
+    </message>
+    <message>
+        <source>Waiting for the AI page…</source>
+        <translation>正在等待 AI 网页加载…</translation>
+    </message>
+    <message>
+        <source>Page changed. Check the image and question before sending.</source>
+        <translation>页面已切换，请核对截图和问题后再发送。</translation>
+    </message>
+    <message>
+        <source>Page unavailable. Refresh the page, then retry.</source>
+        <translation>网页加载失败，请刷新后重试。</translation>
+    </message>
+    <message>
+        <source>Image added. Inserting question…</source>
+        <translation>已添加截图，正在填写问题…</translation>
+    </message>
+    <message>
+        <source>Could not add image. Check your login and retry.</source>
+        <translation>截图添加失败，请检查登录状态后重试。</translation>
+    </message>
+    <message>
+        <source>Copied</source>
+        <translation>已复制</translation>
+    </message>
+    <message>
+        <source>Dismiss</source>
+        <translation>关闭提示</translation>
+    </message>
+    <message>
+        <source>Copy question</source>
+        <translation>复制问题</translation>
+    </message>
+    <message>
+        <source>Retry</source>
+        <translation>重试</translation>
     </message>
 </context>
 </TS>

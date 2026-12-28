@@ -273,6 +273,7 @@ void WebView2Host::createController()
                           } else {
                               COREWEBVIEW2_WEB_ERROR_STATUS status;
                               args->get_WebErrorStatus(&status);
+                              emit navigationFailed();
                               AiLog::warn(
                                 QStringLiteral("navigation FAILED, status=%1")
                                   .arg(static_cast<int>(status)));
@@ -746,7 +747,10 @@ QString buildFocusEditorScript(const QString& text)
                          QStringLiteral(
                            ";var el=__aishotPrepareEditor();"
                            "if(!el) return JSON.stringify({ok:false,reason:'no-editor'});"
-                           "return JSON.stringify({ok:true,kind:(el.isContentEditable?'contenteditable':el.tagName.toLowerCase())});"));
+                           "var t=el.value!=null?el.value:(el.innerText||el.textContent||'');"
+                           "function norm(s){return String(s||'').replace(/\\s+/g,' ').trim();}"
+                           "var found=norm(t).indexOf(norm(window.__aishotPromptText))>=0;"
+                           "return JSON.stringify({ok:true,alreadyPresent:found});"));
 }
 
 QString buildPromptExecScript(const QString& text)
@@ -886,11 +890,7 @@ const char* const kVerifyPromptScript = R"AISHOT(
   var t=(el.value!==undefined&&el.value!==null)?String(el.value):(el.innerText||el.textContent||'');
   function norm(s){return String(s||'').replace(/\s+/g,' ').trim();}
   var nt=norm(t), nn=norm(text);
-  var ok=false;
-  if(nn.length>0){
-    if(nt.indexOf(nn)>=0) ok=true;
-    else if(nn.length>18 && nt.indexOf(nn.slice(0,18))>=0) ok=true;
-  }
+  var ok=nn.length>0 && nt.indexOf(nn)>=0;
   return JSON.stringify({ok:ok,len:t.length});
 }catch(e){return JSON.stringify({ok:false,reason:String(e)});}})()
 )AISHOT";
@@ -908,6 +908,7 @@ void WebView2Host::injectFile(const QString& filePath, bool custom)
 {
     if (!m_webView) {
         AiLog::warn(QStringLiteral("injectFile: no webView (controller gone)"));
+        emit fileInjected(QStringLiteral("{\"error\":\"no webView\"}"));
         return;
     }
     if (!isAllowedInjectionTarget()) {
@@ -965,12 +966,11 @@ void WebView2Host::beginImageInjection(const QString& filePath, bool custom)
 
 void WebView2Host::advanceImageStep(quint64 run, const QString& reason)
 {
+    Q_UNUSED(reason)
     if (run != m_injectRun || m_injectFinished) {
         return;
     }
-    AiLog::info(QStringLiteral("injectFile: step %1 -> next (%2)")
-                  .arg(m_imageStep)
-                  .arg(reason));
+    AiLog::info(QStringLiteral("injectFile: advancing from step %1").arg(m_imageStep));
     ++m_imageStep;
     runImageStep(run);
 }
@@ -1000,8 +1000,7 @@ void WebView2Host::runImageStep(quint64 run)
                         return;
                     }
                     m_imageJsPicked = true;
-                    AiLog::info(QStringLiteral("injectFile: JS selected input (%1)")
-                                  .arg(obj.value(QStringLiteral("desc")).toString()));
+                    AiLog::info(QStringLiteral("injectFile: selected input"));
                     QTimer::singleShot(0, this, [this, run]() {
                         runImageStep(run);
                     });
@@ -1026,8 +1025,7 @@ void WebView2Host::runImageStep(quint64 run)
                                          QJsonObject{ { QStringLiteral("method"),
                                                         QStringLiteral("js-file-input") } }));
                 } else {
-                    AiLog::debug(QStringLiteral("injectFile: JS file input failed: %1")
-                                   .arg(raw));
+                    AiLog::debug(QStringLiteral("injectFile: file input failed"));
                     advanceImageStep(run, QStringLiteral("JS file input failed"));
                 }
             });
@@ -1163,8 +1161,7 @@ void WebView2Host::runImageStep(quint64 run)
                                    }
                                    return;
                                }
-                               AiLog::info(QStringLiteral("injectFile: clicked upload control (%1)")
-                                             .arg(obj.value(QStringLiteral("desc")).toString()));
+                               AiLog::info(QStringLiteral("injectFile: clicked upload control"));
                                QTimer::singleShot(1500, this, [this, run]() {
                                    if (run != m_injectRun || m_injectFinished ||
                                        !m_waitingForFileChooser ||
@@ -1283,8 +1280,7 @@ void WebView2Host::startCdpInputLookup(quint64 run, int retriesLeft)
                 return;
             }
             m_imageJsPicked = true;
-            AiLog::info(QStringLiteral("injectFile: JS selected input (%1)")
-                          .arg(obj.value(QStringLiteral("desc")).toString()));
+            AiLog::info(QStringLiteral("injectFile: selected input"));
             queryPickedInputNode(run, QString());
         });
         return;
@@ -1528,8 +1524,7 @@ void WebView2Host::sendSetFileInputFiles(const QString& paramsJson,
             if (ok) {
                 finishImageSuccess(run, via, raw.trimmed().isEmpty() ? QStringLiteral("{}") : raw);
             } else {
-                AiLog::warn(QStringLiteral("injectFile: %1 setFileInputFiles failed: %2")
-                              .arg(via, raw.left(200)));
+                AiLog::warn(QStringLiteral("injectFile: %1 setFileInputFiles failed").arg(via));
                 advanceImageStep(run, QStringLiteral("%1 setFileInputFiles failed").arg(via));
             }
             return S_OK;
@@ -1662,7 +1657,7 @@ void WebView2Host::finishImageFailure(quint64 run, const QString& reason)
     if (m_chooserIntercepting) {
         enableFileChooserInterception(false, run);
     }
-    AiLog::warn(QStringLiteral("injectFile: all methods failed (%1)").arg(reason));
+    AiLog::warn(QStringLiteral("injectFile: all methods failed"));
     emit fileInjected(compactJson(
       QJsonObject{ { QStringLiteral("error"),
                      QStringLiteral("inject failed: %1").arg(reason) } }));
@@ -1769,14 +1764,15 @@ void WebView2Host::clickPoint(int x, int y)
         };
         const QString json = QString::fromUtf8(
           QJsonDocument(params).toJson(QJsonDocument::Compact));
-        m_webView->CallDevToolsProtocolMethod(
+        return m_webView->CallDevToolsProtocolMethod(
           L"Input.dispatchMouseEvent", json.toStdWString().c_str(), nullptr);
     };
     send("mouseMoved", 0, 0);
-    send("mousePressed", 1, 1);
+    const HRESULT pressed = send("mousePressed", 1, 1);
+    const auto ticket = m_autoSendTicket;
     // Press and release in separate turns: frameworks that arm their click
     // handler on the release need the two events to be in different tasks.
-    QTimer::singleShot(50, this, [this, x, y]() {
+    QTimer::singleShot(50, this, [this, x, y, ticket, pressed]() {
         if (!m_webView) {
             return;
         }
@@ -1790,14 +1786,18 @@ void WebView2Host::clickPoint(int x, int y)
         };
         const QString json = QString::fromUtf8(
           QJsonDocument(params).toJson(QJsonDocument::Compact));
-        m_webView->CallDevToolsProtocolMethod(
+        const HRESULT released = m_webView->CallDevToolsProtocolMethod(
           L"Input.dispatchMouseEvent", json.toStdWString().c_str(), nullptr);
+        if (ticket == m_autoSendTicket) {
+            emit autoSendFinished(SUCCEEDED(pressed) && SUCCEEDED(released));
+        }
     });
 }
 
 void WebView2Host::insertPrompt(const QString& text)
 {
-    if (!m_webView || text.isEmpty()) {
+    if (text.isEmpty() || !isAllowedInjectionTarget()) {
+        emit promptInserted(false);
         return;
     }
     const quint64 ticket = ++m_promptTicket;
@@ -1824,6 +1824,16 @@ void WebView2Host::focusEditorForPrompt(const QString& text,
                      AiLog::debug(QStringLiteral(
                                     "insertPrompt: no editor before method %1")
                                     .arg(nextAttempt));
+                     // A login form or a slow page must not receive blind
+                     // keystrokes. Retry discovery within the existing budget.
+                     QTimer::singleShot(250, this, [this, text, ticket, nextAttempt] {
+                         focusEditorForPrompt(text, ticket, nextAttempt);
+                     });
+                     return;
+                 }
+                 if (obj.value(QStringLiteral("alreadyPresent")).toBool()) {
+                     finishPromptAttempt(text, true, QStringLiteral("already-present"));
+                     return;
                  }
                  runPromptAttempt(nextAttempt, text, ticket);
              });
@@ -1965,10 +1975,7 @@ void WebView2Host::verifyPromptAttempt(int attempt,
                                          QStringLiteral("all-methods-failed"));
                      return;
                  }
-                 AiLog::debug(QStringLiteral(
-                                "insertPrompt: method %1 not verified (%2), trying next")
-                                .arg(attempt)
-                                .arg(raw.left(120)));
+                 AiLog::debug(QStringLiteral("insertPrompt: method %1 not verified").arg(attempt));
                  QTimer::singleShot(60, this, [this, attempt, text, ticket]() {
                      runPromptAttempt(attempt + 1, text, ticket);
                  });
@@ -2021,9 +2028,16 @@ void WebView2Host::dispatchCtrlKey(char key, int virtualKey)
     QTimer::singleShot(40, this, [send]() { send(QStringLiteral("keyUp")); });
 }
 
+void WebView2Host::cancelComposition()
+{
+    ++m_promptTicket;
+    ++m_autoSendTicket;
+}
+
 void WebView2Host::autoSend()
 {
-    if (!m_webView) {
+    if (!isAllowedInjectionTarget()) {
+        emit autoSendFinished(false);
         return;
     }
     const quint64 ticket = ++m_autoSendTicket;
@@ -2036,14 +2050,17 @@ void WebView2Host::autoSend()
     // couple of seconds longer than the visible progress bar suggests.
     constexpr int kPolls = 24;
     auto step = std::make_shared<std::function<void(int)>>();
-    auto self = step;
-    *step = [this, ticket, self](int left) {
-        if (!m_webView || ticket != m_autoSendTicket) {
+    // Only pending callbacks keep the next poll alive.
+    std::weak_ptr<std::function<void(int)>> weak = step;
+    *step = [this, ticket, weak](int left) {
+        const auto self = weak.lock();
+        if (!self || !m_webView || ticket != m_autoSendTicket) {
             return;
         }
         if (left <= 0) {
             AiLog::warn(QStringLiteral(
               "autoSend: gave up, the send control never became ready"));
+            emit autoSendFinished(false);
             return;
         }
         evalJson(kSendProbeScript,
@@ -2086,8 +2103,11 @@ void WebView2Host::autoSend()
                          evalJson(
                            QString::fromLatin1(kFocusEditorScript),
                            [this, ticket](const QString& focusResult) {
-                               if (!m_webView || ticket != m_autoSendTicket ||
-                                   focusResult != QStringLiteral("focused")) {
+                               if (!m_webView || ticket != m_autoSendTicket) {
+                                   return;
+                               }
+                               if (focusResult != QStringLiteral("focused")) {
+                                   emit autoSendFinished(false);
                                    return;
                                }
                                const QJsonObject down = {
@@ -2104,7 +2124,7 @@ void WebView2Host::autoSend()
                                const QString json = QString::fromUtf8(
                                  QJsonDocument(down).toJson(
                                    QJsonDocument::Compact));
-                               m_webView->CallDevToolsProtocolMethod(
+                               const HRESULT pressed = m_webView->CallDevToolsProtocolMethod(
                                  L"Input.dispatchKeyEvent",
                                  json.toStdWString().c_str(),
                                  nullptr);
@@ -2112,7 +2132,7 @@ void WebView2Host::autoSend()
                                up[QStringLiteral("type")] =
                                  QStringLiteral("keyUp");
                                up.remove(QStringLiteral("text"));
-                               m_webView->CallDevToolsProtocolMethod(
+                               const HRESULT released = m_webView->CallDevToolsProtocolMethod(
                                  L"Input.dispatchKeyEvent",
                                  QString::fromUtf8(
                                    QJsonDocument(up).toJson(
@@ -2120,6 +2140,7 @@ void WebView2Host::autoSend()
                                    .toStdWString()
                                    .c_str(),
                                  nullptr);
+                               emit autoSendFinished(SUCCEEDED(pressed) && SUCCEEDED(released));
                            });
                          return;
                      }

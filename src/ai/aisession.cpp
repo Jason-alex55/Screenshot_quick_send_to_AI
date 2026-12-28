@@ -12,6 +12,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QSaveFile>
 #include <QStandardPaths>
 #include <QTimer>
 #include <QUuid>
@@ -71,6 +72,10 @@ void AiSession::init()
             &AiConversationWindow::webFileInjected,
             this,
             &AiSession::onFileInjected);
+    connect(m_window.get(),
+            &AiConversationWindow::retryImageRequested,
+            this,
+            &AiSession::sendImageToProvider);
 
     // Built-ins + custom sites from Settings; the resolved default is
     // registered first so it owns the leftmost tab. Tabs are never reordered
@@ -192,7 +197,8 @@ void AiSession::prepareForQuit()
     }
 }
 
-void AiSession::submitScreenshot(const QImage& image, const QRect& besideAnchor)
+void AiSession::submitScreenshot(const QImage& image, const QRect& besideAnchor,
+                                 const ai::Question& question)
 {
     AiLog::info(QStringLiteral("submitScreenshot: null=%1 anchor=(%2,%3 %4x%5)")
                   .arg(image.isNull())
@@ -203,15 +209,21 @@ void AiSession::submitScreenshot(const QImage& image, const QRect& besideAnchor)
     if (image.isNull() || !m_window) {
         return;
     }
-    if (!savePendingImage(image)) {
-        return;
-    }
+    // Keep the current shot even when the temporary directory is unavailable.
+    // Retrying must never pick up the previous shot.
+    m_pendingImage = image;
+    m_pendingFilePath.clear();
     // A *new* shot is the only thing that may move the window: it opens next
     // to the selection being sent. Re-sending the same shot to another
     // provider (the user clicking a tab) must not move anything.
     m_window->setBesideAnchor(besideAnchor);
-    const QString target = m_window->defaultTargetId();
-    AiLog::debug(QStringLiteral("submitScreenshot: default target=%1")
+    m_sentProviders.clear();
+    m_window->clearDeliveries();
+    m_question = ai::resolveQuestion(question);
+    const QString target = m_question.providerId.isEmpty()
+                             ? m_window->defaultTargetId()
+                             : m_question.providerId;
+    AiLog::debug(QStringLiteral("submitScreenshot: target=%1")
                    .arg(target));
     sendToTarget(target);
 }
@@ -233,21 +245,28 @@ void AiSession::presentDefaultProvider()
     m_window->openWebProvider(providerId);
 }
 
-bool AiSession::savePendingImage(const QImage& image)
+bool AiSession::savePendingImage()
 {
     // Web providers need a real file on disk for CDP DOM.setFileInputFiles.
     // The image also stays in memory so it can be re-sent when the user
     // switches tabs without re-capturing.
     m_pendingFilePath = tempFilePath();
-    QImage normalized = image.convertToFormat(QImage::Format_RGB888);
-    if (!normalized.save(m_pendingFilePath, "JPEG", 90)) {
-        qWarning() << "AIShot: failed to save temporary screenshot";
+    // The JPEG writer consumes standard RGB pixels directly. Keep the
+    // conversion for premultiplied alpha and less common input layouts.
+    const auto format = m_pendingImage.format();
+    const QImage normalized =
+      (format == QImage::Format_RGB32 || format == QImage::Format_ARGB32 ||
+       format == QImage::Format_RGB888)
+        ? m_pendingImage
+        : m_pendingImage.convertToFormat(QImage::Format_RGB888);
+    QSaveFile file(m_pendingFilePath);
+    if (!file.open(QIODevice::WriteOnly) || !normalized.save(&file, "JPEG", 90) ||
+        !file.commit()) {
+        AiLog::failure(AiLog::Failure::Storage);
         m_pendingFilePath.clear();
         return false;
     }
-    m_pendingImage = image;
     m_tempFiles.insert(m_pendingFilePath);
-    m_sentProviders.clear(); // new shot: reset which targets have received it
     AiLog::debug(QStringLiteral("temp screenshot saved: %1 bytes=%2")
                    .arg(QFileInfo(m_pendingFilePath).fileName())
                    .arg(QFileInfo(m_pendingFilePath).size()));
@@ -294,7 +313,10 @@ void AiSession::sendImageToProvider(const QString& providerId)
         if (m_pendingImage.isNull()) {
             return;
         }
-        if (!savePendingImage(m_pendingImage)) {
+        if (!savePendingImage()) {
+            m_window->activateWebProvider(providerId);
+            m_window->prepareDelivery(providerId, m_question, false);
+            m_window->showForRequest();
             return;
         }
     }
@@ -304,6 +326,7 @@ void AiSession::sendImageToProvider(const QString& providerId)
     // screenshot shows a blank page" symptom.
     m_window->showForRequest();
 
+    m_window->prepareDelivery(providerId, m_question, true);
     // Keep the current page alive. The whole point of web-mode chat is that
     // the user can continue a conversation across screenshots, so an
     // already-loaded provider must NEVER be re-navigated or rebuilt. Only the
@@ -317,7 +340,7 @@ void AiSession::sendImageToProvider(const QString& providerId)
         // and DOM commands sent into that window are dropped.
         const QString file = m_pendingFilePath;
         QTimer::singleShot(120, this, [this, providerId, file]() {
-            if (m_window) {
+            if (m_window && m_pendingFilePath == file) {
                 m_window->injectWebFileTo(providerId, file);
             }
         });
@@ -329,7 +352,10 @@ void AiSession::sendImageToProvider(const QString& providerId)
 
 void AiSession::onProviderLoaded(const QString& providerId, const QString& url)
 {
-    AiLog::info(QStringLiteral("inject via navigationCompleted: %1 %2")
+    if (!m_sentProviders.contains(providerId)) {
+        return;
+    }
+    AiLog::debug(QStringLiteral("navigation completed for target: %1 %2")
                   .arg(providerId, AiLog::safeUrl(url)));
     if (m_pendingFilePath.isEmpty() || !m_window) {
         return;
@@ -362,8 +388,9 @@ void AiSession::onFileInjected(const QString& providerId,
         QFile::remove(filePath);
         m_tempFiles.remove(filePath);
     });
-    AiLog::debug(QStringLiteral("file injection result (%1): %2")
-                   .arg(providerId, resultJson));
+    Q_UNUSED(providerId)
+    Q_UNUSED(resultJson)
+    AiLog::debug(QStringLiteral("attachment callback received"));
 }
 
 void AiSession::cleanupStaleTempFiles()

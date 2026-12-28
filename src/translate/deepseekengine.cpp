@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 AIShot Contributors
 
 #include "deepseekengine.h"
+#include "translationpolicy.h"
 
 #include "textanalysis.h"
 
@@ -164,18 +165,25 @@ DeepSeekResult translateWithDeepSeek(const QString& direction,
     ids.reserve(items.size());
     for (const auto& item : items) {
         ids.append(item.first);
-        input.insert(QString::number(item.first), item.second);
+        input.insert(QString::number(item.first), ProtectedText(item.second).masked());
     }
 
     const QString target = targetLanguagePrompt(direction);
     const QString systemPrompt =
       QStringLiteral("You are a professional translation engine. Translate every "
                      "string value of the JSON object from the user into %1. "
+                     "These are OCR paragraphs of one screenshot (likely %2), in "
+                     "numeric key order. Use nearby entries to resolve ambiguous "
+                     "terms consistently. Keep button labels short, headings concise "
+                     "and prose natural. Translate only the text of each entry. "
+                     "Never add examples, complete missing OCR text or move details "
+                     "between entries. Preserve each "
+                     "[[AISHOT_n]] placeholder exactly once in its own entry. "
                      "Keep the meaning, tone, numbers, punctuation and formatting; "
                      "do not add, remove, merge or split entries and do not explain. "
                      "Reply with a single JSON object only: the same keys as the "
                      "input object, each value replaced by its translation.")
-        .arg(target);
+        .arg(target, config.domain.isEmpty() ? translationDomain(items) : config.domain);
     const QByteArray userContent = QJsonDocument(input).toJson(QJsonDocument::Compact);
 
     QJsonArray messages;
@@ -274,6 +282,14 @@ DeepSeekResult translateWithDeepSeek(const QString& direction,
         result.error = parseMessage;
         result.translations.clear();
         return result;
+    }
+    // Invalid or missing placeholders are handled by the existing per-item
+    // fallback. Never paint a placeholder or a corrupted path on the image.
+    for (const auto& item : items) {
+        auto it = result.translations.find(item.first);
+        if (it == result.translations.end()) continue;
+        it.value() = ProtectedText(item.second).restore(it.value());
+        if (it.value().isEmpty()) result.translations.erase(it);
     }
     result.ok = true;
     return result;

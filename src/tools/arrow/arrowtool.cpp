@@ -4,7 +4,7 @@
 #include "arrowtool.h"
 #include "utils/confighandler.h"
 
-#include <QComboBox>
+#include "utils/uicombobox.h"
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QWidget>
@@ -207,7 +207,7 @@ QWidget* ArrowTool::configurationWidget()
     auto* widget = new QWidget();
     auto* layout = new QHBoxLayout(widget);
     auto* label = new QLabel(tr("Arrow style:"), widget);
-    auto* styleSelector = new QComboBox(widget);
+    auto* styleSelector = new UiComboBox(widget);
 
     styleSelector->addItem(tr("Default"));
     styleSelector->addItem(tr("Curved"));

@@ -31,6 +31,9 @@ class TranslateService : public QObject
     Q_OBJECT
 public:
     static TranslateService* instance();
+    // Signals are broadcast to all capture windows, including new windows
+    // opened while an earlier inference is still finishing.
+    static quint64 nextRequestId();
 
     // AISHOT_MODELS_DIR, then the config value, then <AppDataLocation>/models.
     QString modelsRoot() const;

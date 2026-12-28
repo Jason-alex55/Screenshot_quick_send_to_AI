@@ -5,8 +5,7 @@
 #include "./ui_capturelauncher.h"
 #include "core/flameshot.h"
 #include "core/qguiappcurrentscreen.h"
-#include "utils/colorutils.h"
-#include "utils/confighandler.h"
+#include "utils/uitheme.h"
 #include "utils/globalvalues.h"
 #include "utils/screenshotsaver.h"
 
@@ -20,48 +19,33 @@
 #include <QVBoxLayout>
 
 namespace {
-// The launcher follows the settings window: white card, rounded fields, chips
-// for the common delays and one filled primary button.
 QString launcherStyleSheet()
 {
-    ConfigHandler config;
-    const QColor main = config.uiColor();
-    const QColor contrast = config.contrastUiColor();
-    const QColor accent = (ColorUtils::colorIsDark(main) || main.lightness() < 205)
-                            ? main
-                            : contrast;
-    const QString onAccent =
-      ColorUtils::colorIsDark(accent) ? QStringLiteral("#ffffff")
-                                      : QStringLiteral("#14161a");
-    const QString onMain =
-      ColorUtils::colorIsDark(main) ? QStringLiteral("#ffffff")
-                                    : QStringLiteral("#1d2129");
-
-    QString sheet = QStringLiteral(R"(
-QDialog { background: #ffffff; }
-QLabel[role="title"] { font-size: 13pt; font-weight: 600; color: #16181d; }
-QLabel[role="sub"] { color: #8b929c; font-size: 9pt; }
-QLabel[role="section"] { color: #8b929c; font-size: 9pt; }
+    return QStringLiteral(R"(
+QDialog { background: palette(window); }
+QLabel[role="title"] { font-size: 16pt; font-weight: 600; color: palette(text); }
+QLabel[role="sub"] { color: palette(dark); font-size: 10pt; }
+QLabel[role="section"] { color: palette(dark); font-size: 10pt; }
 QComboBox, QSpinBox, QLineEdit {
-    background: #ffffff;
-    border: 1px solid #e3e5ea;
-    border-radius: 6px;
+    background: palette(base);
+    border: 1px solid transparent;
+    border-radius: 14px;
     padding: 4px 8px;
     min-height: 20px;
-    color: #1d2129;
+    color: palette(text);
     selection-background-color: %MAIN%;
 }
-QComboBox:focus, QSpinBox:focus, QLineEdit:focus { border-color: %ACCENT%; }
+QComboBox:focus, QSpinBox:focus, QLineEdit:focus { border-color: palette(highlight); }
 QComboBox::drop-down { border: 0; width: 18px; }
 QSpinBox::up-button, QSpinBox::down-button { width: 0; border: 0; }
 QToolButton[chip="true"] {
-    background: #ffffff;
-    border: 1px solid #e3e5ea;
+    background: palette(base);
+    border: 1px solid transparent;
     border-radius: 13px;
     padding: 3px 12px;
-    color: #4b525c;
+    color: palette(text);
 }
-QToolButton[chip="true"]:hover { border-color: #c9ced7; }
+QToolButton[chip="true"]:hover { background: %TINT%; }
 QToolButton[chip="true"]:checked {
     background: %MAIN%;
     border-color: %MAIN%;
@@ -69,23 +53,19 @@ QToolButton[chip="true"]:checked {
     font-weight: 600;
 }
 QPushButton#launchButton {
-    background: %ACCENT%;
-    color: %ON_ACCENT%;
+    background: palette(highlight);
+    color: palette(highlighted-text);
     border: 0;
-    border-radius: 8px;
+    min-height: 20px;
+    border-radius: 17px;
     padding: 9px 26px;
     font-weight: 600;
 }
-QPushButton#launchButton:hover { background: %ACCENT_HOVER%; }
-QPushButton#launchButton:disabled { background: #e6e8ee; color: #9aa1ab; }
-QLabel#countdownLabel { color: %ACCENT%; font-size: 26px; font-weight: 700; }
+QPushButton#launchButton:hover { background: %MAIN%; color: %ON_MAIN%; }
+QPushButton#launchButton:pressed { background: %TINT%; color: palette(text); }
+QPushButton#launchButton:disabled { background: palette(alternate-base); color: palette(dark); }
+QLabel#countdownLabel { color: palette(highlight); font-size: 26px; font-weight: 700; }
 )");
-    sheet.replace(QStringLiteral("%MAIN%"), main.name());
-    sheet.replace(QStringLiteral("%ON_MAIN%"), onMain);
-    sheet.replace(QStringLiteral("%ACCENT%"), accent.name());
-    sheet.replace(QStringLiteral("%ACCENT_HOVER%"), accent.lighter(112).name());
-    sheet.replace(QStringLiteral("%ON_ACCENT%"), onAccent);
-    return sheet;
 }
 
 // Small caps caption used for the row labels ("Area", "Delay", ...).
@@ -198,7 +178,7 @@ CaptureLauncher::CaptureLauncher(QDialog* parent)
     ui->gridLayout_3->addWidget(delayBox, 0, 1);
     updateDelayChips(ui->delayTime->value());
 
-    setStyleSheet(launcherStyleSheet());
+    UiTheme::instance().bindStyle(this, launcherStyleSheet());
 
     adjustSize();
     show();

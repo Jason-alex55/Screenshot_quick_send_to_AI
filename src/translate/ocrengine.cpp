@@ -494,8 +494,8 @@ OcrResult OcrEngine::recognize(const QImage& image, const OcrOptions& options)
         detClock.start();
         // Detection cost grows with the area fed to the detector. Captures are
         // handled in three bands:
-        //   * small regions (< 700 px long side) are enlarged up to 960 px so
-        //     the detector sees enough strokes;
+        //   * small regions share one scaling budget with prepareOcrImage.
+        //     Enlarging twice can split English lines into individual words;
         //   * normal window captures keep native resolution;
         //   * full-screen / high-DPI shots (long side > 1100 px) are scaled so
         //     the long side is about 1024 px. On the 1080p reference capture
@@ -507,7 +507,8 @@ OcrResult OcrEngine::recognize(const QImage& image, const OcrOptions& options)
         qreal detScale = 1.0;
         const int longer = qMax(W, H);
         if (longer > 0 && longer < 700) {
-            detScale = qMin<qreal>(2.0, 960.0 / longer);
+            const qreal remaining = options.upscaleSmallMax / prepared.scale;
+            detScale = qMax<qreal>(1.0, qMin(remaining, qreal(options.detMinSide) / longer));
         } else if (longer > 1100) {
             detScale = qreal(kLargeDetLongSide) / qreal(longer);
         }
@@ -564,6 +565,8 @@ OcrResult OcrEngine::recognize(const QImage& image, const OcrOptions& options)
         QElapsedTimer recClock;
         recClock.start();
         QVector<OcrLine> lines;
+        // Bound extra work to short, uncertain crops. No second detection pass.
+        int retries = boxes.size() > 8 ? 2 : 1;
         lines.reserve(boxes.size());
         for (const RawBox& raw : boxes) {
             const QRectF prepRect(raw.rect.x() * toPrepX,
@@ -578,6 +581,27 @@ OcrResult OcrEngine::recognize(const QImage& image, const OcrOptions& options)
             }
             const QImage crop = source.copy(cropRect);
             auto [text, confidence] = d->recognizeCrop(crop);
+            const bool small = prepRect.height() / prepared.scale < 17;
+            if (retries > 0 && options.enhance && crop.width() <= crop.height() * 12 &&
+                confidence < (small ? 0.78 : 0.60) && (small || confidence > 0.2)) {
+                --retries;
+                // Tighter rim, local contrast and a fresh sample from the
+                // original. This avoids sharpening an already enhanced crop.
+                const QRect region = QRectF(raw.rect.x() * toOrigX, raw.rect.y() * toOrigY,
+                                             raw.rect.width() * toOrigX, raw.rect.height() * toOrigY)
+                                       .toAlignedRect().intersected(image.rect());
+                if (region.height() >= 5 && region.width() >= 5) {
+                    OcrOptions retry = options;
+                    retry.upscaleSmallMax = small ? 2.5 : 1.;
+                    const auto alternative = prepareOcrImage(image.copy(region), retry);
+                    const auto [candidate, score] = d->recognizeCrop(alternative.image);
+                    if (!candidate.isEmpty() && candidate.size() * 2 >= text.size() &&
+                        score >= qMax(0.60, confidence + 0.06)) {
+                        text = candidate;
+                        confidence = score;
+                    }
+                }
+            }
             if (text.isEmpty() || confidence < options.minConfidence) {
                 continue;
             }

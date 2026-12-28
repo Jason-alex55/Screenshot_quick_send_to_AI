@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2017-2019 Alejandro Sirgo Rica & Contributors
 
 #include "selectionwidget.h"
+#include "utils/uitheme.h"
 #include "utils/globalvalues.h"
 #include "widgets/capture/capturetoolbutton.h"
 
@@ -9,6 +10,7 @@
 #include <QEvent>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QPainterPath>
 #include <QPropertyAnimation>
 #include <QTimer>
 #include <utility>
@@ -27,8 +29,8 @@ SelectionWidget::SelectionWidget(QColor c, QWidget* parent)
     parent->installEventFilter(this);
 
     m_animation = new QPropertyAnimation(this, "geometry", this);
-    m_animation->setEasingCurve(QEasingCurve::InOutQuad);
-    m_animation->setDuration(200);
+    m_animation->setEasingCurve(QEasingCurve::OutCubic);
+    m_animation->setDuration(UiTheme::animationsEnabled() ? 105 : 0);
     connect(m_animation, &QPropertyAnimation::finished, this, [this]() {
         emit geometrySettled();
     });
@@ -387,12 +389,46 @@ void SelectionWidget::paintEvent(QPaintEvent*)
     if (!p.isActive()) {
         return;
     }
-    p.setPen(m_color);
-    p.drawRect(rect() + QMargins(0, 0, -1, -1));
+    const auto outline = rect().adjusted(0, 0, -1, -1);
+    QColor edge = UiTheme::ink(m_color);
+    edge.setAlpha(152);
+    p.setPen(QPen(edge, 3));
+    p.drawRect(outline);
+    p.setPen(QPen(m_color, 1));
+    p.drawRect(outline);
     p.setRenderHint(QPainter::Antialiasing);
-    p.setBrush(m_color);
-    for (auto rectangle : handlerAreas()) {
-        p.drawEllipse(rectangle);
+    // Keep the original hit areas. Avoid overlapping handles on tiny crops.
+    if (outline.width() >= 58 && outline.height() >= 58) {
+        const QRectF box = QRectF(outline).adjusted(.5, .5, -.5, -.5);
+        QPainterPath handles;
+        for (const auto& corner : { box.topLeft(), box.topRight(), box.bottomLeft(), box.bottomRight() }) {
+            const qreal dx = corner.x() < box.center().x() ? 1 : -1;
+            const qreal dy = corner.y() < box.center().y() ? 1 : -1;
+            handles.moveTo(corner + QPointF(11 * dx, 0));
+            handles.lineTo(corner + QPointF(3 * dx, 0));
+            handles.quadTo(corner, corner + QPointF(0, 3 * dy));
+            handles.lineTo(corner + QPointF(0, 11 * dy));
+        }
+        for (const qreal x : { box.left(), box.right() }) {
+            handles.moveTo(x, box.center().y() - 7);
+            handles.lineTo(x, box.center().y() + 7);
+        }
+        for (const qreal y : { box.top(), box.bottom() }) {
+            handles.moveTo(box.center().x() - 7, y);
+            handles.lineTo(box.center().x() + 7, y);
+        }
+        p.setPen(QPen(QColor(0, 0, 0, 78), 5.5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        p.drawPath(handles);
+        p.setPen(QPen(Qt::white, 3.5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        p.drawPath(handles);
+        return;
+    }
+    p.setBrush(Qt::white);
+    for (const auto& handle : handlerAreas()) {
+        p.setPen(QPen(QColor(14, 20, 32, 145), 1));
+        p.drawEllipse(QRectF(handle).adjusted(-0.6, -0.6, 0.6, 0.6));
+        p.setPen(QPen(m_color, 1.6));
+        p.drawEllipse(QRectF(handle).adjusted(0.6, 0.6, -0.6, -0.6));
     }
 }
 

@@ -2,9 +2,11 @@
 // SPDX-FileCopyrightText: 2026 AIShot Contributors
 
 #include "ropewindow.h"
+#include "utils/uitheme.h"
 
 #include "ai/ailogging.h"
 #include "ropeflight.h"
+#include "ropenoteeditor.h"
 #include "ropestore.h"
 #include "utils/confighandler.h"
 
@@ -16,10 +18,12 @@
 #include <QFontMetrics>
 #include <QGuiApplication>
 #include <QImage>
+#include <QLabel>
 #include <QMimeData>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
+#include <QPushButton>
 #include <QScreen>
 #include <QTimer>
 #include <QUrl>
@@ -27,6 +31,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 #if defined(Q_OS_WIN)
 // windows.h defines min/max as macros, which breaks every std::min below.
@@ -42,9 +47,8 @@ constexpr qreal kSagBase = 18.0;   // sag with an empty rope
 constexpr qreal kSagPerCard = 1.2; // extra sag per card, capped at 7 cards
 constexpr qreal kSagCardCap = 7.0;
 constexpr int kCardGap = 172;      // spacing between card centres
-constexpr int kThumbMaxW = 142;
-constexpr int kThumbMaxH = 98;
-constexpr int kCardPadding = 7;    // white print border
+constexpr int kNoteSlot = 64;      // add button at the end of the row
+constexpr int kCardPadding = 8;    // white print border
 constexpr int kEdgeInset = 24;     // free space at both ends of the line
 constexpr int kCardTopOffset = 12; // card top below the line
 constexpr int kClipWidth = 16;
@@ -80,6 +84,11 @@ void springStep(qreal& pos,
                 qreal zeta,
                 qreal dt)
 {
+    if (dt <= 0.0) {
+        pos = target;
+        vel = 0.0;
+        return;
+    }
     const qreal accel =
       (target - pos) * omega * omega - 2.0 * zeta * omega * vel;
     vel += accel * dt;
@@ -116,6 +125,8 @@ RopeWindow::RopeWindow(QWidget* parent)
     setMouseTracking(true);
     setCursor(Qt::ArrowCursor);
 
+    connect(&UiTheme::instance(), &UiTheme::changed, this, [this] { update(); });
+    initNoteControls();
     m_frameTimer = new QTimer(this);
     m_frameTimer->setTimerType(Qt::PreciseTimer);
     m_frameTimer->setInterval(kFrameMs);
@@ -138,16 +149,18 @@ RopeWindow::RopeWindow(QWidget* parent)
 
     m_clickTimer = new QTimer(this);
     m_clickTimer->setSingleShot(true);
-    m_clickTimer->setInterval(kDoubleClickGraceMs);
+    m_clickTimer->setTimerType(Qt::PreciseTimer);
     connect(m_clickTimer, &QTimer::timeout, this, [this]() {
         if (m_pendingClickId.isEmpty()) {
             return;
         }
         const QString id = m_pendingClickId;
         m_pendingClickId.clear();
-        // The enlarged view is the capture overlay itself, so the user gets
-        // their own toolbar instead of a second set of buttons.
-        emit shotActivated(id);
+        if (RopeStore::instance().findNote(id)) {
+            editNote(id);
+        } else if (RopeStore::instance().find(id)) {
+            emit shotActivated(id);
+        }
     });
 
     RopeStore::instance().addListener([this]() { refresh(); });
@@ -160,6 +173,11 @@ bool RopeWindow::applySettings()
       config.value(QStringLiteral("ropeEnabled")).toBool();
     m_enabled = enabled;
     if (!enabled) {
+        m_clickTimer->stop();
+        m_pendingClickId.clear();
+        if (m_editor) {
+            m_editor->finish();
+        }
         m_cards.clear();
         m_revealed = false;
         m_slide = 1.0;
@@ -269,6 +287,7 @@ void RopeWindow::refresh()
           8;
         card.hitRect = cardRect(i).adjusted(-margin, -margin, margin, margin);
     }
+    positionNoteControls();
     if (m_revealed) {
         startAnimation();
         update();
@@ -277,45 +296,50 @@ void RopeWindow::refresh()
 
 void RopeWindow::rebuildCards()
 {
-    const QList<RopeShot>& shots = RopeStore::instance().shots();
+    const auto& store = RopeStore::instance();
     QHash<QString, Card> existing;
     for (const Card& card : m_cards) {
         existing.insert(card.id, card);
     }
 
     QList<Card> rebuilt;
-    rebuilt.reserve(shots.size());
-    for (const RopeShot& shot : shots) {
-        Card card;
-        const auto it = existing.constFind(shot.id);
-        if (it != existing.constEnd()) {
-            card = it.value();
-        } else {
-            card.id = shot.id;
-            card.tilt = shot.tilt;
+    rebuilt.reserve(store.shots().size() + store.notes().size());
+    auto cardFor = [&existing](const auto& entry) {
+        Card card = existing.value(entry.id);
+        if (card.id.isEmpty()) {
+            card.id = entry.id;
             card.opacity = 0.0;
             card.drop = -36.0;
             card.swingVel = 2.5;
         }
-        card.tilt = shot.tilt;
-        card.thumb = RopeStore::instance().thumbnail(shot, kThumbMaxW, kThumbMaxH);
-        if (card.thumb.isNull()) {
-            continue;
+        card.created = entry.created;
+        card.tilt = entry.tilt;
+        return card;
+    };
+    const auto bounds = RopeStore::thumbnailBounds();
+    for (const auto& shot : store.shots()) {
+        Card card = cardFor(shot);
+        card.thumb = store.thumbnail(shot, bounds.width(), bounds.height());
+        if (!card.thumb.isNull()) {
+            card.body = QRect(0, 0, card.thumb.width() + kCardPadding * 2,
+                              card.thumb.height() + kCardPadding * 2);
+            rebuilt.append(card);
         }
-        card.body = QRect(0,
-                          0,
-                          card.thumb.width() + kCardPadding * 2,
-                          card.thumb.height() + kCardPadding * 2);
+    }
+    for (const auto& note : store.notes()) {
+        Card card = cardFor(note);
+        prepareNote(card, note);
         rebuilt.append(card);
     }
-    m_cards = rebuilt;
+    std::stable_sort(rebuilt.begin(), rebuilt.end(), [](const Card& a, const Card& b) {
+        return a.created < b.created;
+    });
+    m_cards = std::move(rebuilt);
     m_hoverIndex = -1;
     m_pressedIndex = -1;
-    m_pendingClickId.clear();
-    // Indices are positions in the old list: whatever card was showing its
-    // delete button is either gone or has a new index now.
-    m_menuIndex = -1;
-    m_deleteHovered = false;
+    // A note autosave can rebuild the row while a single click is pending.
+    // Its stable ID is still valid. Old indices must be discarded.
+    clearDeleteButton();
 }
 
 void RopeWindow::layoutCards(bool immediately)
@@ -326,7 +350,7 @@ void RopeWindow::layoutCards(bool immediately)
         return;
     }
     const qreal viewWidth = width() - kEdgeInset * 2.0;
-    const qreal contentWidth = count * kCardGap;
+    const qreal contentWidth = count * kCardGap + kNoteSlot;
     const qreal start = contentWidth <= viewWidth
                           ? kEdgeInset + (viewWidth - contentWidth) / 2.0
                           : kEdgeInset;
@@ -339,8 +363,22 @@ void RopeWindow::layoutCards(bool immediately)
             card.placed = true;
         }
     }
-    const qreal maxScroll = std::max<qreal>(0.0, contentWidth - viewWidth);
-    m_scrollTarget = std::clamp(m_scrollTarget, 0.0, maxScroll);
+    m_scrollTarget = std::clamp(m_scrollTarget, 0.0, maxScroll());
+}
+
+qreal RopeWindow::maxScroll() const
+{
+    const qreal content = m_cards.size() * qreal(kCardGap) + kNoteSlot;
+    return std::max<qreal>(0, content - (width() - 2 * kEdgeInset));
+}
+
+void RopeWindow::positionNoteControls()
+{
+    const qreal center = m_cards.isEmpty()
+      ? width() / 2.
+      : m_cards.last().x - m_scroll + (kCardGap + kNoteSlot) / 2.;
+    m_addNote->move(qRound(center - m_addNote->width() / 2.),
+                    qRound(ropeYAt(center)) + kCardTopOffset);
 }
 
 qreal RopeWindow::currentSag() const
@@ -380,10 +418,7 @@ void RopeWindow::reveal(bool shown, bool pin, int peekMs)
     if (shown) {
         // A fresh reveal re-centres the row: the newest card must be visible.
         layoutCards(false);
-        m_scrollTarget = std::max<qreal>(
-          0.0,
-          m_cards.size() * static_cast<qreal>(kCardGap) -
-            (width() - kEdgeInset * 2.0));
+        m_scrollTarget = maxScroll();
     }
     applyClickThrough(!shown);
     startAnimation();
@@ -422,6 +457,7 @@ bool RopeWindow::acceptsDrop(const QPoint& globalPos)
 
 void RopeWindow::landNewShot(const QString& id,
                              const QRect& fromRect,
+                             const QImage& source,
                              QWidget* hideWhenStarting)
 {
     if (!m_enabled) {
@@ -436,18 +472,19 @@ void RopeWindow::landNewShot(const QString& id,
         // Fly the picture from where it was captured into the card it becomes.
         // The target is computed for the fully revealed strip: the window is
         // still sliding down at this instant, so geometry() is not final yet.
-        if (!fromRect.isEmpty() && m_screen != nullptr) {
+        const bool animate = UiTheme::animationsEnabled();
+        if (!animate && hideWhenStarting) {
+            hideWhenStarting->hide();
+        }
+        if (!fromRect.isEmpty() && m_screen != nullptr && animate) {
             const QRect area = m_screen->geometry();
             const QRect local = cardRect(i);
             const QRect target(area.left() + local.x(),
                                area.top() + local.y(),
                                local.width(),
                                local.height());
-            const RopeShot* shot = RopeStore::instance().find(id);
-            if (shot != nullptr) {
-                RopeFlight::instance()->start(
-                  QImage(shot->path), fromRect, target, card.tilt, hideWhenStarting);
-            }
+            RopeFlight::instance()->start(
+              source, fromRect, target, card.tilt, hideWhenStarting);
         }
         card.drop = 0.0;
         card.dropVel = 0.0;
@@ -503,10 +540,13 @@ void RopeWindow::stepAnimation(qreal dt)
         const qreal scaleTarget =
           (m_pressedIndex == i) ? 0.96 : (m_hoverIndex == i ? 1.035 : 1.0);
         springStep(card.scale, card.scaleVel, scaleTarget, 20.0, 0.9, dt);
-        if (card.opacity < 1.0) {
+        if (dt <= 0.0) {
+            card.opacity = 1.0;
+        } else if (card.opacity < 1.0) {
             card.opacity = std::min<qreal>(1.0, card.opacity + dt / 0.16);
         }
     }
+    positionNoteControls();
     // Hit rects depend on the animation state, so refresh them after stepping.
     for (int i = 0; i < m_cards.size(); ++i) {
         Card& card = m_cards[i];
@@ -523,8 +563,12 @@ void RopeWindow::stopAnimationIfIdle()
     bool busy = !springSettled(m_slide, m_slideVel, m_slideTarget) ||
                 !springSettled(m_ropeSag, m_sagVel, currentSag()) ||
                 !springSettled(m_scroll, m_scrollVel, m_scrollTarget);
-    for (const Card& card : m_cards) {
-        if (!springSettled(card.x, card.xVel, card.xTarget) ||
+    for (int i = 0; i < m_cards.size(); ++i) {
+        const auto& card = m_cards.at(i);
+        const qreal scaleTarget = m_pressedIndex == i ? 0.96 : (m_hoverIndex == i ? 1.035 : 1.0);
+        if (std::abs(card.scale - scaleTarget) > 0.001 ||
+            std::abs(card.scaleVel) > 0.015 ||
+            !springSettled(card.x, card.xVel, card.xTarget) ||
             !springSettled(card.drop, card.dropVel, 0.0) ||
             !springSettled(card.swing, card.swingVel, 0.0) ||
             card.opacity < 1.0) {
@@ -539,6 +583,12 @@ void RopeWindow::stopAnimationIfIdle()
 
 void RopeWindow::startAnimation()
 {
+    if (!UiTheme::animationsEnabled()) {
+        m_frameTimer->stop();
+        stepAnimation(0);
+        update();
+        return;
+    }
     if (!m_frameTimer->isActive()) {
         m_clock.restart();
         m_frameTimer->start();
@@ -582,7 +632,8 @@ void RopeWindow::tick()
         inside = geometry().contains(cursor);
     }
 
-    if (inside || m_pinned || nowMs() < m_peekUntil) {
+    if (inside || m_pinned || nowMs() < m_peekUntil ||
+        m_undoTimer->isActive() || m_feedbackTimer->isActive()) {
         m_awaySince = 0;
     } else if (m_revealed) {
         if (m_awaySince == 0) {
@@ -597,7 +648,8 @@ void RopeWindow::tick()
     if (m_revealed) {
         const QPoint local = cursor - geometry().topLeft();
         const bool blocked =
-          indexAt(local) >= 0 ||
+          indexAt(local) >= 0 || m_addNote->geometry().contains(local) ||
+          (m_undoButton->isVisible() && m_undoButton->geometry().contains(local)) ||
           (m_menuIndex >= 0 && deleteButtonRect().contains(local));
         applyClickThrough(!blocked);
     } else {
@@ -650,11 +702,14 @@ void RopeWindow::drawRope(QPainter& painter) const
     painter.drawPath(path);
     painter.restore();
 
-    // An empty rope is a 1.6 px line on whatever wallpaper the user runs - on
-    // a light one it is effectively invisible, and the user cannot tell the
-    // feature is even on. Say what the line is for while there is nothing on it.
+    const int x = m_addNote->geometry().center().x();
+    painter.save();
+    painter.setOpacity(1.);
+    painter.setPen(QPen(QColor(190, 190, 190), 1.5));
+    painter.drawLine(x, qRound(ropeYAt(x)), x, m_addNote->y());
+    painter.restore();
     if (m_cards.isEmpty()) {
-        const QString hint = tr("截图接受后，图片会自动挂在这条绳子上");
+        const QString hint = tr("Add a note with + or hang a screenshot here");
         QFont font = painter.font();
         font.setPixelSize(12);
         painter.save();
@@ -662,7 +717,7 @@ void RopeWindow::drawRope(QPainter& painter) const
         const QFontMetrics metrics(font);
         const int textWidth = metrics.horizontalAdvance(hint);
         const QRectF pill((width() - textWidth) / 2.0 - 18.0,
-                          kRopeTop + 34.0,
+                          m_addNote->geometry().bottom() + 14.,
                           textWidth + 36.0,
                           28.0);
         painter.setPen(Qt::NoPen);
@@ -738,22 +793,33 @@ void RopeWindow::drawCard(QPainter& painter, const Card& card, int index) const
     for (int i = 3; i >= 1; --i) {
         painter.setBrush(QColor(0, 0, 0, 5 + i * 4));
         painter.drawRoundedRect(
-          QRectF(-i * 0.5, i * 1.2, bodyWidth + i, bodyHeight + i), 5.0, 5.0);
+          QRectF(-i * 0.5, i * 1.2, bodyWidth + i, bodyHeight + i), 11.0, 11.0);
     }
 
-    // White print border.
-    painter.setBrush(QColor(0xFF, 0xFF, 0xFF));
-    painter.setPen(QPen(QColor(0xDC, 0xE1, 0xE9), 0.9));
-    painter.drawRoundedRect(QRectF(0, 0, bodyWidth, bodyHeight), 4.0, 4.0);
+    // Preserve the image colours. Only tint the mount.
+    const bool hovered = m_hoverIndex == index || m_pressedIndex == index;
+    const auto& theme = UiTheme::instance();
+    QLinearGradient mount(0, 0, 0, bodyHeight);
+    if (card.isNote()) {
+        mount.setColorAt(0, UiTheme::blend(theme.panel, theme.main, theme.dark ? .24 : .16));
+        mount.setColorAt(1, UiTheme::blend(theme.panel, theme.main, .04));
+    } else {
+        mount.setColorAt(0, UiTheme::blend(theme.panel, Qt::white, .14));
+        mount.setColorAt(1, theme.panel);
+    }
+    painter.setBrush(mount);
+    painter.setPen(hovered ? QPen(theme.accent, 2.0) : QPen(theme.border, 0.9));
+    painter.drawRoundedRect(QRectF(0, 0, bodyWidth, bodyHeight), 12.0, 12.0);
 
-    // Picture.
-    if (!card.thumb.isNull()) {
+    if (card.isNote()) {
+        drawNote(painter, card);
+    } else if (!card.thumb.isNull()) {
         const QRectF target(kCardPadding,
                             kCardPadding,
                             bodyWidth - kCardPadding * 2.0,
                             bodyHeight - kCardPadding * 2.0);
         QPainterPath clip;
-        clip.addRoundedRect(target, 2.5, 2.5);
+        clip.addRoundedRect(target, 7.5, 7.5);
         painter.save();
         painter.setClipPath(clip);
         painter.drawPixmap(target, card.thumb, QRectF(card.thumb.rect()));
@@ -821,6 +887,9 @@ void RopeWindow::clearDeleteButton()
     }
     m_menuIndex = -1;
     m_deleteHovered = false;
+    if (m_undoTimer->isActive() && !m_feedbackTimer->isActive()) {
+        m_undoButton->show();
+    }
     update();
 }
 
@@ -828,6 +897,8 @@ void RopeWindow::mousePressEvent(QMouseEvent* event)
 {
     const QPoint local = event->position().toPoint();
 
+    m_clickTimer->stop();
+    m_pendingClickId.clear();
     // Right click: drop the delete pill under that card, or put it away when
     // the click lands on the line itself.
     if (event->button() == Qt::RightButton) {
@@ -835,6 +906,10 @@ void RopeWindow::mousePressEvent(QMouseEvent* event)
         if (index >= 0) {
             m_menuIndex = (m_menuIndex == index) ? -1 : index;
             m_deleteHovered = false;
+            // Do not let a status pill intercept the next deletion.
+            m_feedbackTimer->stop();
+            m_feedback->hide();
+            m_undoButton->setVisible(m_menuIndex < 0 && m_undoTimer->isActive());
             AiLog::info(QStringLiteral("rope: delete pill %1 for %2")
                           .arg(m_menuIndex >= 0 ? "shown" : "hidden",
                                m_menuIndex >= 0 ? m_cards.at(index).id
@@ -858,7 +933,11 @@ void RopeWindow::mousePressEvent(QMouseEvent* event)
         clearDeleteButton();
         AiLog::info(QStringLiteral("rope: delete requested for %1").arg(id));
         // Emitting rebuilds m_cards, so nothing below may touch it any more.
-        emit shotDeleteRequested(id, true);
+        if (RopeStore::instance().findNote(id)) {
+            deleteNote(id);
+        } else {
+            emit shotDeleteRequested(id, true);
+        }
         return;
     }
     if (m_menuIndex >= 0) {
@@ -869,7 +948,6 @@ void RopeWindow::mousePressEvent(QMouseEvent* event)
     m_pressPos = event->globalPosition().toPoint();
     m_dragging = false;
     if (m_pressedIndex >= 0) {
-        m_pendingClickId.clear();
         startAnimation();
     }
 }
@@ -906,6 +984,10 @@ void RopeWindow::mouseMoveEvent(QMouseEvent* event)
     m_dragging = true;
     m_pressedIndex = -1;
     if (index < 0 || index >= m_cards.size()) {
+        return;
+    }
+    if (m_cards.at(index).isNote()) {
+        startAnimation();
         return;
     }
     const RopeShot* shot = RopeStore::instance().find(m_cards.at(index).id);
@@ -954,21 +1036,30 @@ void RopeWindow::mouseReleaseEvent(QMouseEvent* event)
     // click interval turns into "copy". Waiting here is the only way to tell
     // them apart without firing both.
     m_pendingClickId = m_cards.at(released).id;
-    m_clickTimer->start();
+    m_clickTimer->start(m_cards.at(released).isNote()
+                          ? QApplication::doubleClickInterval()
+                          : kDoubleClickGraceMs);
     startAnimation();
 }
 
 void RopeWindow::mouseDoubleClickEvent(QMouseEvent* event)
 {
     const int index = indexAt(event->position().toPoint());
-    if (index < 0) {
+    if (index < 0 || event->button() != Qt::LeftButton) {
         QWidget::mouseDoubleClickEvent(event);
         return;
     }
     m_clickTimer->stop();
     m_pendingClickId.clear();
-    emit shotCopyRequested(m_cards.at(index).id);
+    m_pressedIndex = -1;
+    const QString id = m_cards.at(index).id;
     m_cards[index].swingVel += 3.0;
+    if (const auto* note = RopeStore::instance().findNote(id)) {
+        emit noteCopyRequested(note->text);
+        feedback(tr("Note copied"));
+    } else {
+        emit shotCopyRequested(id);
+    }
     startAnimation();
 }
 
@@ -977,11 +1068,8 @@ void RopeWindow::wheelEvent(QWheelEvent* event)
     if (m_cards.isEmpty()) {
         return;
     }
-    const qreal viewWidth = width() - kEdgeInset * 2.0;
-    const qreal maxScroll =
-      std::max<qreal>(0.0, m_cards.size() * static_cast<qreal>(kCardGap) - viewWidth);
     const qreal delta = event->angleDelta().y() / 120.0 * (kCardGap * 0.6);
-    m_scrollTarget = std::clamp(m_scrollTarget - delta, 0.0, maxScroll);
+    m_scrollTarget = std::clamp(m_scrollTarget - delta, 0.0, maxScroll());
     startAnimation();
     event->accept();
 }

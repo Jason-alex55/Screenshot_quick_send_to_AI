@@ -1,25 +1,46 @@
 /* AIShot settings window.
  *
- * %MAIN%, %CONTRAST%, %ACCENT% ... are replaced at runtime with the colours the
+ * %MAIN%, %SIDEBAR%, %ACCENT% ... are replaced at runtime with the colours the
  * user picked in Interface, so the dialog follows the same palette as the
  * capture toolbar. Keep this file free of literal brand colours. */
 
 #settingsRoot {
-    background: #f4f5f7;
+    background: %CANVAS%;
+}
+
+#settingsRoot QGroupBox QLabel, #settingsRoot QGroupBox QAbstractButton,
+#settingsRoot QGroupBox QLineEdit, #settingsRoot QGroupBox QComboBox,
+#settingsRoot QGroupBox QAbstractItemView {
+    font-size: 10.5pt;
+}
+
+#settingsRoot QRadioButton { spacing: 8px; }
+#settingsRoot QRadioButton::indicator {
+    width: 12px;
+    height: 12px;
+    border-radius: 8px;
+    border: 2px solid %MUTED%;
+}
+#settingsRoot QRadioButton::indicator:checked {
+    width: 8px;
+    height: 8px;
+    border: 4px solid %ACCENT%;
+    background: %PANEL%;
 }
 
 #settingsSidebar {
-    background: %CONTRAST%;
+    background: qlineargradient(x1:0, y1:0, x2:0.4, y2:1, stop:0 %PANEL%, stop:0.5 %SIDEBAR%, stop:1 %TINT%);
+    border-radius: 24px;
 }
 
 #settingsSidebar QToolButton {
     background: transparent;
     border: 0;
-    border-radius: 8px;
-    padding: 9px 10px;
+    border-radius: 22px;
+    padding: 9px 12px;
     text-align: left;
     color: %NAV_TEXT%;
-    font-size: 10pt;
+    font-size: 11pt;
 }
 
 #settingsSidebar QToolButton:hover {
@@ -28,25 +49,41 @@
 }
 
 #settingsSidebar QToolButton:checked {
-    background: %MAIN%;
-    color: %ON_MAIN%;
+    background: transparent;
+    color: %INK%;
     font-weight: 600;
 }
 
 #settingsBrand {
     color: %ON_CONTRAST%;
-    font-size: 11pt;
+    font-size: 16pt;
     font-weight: 600;
 }
 
 
 
 #pageTitle {
-    color: #16181d;
-    font-size: 15pt;
-    font-weight: 600;
+    color: %INK%;
+    font-size: 21pt;
+    font-weight: 700;
 }
 
+#themeSegments {
+    background: %HOVER%;
+    border-radius: 17px;
+}
+
+#themeSegments QToolButton {
+    background: transparent;
+    color: %INK%;
+    padding: 6px 12px;
+    min-width: 42px;
+    border: 1px solid transparent;
+    border-radius: 15px;
+}
+
+#themeSegments QToolButton:checked { font-weight: 600; }
+#themeSegments QToolButton:hover:!checked { background: %NAV_HOVER%; }
 
 QScrollArea#pageScroll {
     background: transparent;
@@ -58,49 +95,66 @@ QScrollArea#pageScroll > QWidget > QWidget {
 }
 
 QGroupBox {
-    background: #ffffff;
-    border: 1px solid #e7e9ee;
-    border-radius: 10px;
-    margin-top: 16px;
-    padding: 8px 14px 12px 14px;
+    background: %PANEL%;
+    border: none;
+    border-radius: 19px;
+    margin-top: 28px;
+    padding: 9px 13px 10px 13px;
 }
 
 QGroupBox::title {
     subcontrol-origin: margin;
     subcontrol-position: top left;
-    left: 12px;
+    left: 11px;
     padding: 0 4px;
-    color: #545b66;
-    font-size: 9.5pt;
+    color: %MUTED%;
+    font-size: 10.5pt;
     font-weight: 600;
 }
 
-#settingsRoot QLineEdit {
-    background: #ffffff;
-    border: 1px solid #d6dae2;
-    border-radius: 7px;
+#settingsRoot QLineEdit,
+#settingsRoot QPlainTextEdit,
+#settingsRoot QSpinBox,
+#settingsRoot QListWidget {
+    color: %INK%;
+    selection-color: %ON_ACCENT%;
+    background: %HOVER%;
+    border: 1px solid transparent;
+    border-radius: 13px;
     padding: 5px 9px;
     selection-background-color: %ACCENT%;
 }
 
-#settingsRoot QLineEdit:focus {
+#settingsRoot QLineEdit:disabled, #settingsRoot QSpinBox:disabled {
+    background: %HOVER%;
+    color: %MUTED%;
+}
+
+#settingsRoot QLineEdit:focus,
+#settingsRoot QSpinBox:focus, #settingsRoot QPlainTextEdit:focus,
+#settingsRoot QPushButton:focus, #settingsRoot QListWidget:focus {
     border-color: %ACCENT%;
 }
 
 #settingsRoot QPushButton {
-    background: #ffffff;
-    border: 1px solid #d6dae2;
-    border-radius: 7px;
-    padding: 5px 12px;
-    color: #16181d;
+    background: %HOVER%;
+    border: 1px solid transparent;
+    border-radius: 13px;
+    padding: 6px 14px;
+    color: %INK%;
 }
 
-#settingsRoot QPushButton:hover {
-    background: #f6f7f9;
+#settingsRoot QPushButton:disabled {
+    background: %CANVAS%;
+    color: %MUTED%;
+}
+
+#settingsRoot QPushButton:hover:enabled {
+    background: %TINT%;
 }
 
 #settingsRoot QPushButton:pressed {
-    background: #eef0f4;
+    background: %CANVAS%;
 }
 
 #settingsRoot QPushButton[primary="true"] {
@@ -110,6 +164,35 @@ QGroupBox::title {
     font-weight: 600;
 }
 
+#settingsRoot QListWidget::item {
+    padding: 3px 6px;
+    border-radius: 11px;
+}
+#settingsRoot QListWidget::item:selected {
+    background: %PANEL%;
+    color: %INK%;
+}
+#settingsRoot QSlider::groove:horizontal {
+    height: 5px;
+    border-radius: 2px;
+    background: %BORDER%;
+}
+#settingsRoot QSlider::sub-page:horizontal {
+    background: %ACCENT%;
+    border-radius: 2px;
+}
+#settingsRoot QSlider::handle:horizontal {
+    background: white;
+    border: 1px solid %BORDER%;
+    border-radius: 10px;
+    width: 26px;
+    margin: -8px 0;
+}
+
+#settingsRoot QToolButton:focus {
+    border: 1px solid %ACCENT%;
+}
+
 #settingsRoot QScrollBar:vertical {
     background: transparent;
     width: 10px;
@@ -117,8 +200,8 @@ QGroupBox::title {
 }
 
 #settingsRoot QScrollBar::handle:vertical {
-    background: #cfd4dc;
-    border-radius: 4px;
+    background: %BORDER%;
+    border-radius: 3px;
     min-height: 32px;
 }
 

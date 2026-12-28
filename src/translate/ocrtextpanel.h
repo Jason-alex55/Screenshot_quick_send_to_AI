@@ -24,30 +24,23 @@ class OcrTextPanel : public QWidget
 public:
     explicit OcrTextPanel(QWidget* parent = nullptr);
 
-    void showBusy(const QRect& selection, const QString& message = QString());
-    void showText(const QString& text, int lineCount, qint64 ocrMs, const QRect& selection);
-    void showEmpty(const QRect& selection, qint64 ocrMs);
+    void showText(const QString& text, int lineCount, const QRect& selection);
+    void showEmpty(const QRect& selection);
     void showError(const QString& error, const QRect& selection);
     // Moves the panel beside `selection` (parent coordinates), preferring the
     // right side, then the left side, finally the right edge of the overlay.
     void relocate(const QRect& selection);
 
-    bool isBusy() const { return m_busy; }
     QString text() const;
-    QString statusText() const;
 
 private:
     void copyAll();
-    void setStatus(const QString& text, const QString& color);
-    void resetCopyButton();
+    void showMessage(const QString& message, const QRect& selection);
 
     QLabel* m_title{ nullptr };
-    QLabel* m_status{ nullptr };
     QPlainTextEdit* m_editor{ nullptr };
     QPushButton* m_copyButton{ nullptr };
     QToolButton* m_closeButton{ nullptr };
-    bool m_busy{ false };
-    QString m_baseStatus;
 
 signals:
     void closeRequested();

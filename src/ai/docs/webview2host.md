@@ -43,7 +43,9 @@ WebView2Host(const QString& userDataFolder,   // 隔离的 User Data Folder（�
 | `faviconChanged(const QPixmap&)` | 站点图标（`ICoreWebView2_15::add_FaviconChanged` + `GetFavicon(PNG)`）。旧 runtime 没有 `_15` 时不会触发，调用方必须保留内置兜底 |
 | `newWindowRequested(const QString& url)` | 页面请求新窗口（`target="_blank"`、`window.open()`、Ctrl+点击、页面内搜索提交）。回调里**先 `put_Handled(TRUE)` 取消系统窗口**再发此信号；`url` 为空表示 `about:blank` 脚本弹窗（已被丢弃，不发信号） |
 | `fileInjected(const QString& resultJson)` | `injectFile` 完成：成功为 CDP 结果或 `{"method":"js-file-input" \| "synthetic-paste" \| "clipboard-paste" \| "file-chooser-input" \| "click-upload-js-input"}`；失败为 `{"error":"..."}` |
-| `promptInserted(bool ok)` | `insertPrompt` 的所有尝试结束后触发一次：`true` 表示页面编辑器里已校验到提示词文本 |
+| `promptInserted(bool ok)` | 编辑器包含完整问题时返回成功，主动取消后忽略迟到回调 |
+| `navigationFailed()` | 页面导航失败，状态条提示用户刷新后重试 |
+| `autoSendFinished(bool triggered)` | 宿主触发发送动作或等待结束。网页是否接受请求仍需在站点查看 |
 
 ## 内部实现要点
 
@@ -57,7 +59,8 @@ WebView2Host(const QString& userDataFolder,   // 隔离的 User Data Folder（�
   4. **系统剪贴板图片 + 真实 Ctrl+V**：`QClipboard::setImage` 后 CDP `Input.dispatchKeyEvent` 发 Ctrl+V（有 userGesture 语义）；前后用 `MutationObserver` + 编辑器/附件变化判断页面是否真的变了，没变继续下一步；剪贴板稍后恢复原内容（且只在仍由本应用占用时恢复）。
   5. **上传按钮 + 文件选择框拦截**：先 CDP `Page.enable` + `Page.setInterceptFileChooserDialog(true)`（注册 `Page.fileChooserOpened` 事件接收器），再找带 upload/attach/图片/附件等文案的可见按钮并真实点击（`Runtime.evaluate` 带 `userGesture:true`）；事件带回 `backendNodeId` 后直接 `DOM.setFileInputFiles({backendNodeId, files})`，不弹系统文件框。若点击只创建了 input/菜单：等 1.5s 后关闭拦截、发 Esc 关菜单、再试一次 JS 文件输入。
   - 每一步都带 run 令牌（`m_injectRun`）和超时/单次完成锁；旧步骤的回调不会污染新一次注入，也不会重复上传。结果/方法写日志 `injectFile: succeeded via ...`。
-- **提示词多路写入与校验（`insertPrompt`）**：先 JS 深度查找最佳编辑器（contenteditable/textarea/textbox，跨 Shadow DOM/同源 iframe，按面积、提示词类 class/id、位置靠下、排除搜索/登录框打分），聚焦并把光标放到末尾；依次尝试 ① CDP `Input.insertText` ② `execCommand('insertText')` ③ 原生 value setter（textarea/input）或文本节点插入（contenteditable）+ `InputEvent` ④ 合成文本 `ClipboardEvent('paste')` ⑤ 系统剪贴板文本 + Ctrl+V，每次 130–280ms 后用 `innerText/value` 校验提示词是否出现（规范化空白、允许开头片段匹配），成功即停。全部失败 emit `promptInserted(false)`；`AiConversationWindow` 等 `promptInserted`（或 3s 兜底）后再触发自动发送，确保提示词先于点击 Send。
+- **提示词写入与校验**　`insertPrompt` 先找网页编辑器。没有可用编辑器时仅重试查找。找到后检查是否已包含完整问题，必要时按上表顺序尝试写入。每次检查会规范化空白，只有全文匹配才算成功。
+- **发送时序**　添加附件后等 250 ms 开始填写，确认成功后自动模式再等 350 ms 触发发送流程。无问题时沿用 700 ms。写入失败或总计约 3 秒仍未确认时，`AiDeliveryBar` 调用 `cancelComposition()` 取消后续动作，保留问题供用户复制或单独重试。提交结果未知时不自动重发。
 - **宿主校验放宽到同站家族**：`isAllowedInjectionTarget()` 使用 `get_Source()` 的 host 与 `navigate()` 记录的 host 比较，允许 `example.com ↔ www.example.com ↔ *.example.com` 这种自定义站点常见跳转别名；仍拒绝外部第三方域名。
 - **环境参数（辅助，非白屏解法）**：`createController()` 通过 SDK 本地 `ICoreWebView2EnvironmentOptions::put_AdditionalBrowserArguments` 传 `--disable-backgrounding-occluded-windows`、`--disable-renderer-backgrounding`、`--disable-background-timer-throttling`、`--disable-features=CalculateNativeWinOcclusion`。窗口 park 到屏幕外时可能被判 occluded，这些参数防止 Chromium 降频。**绝不传 `--disable-gpu*`**（软件合成会让 hide/show 后无法恢复画面）。
   - ⚠️ **不要用 `CoCreateInstance` + 硬编码 CLSID 创建 options**：本机实测 `REGDB_E_CLASSNOTREG (0x80040154)`，**参数全部静默失效**（历史上 `--disable-gpu` 其实从未生效过）。必须用 SDK 头文件 `WebView2EnvironmentOptions.h` 的本地类 `Microsoft::WRL::Make<CoreWebView2EnvironmentOptions>()`。

@@ -11,6 +11,7 @@
 
 #pragma once
 
+#include "ai/quickcommands.h"
 #include "tools/capturecontext.h"
 #include "tools/capturetool.h"
 #include "utils/confighandler.h"
@@ -24,11 +25,11 @@
 #include <QImage>
 #include <QPointer>
 #include <QTimer>
+#include <QVariantAnimation>
 #include <QUndoStack>
 #include <QWidget>
 #include <functional>
 
-class QLabel;
 class QPaintEvent;
 class QResizeEvent;
 class QMouseEvent;
@@ -39,6 +40,7 @@ class QNetworkReply;
 class ColorPicker;
 class NotifierBox;
 class HoverEventFilter;
+class QuickAskBar;
 namespace translate {
 class InlineTranslator;
 class OcrTextPanel;
@@ -118,7 +120,8 @@ signals:
     // "last region" is only written when a capture completes, is stored in
     // device pixels, and is empty on the very first run, so it described a
     // previous selection (or none) instead of this one.
-    void aiSearchRequested(const QImage& image, const QRect& selection);
+    void aiSearchRequested(const QImage& image, const QRect& selection,
+                           const ai::Question& question);
     // AIShot: the user aborted with Escape. Emitted right before close() so
     // the owner can dismiss the AI chat window instead of restoring it.
     void captureCancelled();
@@ -202,6 +205,7 @@ private:
     void acceptAutomatically();
     void initShortcuts();
     void initButtons();
+    void askAi(const ai::Question& question);
 
 public:
     // Toolbar entries for one capture session from the stored button list:
@@ -260,7 +264,8 @@ private:
     // panel beside it. No translation, no image modification.
     void startOcrTextRecognition();
     void resetOcrPanel();
-    void showTranslateToast(const QString& text, int kind); // 0 busy, 1 ok, 2 error, 3 neutral
+    void refreshActivity(const QString& notice = {});
+    void displayActivity(const QString& text, bool busy);
     QImage translatedSelectionImage() const;
 
     CaptureTool* activeButtonTool() const;
@@ -289,8 +294,6 @@ private:
 
     // Main ui color
     QColor m_uiColor;
-    // Secondary ui color
-    QColor m_contrastUiColor;
 
     // Outside selection opacity
     int m_opacity;
@@ -311,6 +314,7 @@ private:
     // after the first paintEvent so the desktop is never uncovered.
     QPointer<CaptureWidget> m_replacedOverlay;
     bool m_beingReplaced = false;
+    bool m_savingToRope = false;
     bool m_firstFrameEmitted = false;
     qint64 m_createdMs = 0;
     qint64 m_shownMs = 0;
@@ -327,6 +331,7 @@ private:
     QPointer<QWidget> m_toolWidget;
 
     ButtonHandler* m_buttonHandler;
+    QuickAskBar* m_quickAsk = nullptr;
     UtilityPanel* m_panel;
     SidePanelWidget* m_sidePanel;
     ColorPicker* m_colorPicker;
@@ -372,12 +377,14 @@ private:
     translate::InlineTranslator* m_translate{ nullptr };
     QRect m_translateSelection; // selection that m_translate was started on, device px
     QRectF m_translateTarget;   // the same selection in widget-logical pixels
-    QLabel* m_translateToast{ nullptr };
+    QVariantAnimation m_translationReveal;
+    QTimer m_activityDelay;
+    QTimer m_noticeTimer;
+    bool m_activityStarted = false;
     QTimer* m_autoTranslateTimer{ nullptr };
 
     // OCR text panel state (see startOcrTextRecognition()).
     translate::OcrTextPanel* m_ocrPanel{ nullptr };
     quint64 m_ocrPanelRequest{ 0 };
-    quint64 m_ocrPanelCounter{ 0 };
     QRect m_ocrPanelSelection; // selection the panel currently describes
 };

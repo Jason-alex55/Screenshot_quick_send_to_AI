@@ -3,11 +3,14 @@
 
 #pragma once
 
+#include "ropestore.h"
+
 #include <QElapsedTimer>
 #include <QHash>
 #include <QList>
 #include <QPixmap>
 #include <QPoint>
+#include <QPointer>
 #include <QRect>
 #include <QString>
 #include <QWidget>
@@ -15,6 +18,9 @@
 #include <climits>
 
 class QTimer;
+class QPushButton;
+class QLabel;
+class RopeNoteEditor;
 class QMouseEvent;
 class QPaintEvent;
 class QWheelEvent;
@@ -64,6 +70,7 @@ public:
     // flight is on screen, so the hand-off is invisible.
     void landNewShot(const QString& id,
                      const QRect& fromRect,
+                     const QImage& source,
                      QWidget* hideWhenStarting = nullptr);
 
     // Screen the rope currently belongs to.
@@ -78,6 +85,7 @@ signals:
     void shotActivated(const QString& id);
     // Double click: copy to clipboard.
     void shotCopyRequested(const QString& id);
+    void noteCopyRequested(const QString& text);
     // Either the delete button or the context menu asked for removal.
     void shotDeleteRequested(const QString& id, bool deleteFile);
 
@@ -99,6 +107,10 @@ private:
     {
         QString id;
         QPixmap thumb;
+        qint64 created = 0;
+        QString previewSource; // Shared with the store, for cheap cache hits.
+        QStringList preview; // Empty for pictures. Never render the full note.
+        bool isNote() const { return !preview.isEmpty(); }
         qreal tilt = 0.0;
         QRect body;      // local rect of the white print
         QRect hitRect;   // body + swing margin, used for hit testing
@@ -119,6 +131,16 @@ private:
 
     void rebuildCards();
     void layoutCards(bool immediately);
+    qreal maxScroll() const;
+    void initNoteControls();
+    void positionNoteControls();
+    void editNote(const QString& id = {});
+    void showNote(const QString& id);
+    void deleteNote(const QString& id);
+    void undoDelete();
+    void feedback(const QString& text);
+    void prepareNote(Card& card, const RopeNote& note) const;
+    void drawNote(QPainter& painter, const Card& card) const;
     void updateGeometryForScreen();
     void applyClickThrough(bool clickThrough);
     void startAnimation();
@@ -140,6 +162,14 @@ private:
     QRect deleteButtonRect() const;
     void drawDeleteButton(QPainter& painter) const;
     void clearDeleteButton();
+
+    QPushButton* m_addNote = nullptr;
+    QPushButton* m_undoButton = nullptr;
+    QLabel* m_feedback = nullptr;
+    QTimer* m_feedbackTimer = nullptr;
+    QTimer* m_undoTimer = nullptr;
+    QPointer<RopeNoteEditor> m_editor;
+    QList<RopeNote> m_deletedNotes;
 
     QList<Card> m_cards;
     QTimer* m_frameTimer = nullptr;
@@ -172,5 +202,4 @@ private:
     qint64 m_edgeSince = 0;
     qint64 m_peekUntil = 0;
     QString m_pendingClickId;
-    QString m_lastActiveId;
 };

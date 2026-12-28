@@ -6,7 +6,7 @@
 #include "utils/confighandler.h"
 #include "utils/pathinfo.h"
 
-#include <QComboBox>
+#include "utils/uicombobox.h"
 #include <QFontDatabase>
 #include <QHBoxLayout>
 #include <QPushButton>
@@ -14,7 +14,7 @@
 TextConfig::TextConfig(QWidget* parent)
   : QWidget(parent)
   , m_layout(new QVBoxLayout(this))
-  , m_fontsCB(new QComboBox())
+  , m_fontsCB(new UiComboBox())
   , m_strikeOutButton(nullptr)
   , m_underlineButton(nullptr)
   , m_weightButton(nullptr)

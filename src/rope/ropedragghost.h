@@ -31,6 +31,10 @@ public:
     // Where the card currently is, in global coordinates. This is what the
     // flight lifts off from when the user lets go.
     QRect cardRect() const { return m_cardRect; }
+    // Keep the landing frame on screen while PNG encoding completes. A new
+    // drag may have taken the preview over by the time the callback runs.
+    quint64 holdForSave();
+    void finishSave(quint64 generation);
     void end();
     bool isActive() const { return m_active; }
     // True only once the card has reached its smallest size. Letting go before
@@ -55,5 +59,6 @@ private:
     QPoint m_grab; // cursor offset inside the card, unscaled
     qreal m_ratio = 1.0;
     bool m_ready = false;
+    quint64 m_generation = 0;
     bool m_active = false;
 };

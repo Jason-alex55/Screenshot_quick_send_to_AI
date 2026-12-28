@@ -19,7 +19,7 @@
 #include <QPushButton>
 #include <QScreen>
 #include <QShortcut>
-#include <QSpinBox>
+#include "utils/uispinbox.h"
 #include <QStandardPaths>
 #include <QTimer>
 #include <QVBoxLayout>
@@ -114,18 +114,18 @@ void ScrollWindow::buildUi()
     auto* topCaption = new QLabel(tr("顶栏"), bar);
     topCaption->setObjectName(QStringLiteral("scrollCaption"));
     topCaption->setToolTip(bandHint);
-    m_topBand = new QSpinBox(bar);
+    m_topBand = new UiSpinBox(bar);
     m_topBand->setRange(0, 2000);
     m_topBand->setSuffix(tr(" 行"));
-    m_topBand->setFixedWidth(76);
+    m_topBand->setFixedWidth(88);
     m_topBand->setToolTip(bandHint);
     auto* bottomCaption = new QLabel(tr("底栏"), bar);
     bottomCaption->setObjectName(QStringLiteral("scrollCaption"));
     bottomCaption->setToolTip(bandHint);
-    m_bottomBand = new QSpinBox(bar);
+    m_bottomBand = new UiSpinBox(bar);
     m_bottomBand->setRange(0, 2000);
     m_bottomBand->setSuffix(tr(" 行"));
-    m_bottomBand->setFixedWidth(76);
+    m_bottomBand->setFixedWidth(88);
     m_bottomBand->setToolTip(bandHint);
     bands->addWidget(topCaption);
     bands->addWidget(m_topBand);

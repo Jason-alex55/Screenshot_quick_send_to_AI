@@ -7,7 +7,7 @@
 #include "utils/confighandler.h"
 
 #include <QCheckBox>
-#include <QComboBox>
+#include "utils/uicombobox.h"
 #include <QFile>
 #include <QFileDialog>
 #include <QGroupBox>
@@ -19,7 +19,7 @@
 #include <QSettings>
 #include <QSizePolicy>
 #include <QDir>
-#include <QSpinBox>
+#include "utils/uispinbox.h"
 #include <QStandardPaths>
 #include <QStringDecoder>
 #include <QVBoxLayout>
@@ -276,7 +276,7 @@ void GeneralConf::initScrollArea()
     m_scrollArea = nullptr;
     m_scrollAreaLayout = m_layout;
     m_scrollAreaLayout->setContentsMargins(0, 0, 0, 0);
-    m_scrollAreaLayout->setSpacing(0);
+    m_scrollAreaLayout->setSpacing(12);
 }
 
 void GeneralConf::beginSection(const QString& title)
@@ -488,12 +488,12 @@ void GeneralConf::initRope()
     beginSection(tr("图绳"));
 
     m_ropeEnabled = new SettingsSwitch(
-      tr("把截图挂到屏幕顶部的图绳上"),
+      tr("Hang screenshots and notes at the top of the screen"),
       this);
     m_ropeEnabled->setToolTip(tr(
-      "鼠标碰到屏幕顶部会垂下一条绳子。用截图工具栏上的 ↑ 按钮，或者把置顶"
-      "的截图拖到屏幕顶部，就能挂上去。把卡片拖出可以复制到任意聊天窗口，"
-      "双击复制，单击打开。"));
+      "Move the pointer to the top edge. Click + to write a note, click a note to edit, "
+      "double-click to copy, or right-click to delete. Hang a screenshot from the "
+      "capture toolbar or drag a pinned image to the top."));
     addRow(m_ropeEnabled);
     connect(m_ropeEnabled,
             &QCheckBox::clicked,
@@ -503,8 +503,6 @@ void GeneralConf::initRope()
     auto* pathLayout = new QHBoxLayout();
     m_ropeSavePath = new QLineEdit(this);
     m_ropeSavePath->setDisabled(true);
-    m_ropeSavePath->setStyleSheet(
-      QStringLiteral("color: %1").arg(palette().windowText().color().name()));
     pathLayout->addWidget(m_ropeSavePath);
 
     m_changeRopePath = new QPushButton(tr("Change..."), this);
@@ -610,8 +608,6 @@ void GeneralConf::initSaveAfterCopy()
     QString path = ConfigHandler().savePath();
     m_savePath = new QLineEdit(path, this);
     m_savePath->setDisabled(true);
-    QString foreground = this->palette().windowText().color().name();
-    m_savePath->setStyleSheet(QStringLiteral("color: %1").arg(foreground));
     pathLayout->addWidget(m_savePath);
 
     m_changeSaveButton = new QPushButton(tr("Change..."), this);
@@ -635,7 +631,7 @@ void GeneralConf::initSaveAfterCopy()
 
     extensionLayout->addWidget(
       new QLabel(tr("Preferred save file extension:")));
-    m_setSaveAsFileExtension = new QComboBox(this);
+    m_setSaveAsFileExtension = new UiComboBox(this);
 
     QStringList imageFormatList;
     for (const auto& mimeType : QImageWriter::supportedImageFormats())
@@ -670,11 +666,8 @@ void GeneralConf::initUploadHistoryMax()
     auto* vboxLayout = new QVBoxLayout();
     box->setLayout(vboxLayout);
 
-    m_uploadHistoryMax = new QSpinBox(this);
+    m_uploadHistoryMax = new UiSpinBox(this);
     m_uploadHistoryMax->setMaximum(50);
-    QString foreground = this->palette().windowText().color().name();
-    m_uploadHistoryMax->setStyleSheet(
-      QStringLiteral("color: %1").arg(foreground));
 
     connect(m_uploadHistoryMax,
             static_cast<void (QSpinBox::*)(int)>(&QSpinBox::valueChanged),
@@ -693,9 +686,6 @@ void GeneralConf::initUploadClientSecret()
     box->setLayout(vboxLayout);
 
     m_uploadClientKey = new QLineEdit(this);
-    QString foreground = this->palette().windowText().color().name();
-    m_uploadClientKey->setStyleSheet(
-      QStringLiteral("color: %1").arg(foreground));
     m_uploadClientKey->setText(ConfigHandler().uploadClientSecret());
     connect(m_uploadClientKey,
             &QLineEdit::editingFinished,
@@ -836,7 +826,7 @@ void GeneralConf::initShowSelectionGeometry()
 {
     int timeout =
       ConfigHandler().value("showSelectionGeometryHideTime").toInt();
-    m_xywhTimeout = new QSpinBox(this);
+    m_xywhTimeout = new UiSpinBox(this);
     m_xywhTimeout->setRange(0, INT_MAX);
     m_xywhTimeout->setMaximumWidth(110);
     m_xywhTimeout->setToolTip(
@@ -853,7 +843,7 @@ void GeneralConf::initShowSelectionGeometry()
             this,
             &GeneralConf::setSelGeoHideTime);
 
-    m_selectGeometryLocation = new QComboBox(this);
+    m_selectGeometryLocation = new UiComboBox(this);
     m_selectGeometryLocation->addItem(tr("None"), GeneralConf::xywh_none);
     m_selectGeometryLocation->addItem(tr("Top Left"),
                                       GeneralConf::xywh_top_left);
@@ -888,7 +878,7 @@ void GeneralConf::initJpegQuality()
     auto* tobox = new QHBoxLayout();
 
     int quality = ConfigHandler().value("jpegQuality").toInt();
-    m_jpegQuality = new QSpinBox();
+    m_jpegQuality = new UiSpinBox();
     m_jpegQuality->setRange(0, 100);
     m_jpegQuality->setToolTip(tr("Quality range of 0-100; Higher number is "
                                  "better quality and larger file size"));

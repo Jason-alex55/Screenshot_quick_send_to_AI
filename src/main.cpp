@@ -27,6 +27,7 @@
 #include "scroll/scrollmatcher.h"
 #include "scroll/scrollcapturer.h"
 #include "scroll/scrolltheme.h"
+#include "utils/uitheme.h"
 #include "scroll/scrollwindow.h"
 #include "scroll/scrollzoomview.h"
 #include "translate/componentdownloadtest.h"
@@ -238,6 +239,9 @@ void configureApp(bool gui, QTranslator& translator, QTranslator& qtTranslator)
     auto app = QCoreApplication::instance();
     app->setAttribute(Qt::AA_DontCreateNativeWidgetSiblings, true);
     configureTranslation(translator, qtTranslator);
+    if (gui) {
+        UiTheme::instance();
+    }
 }
 
 // TODO find a way so we don't have to do this

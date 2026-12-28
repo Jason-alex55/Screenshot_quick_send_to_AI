@@ -1,6 +1,10 @@
 target_sources(
   flameshot
   PRIVATE aiconfigwidget.cpp
+          prompteditor.h
+          prompteditor.cpp
+          quickcommandeditor.h
+          quickcommandeditor.cpp
           buttonlistview.cpp
           cacheutils.cpp
           clickablelabel.cpp

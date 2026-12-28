@@ -108,4 +108,19 @@ inline void warn(const QString& message)
     write(Level::Warn, message);
 }
 
+// Fixed failure codes only. Do not attach page responses or user input.
+enum class Failure { Storage, Navigation, LoadTimeout, Attachment, Prompt, Submission };
+
+inline void failure(Failure error)
+{
+    switch (error) {
+        case Failure::Storage: warn(QStringLiteral("delivery.storage")); break;
+        case Failure::Navigation: warn(QStringLiteral("delivery.navigation")); break;
+        case Failure::LoadTimeout: warn(QStringLiteral("delivery.load_timeout")); break;
+        case Failure::Attachment: warn(QStringLiteral("delivery.attachment")); break;
+        case Failure::Prompt: warn(QStringLiteral("delivery.prompt")); break;
+        case Failure::Submission: warn(QStringLiteral("delivery.submission")); break;
+    }
+}
+
 } // namespace AiLog

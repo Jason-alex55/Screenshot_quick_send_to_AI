@@ -3,10 +3,10 @@
 
 #include "capturecontext.h"
 
-// TODO rename
 QPixmap CaptureContext::selectedScreenshotArea() const
 {
-    if (selection.isNull()) {
+    // A full capture can share its backing store until a caller edits it.
+    if (selection.isNull() || selection == screenshot.rect()) {
         return screenshot;
     } else {
         return screenshot.copy(selection);

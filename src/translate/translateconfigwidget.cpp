@@ -13,7 +13,7 @@
 #include "translateservice.h"
 #include "utils/confighandler.h"
 
-#include <QComboBox>
+#include "utils/uicombobox.h"
 #include <QDir>
 #include <QFileDialog>
 #include <QFileInfo>
@@ -63,7 +63,7 @@ TranslateConfigWidget::TranslateConfigWidget(QWidget* parent)
     auto* engineLayout = new QVBoxLayout(engine);
     auto* backendRow = new QHBoxLayout();
     auto* backendCaption = new QLabel(tr("翻译方式"), engine);
-    m_backendBox = new QComboBox(engine);
+    m_backendBox = new UiComboBox(engine);
     m_backendBox->setObjectName(QStringLiteral("translateBackend"));
     m_backendBox->addItem(tr("本地模型（默认，离线可用）"),
                           QStringLiteral("local"));
@@ -156,7 +156,7 @@ TranslateConfigWidget::TranslateConfigWidget(QWidget* parent)
 
     auto* directionRow = new QHBoxLayout();
     auto* directionCaption = new QLabel(tr("默认语言方向"), behavior);
-    m_directionBox = new QComboBox(behavior);
+    m_directionBox = new UiComboBox(behavior);
     m_directionBox->addItem(tr("自动判断（中文→英文 / 英文→中文 / 日文→中文）"),
                             QStringLiteral("auto"));
     m_directionBox->addItem(tr("中文 → 英文"), QStringLiteral("zh-en"));

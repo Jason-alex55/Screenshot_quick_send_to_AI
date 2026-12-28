@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2017-2019 Alejandro Sirgo Rica & Contributors
 
 #include "pinwidget.h"
+#include "utils/uitheme.h"
 #include "rope/ropedragghost.h"
 #include "rope/ropestore.h"
 #include "rope/ropewindow.h"
@@ -28,6 +29,7 @@
 #include <QMoveEvent>
 #include <QPainter>
 #include <QPinchGesture>
+#include <QPointer>
 #include <QResizeEvent>
 #include <QScreen>
 #include <QShowEvent>
@@ -251,6 +253,14 @@ PinWidget::PinWidget(const QPixmap& pixmap,
     ConfigHandler conf;
     m_baseColor = conf.uiColor();
     m_hoverColor = conf.contrastUiColor();
+    connect(&UiTheme::instance(), &UiTheme::changed, this, [this] {
+        m_baseColor = UiTheme::instance().main;
+        m_hoverColor = UiTheme::instance().contrast;
+        if (m_shadowEffect) {
+            m_shadowEffect->setColor(m_controlsVisible ? m_hoverColor : m_baseColor);
+        }
+        update();
+    });
     QString closePinnedCaptureShortcut =
       conf.shortcut("TYPE_CLOSE_ACTIVE_PIN_WINDOW");
     m_layout->setContentsMargins(MARGIN, MARGIN, MARGIN, MARGIN);
@@ -396,21 +406,15 @@ void PinWidget::createToolButtons()
         button->setIconSize(QSize(m_buttonSize, m_buttonSize));
         button->setFixedSize(m_buttonSize, m_buttonSize);
         button->setToolTip(tip);
-        button->setCursor(Qt::ArrowCursor);
+        button->setCursor(Qt::PointingHandCursor);
         button->setFocusPolicy(Qt::NoFocus);
         button->setAutoRaise(true);
-        button->setStyleSheet(QStringLiteral(
-          "QToolButton { border: none; border-radius: 4px;"
-          " background: rgba(0, 0, 0, 150); }"
-          "QToolButton:hover { background: rgba(0, 0, 0, 210); }"
-          "QToolButton:pressed { background: rgba(255, 255, 255, 60); }"));
         button->raise();
         return button;
     };
 
     // Pin toggle in the top-left corner, window buttons top-right (title-bar
-    // convention). Both rows are always visible: the user should not have to
-    // discover them by hovering.
+    // convention). Keep them off the image while the pointer is elsewhere.
     m_pinButton = makeButton(pinPixmap(m_onTop, m_buttonSize), QString());
     m_minButton = makeButton(glyphPixmap(0, m_buttonSize), tr("Minimize"));
     m_maxButton = makeButton(glyphPixmap(1, m_buttonSize), tr("Maximize"));
@@ -474,6 +478,13 @@ void PinWidget::updateLayoutMetrics()
          { m_pinButton, m_minButton, m_maxButton, m_closeButton }) {
         if (button != nullptr) {
             button->setIconSize(QSize(iconSize, iconSize));
+            button->setStyleSheet(QStringLiteral(
+              "QToolButton{border:1px solid rgba(255,255,255,94);border-radius:%1px;"
+              "background:qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 rgba(54,54,60,206),"
+              "stop:1 rgba(20,20,24,202));}"
+              "QToolButton:hover{background:rgba(55,55,62,245);}"
+              "QToolButton#closeButton:hover{background:#D73443;}"
+              "QToolButton:pressed{background:#151518;}").arg(m_buttonSize / 2));
         }
     }
     if (m_pinButton != nullptr) {
@@ -713,7 +724,7 @@ void PinWidget::repositionToolButtons()
     const bool room = width() >= needed && height() >= m_buttonSize + inset * 2;
     for (QToolButton* button :
          { m_pinButton, m_minButton, m_maxButton, m_closeButton }) {
-        button->setVisible(room);
+        button->setVisible(room && m_controlsVisible);
     }
     if (!room) {
         return;
@@ -1054,6 +1065,8 @@ bool PinWidget::scrollEvent(QWheelEvent* event)
 
 void PinWidget::enterEvent(QEnterEvent*)
 {
+    m_controlsVisible = true;
+    repositionToolButtons();
     if (m_shadowEffect != nullptr) {
         m_shadowEffect->setColor(m_hoverColor);
     }
@@ -1061,6 +1074,8 @@ void PinWidget::enterEvent(QEnterEvent*)
 
 void PinWidget::leaveEvent(QEvent*)
 {
+    m_controlsVisible = false;
+    repositionToolButtons();
     if (!m_resizing) {
         unsetCursor();
     }
@@ -1258,7 +1273,6 @@ void PinWidget::finishDrag(const QPointF& cursor)
         // picture at full size for a frame right before it shrinks again - that
         // is exactly what the user saw.
         hangOnRopeAt(card);
-        ghost->end();
         return;
     }
 
@@ -1281,21 +1295,23 @@ void PinWidget::finishDrag(const QPointF& cursor)
 
 void PinWidget::hangOnRopeAt(const QRect& from)
 {
-    const QString id = RopeStore::instance().addImage(m_pixmap.toImage());
-    if (id.isEmpty()) {
-        // Nothing was hung, so the window has to become visible again.
-        setWindowOpacity(m_opacity);
-        return;
-    }
-    if (!RopeWindow::instance()->isEnabled() &&
-        !RopeWindow::instance()->applySettings()) {
-        setWindowOpacity(m_opacity);
-        return;
-    }
-    // landNewShot() hides this window on the flight's first frame, so the
-    // picture appears to shrink straight out of the pinned window.
-    RopeWindow::instance()->landNewShot(id, from, this);
-    QTimer::singleShot(700, this, [this]() { close(); });
+    const auto generation = RopeDragGhost::instance()->holdForSave();
+    const auto image = m_pixmap.toImage();
+    QPointer<PinWidget> pin(this);
+    RopeStore::instance().addImageAsync(
+      image, [pin, from, generation, image](const QString& id) {
+          auto* ghost = RopeDragGhost::instance();
+          if (pin) {
+              auto* rope = RopeWindow::instance();
+              if (id.isEmpty() || !rope->isEnabled()) {
+                  pin->setWindowOpacity(pin->m_opacity);
+              } else {
+                  rope->landNewShot(id, from, image, pin);
+                  QTimer::singleShot(700, pin, [pin] { pin->close(); });
+              }
+          }
+          ghost->finishSave(generation);
+      });
 }
 
 void PinWidget::keyPressEvent(QKeyEvent* event)
@@ -1719,7 +1735,7 @@ void PinWidget::paintEvent(QPaintEvent* event)
     // painted, because the window itself is translucent and the desktop would
     // otherwise show through the gap.
     if (pictureRect.size() != box.size()) {
-        painter.fillRect(box, QColor(Qt::white));
+        painter.fillRect(box, UiTheme::instance().panel);
     }
 
     // Hard black hairline hugging the capture, drawn in the margin just
@@ -1787,6 +1803,7 @@ void PinWidget::pinchTriggered(QPinchGesture* gesture)
 void PinWidget::showContextMenu(const QPoint& pos)
 {
     QMenu contextMenu(tr("Context menu"), this);
+    UiTheme::instance().bindMenu(&contextMenu);
 
     QAction copyToClipboardAction(tr("Copy to clipboard"), this);
     connect(&copyToClipboardAction,

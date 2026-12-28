@@ -6,6 +6,7 @@
 #include <QComboBox>
 #include <QWidget>
 
+class QButtonGroup;
 class ExtendedSlider;
 class QVBoxLayout;
 class ButtonListView;
@@ -32,6 +33,7 @@ private:
     ButtonListView* m_buttonList;
     ExtendedSlider* m_opacitySlider;
 
+    QButtonGroup* m_theme;
     QComboBox* m_selectTranslation;
 
     void initWidgets();

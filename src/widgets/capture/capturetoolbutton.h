@@ -6,11 +6,11 @@
 #include "capturebutton.h"
 #include "tools/capturetool.h"
 
-#include <QMap>
 #include <QVector>
+#include <QVariantAnimation>
 
 class QWidget;
-class QPropertyAnimation;
+class QPainter;
 
 class CaptureToolButton : public CaptureButton
 {
@@ -27,29 +27,31 @@ public:
     QString name() const;
     QString description() const;
     QIcon icon() const;
+    static bool drawGlyph(QPainter& painter, CaptureTool::Type type);
     CaptureTool* tool() const;
 
-    void setColor(const QColor& c);
     void animatedShow();
+    void setInToolbar();
+    void setToolActive(bool active);
 
 protected:
+    bool event(QEvent* e) override;
+    void paintEvent(QPaintEvent* event) override;
     void mousePressEvent(QMouseEvent* e) override;
     static QList<CaptureTool::Type> iterableButtonTypes;
 
-    CaptureTool* m_tool;
+    CaptureTool* m_tool = nullptr;
 
 signals:
     void pressedButtonLeftClick(CaptureToolButton*);
     void pressedButtonRightClick(CaptureToolButton*);
 
 private:
-    CaptureToolButton(QWidget* parent = nullptr);
     CaptureTool::Type m_buttonType;
 
-    QPropertyAnimation* m_emergeAnimation;
-
-    static QColor m_mainColor;
+    QVariantAnimation m_hover, m_press, m_reveal;
+    bool m_inToolbar = false;
+    bool m_active = false;
 
     void initButton();
-    void updateIcon();
 };

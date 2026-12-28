@@ -10,16 +10,20 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QEvent>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QRandomGenerator>
+#include <QSaveFile>
+#include <QSet>
 #include <QSettings>
 #include <QStandardPaths>
 #include <QUuid>
 
 #include <algorithm>
 #include <iterator>
+#include <utility>
 
 namespace {
 constexpr const char* kManifestName = "rope.json";
@@ -83,6 +87,7 @@ QString RopeStore::saveDirectory() const
 void RopeStore::reload()
 {
     m_loaded = true;
+    m_notesAvailable = loadNotes();
     m_shots.clear();
     m_thumbs.clear();
 
@@ -120,10 +125,141 @@ void RopeStore::reload()
     });
 }
 
-void RopeStore::save()
+QString RopeStore::notesPath() const
+{
+    return QFileInfo(manifestPath()).dir().filePath(QStringLiteral("rope-notes.json"));
+}
+
+bool RopeStore::loadNotes()
+{
+    QFile file(notesPath());
+    if (!file.exists()) {
+        m_notes.clear();
+        return true;
+    }
+    if (!file.open(QIODevice::ReadOnly)) {
+        return false;
+    }
+    const auto doc = QJsonDocument::fromJson(file.readAll());
+    const auto root = doc.object();
+    if (file.error() != QFile::NoError || root.value("version").toInt() != 1 ||
+        !root.value("notes").isArray()) {
+        return false;
+    }
+
+    // Never replace an unreadable or partially understood file with an empty one.
+    QList<RopeNote> notes;
+    QSet<QString> ids;
+    const auto entries = root.value("notes").toArray();
+    for (const auto& value : entries) {
+        const auto obj = value.toObject();
+        RopeNote note;
+        note.id = obj.value("id").toString();
+        note.text = obj.value("text").toString();
+        note.created = obj.value("created").toInteger();
+        note.tilt = obj.value("tilt").toDouble();
+        if (note.id.isEmpty() || ids.contains(note.id) ||
+            note.text.trimmed().isEmpty() || note.created <= 0) {
+            return false;
+        }
+        ids.insert(note.id);
+        notes.append(note);
+    }
+    std::stable_sort(notes.begin(), notes.end(), [](const auto& a, const auto& b) {
+        return a.created < b.created;
+    });
+    m_notes = std::move(notes);
+    return true;
+}
+
+const RopeNote* RopeStore::findNote(const QString& id) const
+{
+    for (const auto& note : m_notes) {
+        if (note.id == id) {
+            return &note;
+        }
+    }
+    return nullptr;
+}
+
+RopeNote RopeStore::newNote() const
+{
+    RopeNote note;
+    note.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    note.created = QDateTime::currentMSecsSinceEpoch();
+    note.tilt = randomTilt();
+    return note;
+}
+
+bool RopeStore::saveNote(const RopeNote& note)
+{
+    if (note.id.isEmpty() || note.text.trimmed().isEmpty() || note.created <= 0) {
+        return false;
+    }
+    if (!m_loaded) {
+        reload();
+    }
+    if (!m_notesAvailable) {
+        return false;
+    }
+    auto notes = m_notes;
+    for (auto& item : notes) {
+        if (item.id == note.id) {
+            if (item.text == note.text) {
+                return true;
+            }
+            item.text = note.text;
+            return commitNotes(std::move(notes));
+        }
+    }
+    // Reinstate an undone note at its original point in the time line.
+    const auto pos = std::upper_bound(
+      notes.begin(), notes.end(), note.created,
+      [](qint64 created, const RopeNote& other) { return created < other.created; });
+    notes.insert(pos, note);
+    return commitNotes(std::move(notes));
+}
+
+bool RopeStore::removeNote(const QString& id)
+{
+    auto notes = m_notes;
+    for (int i = 0; i < notes.size(); ++i) {
+        if (notes.at(i).id == id) {
+            notes.removeAt(i);
+            return commitNotes(std::move(notes));
+        }
+    }
+    return false;
+}
+
+bool RopeStore::commitNotes(QList<RopeNote> notes)
+{
+    if (!m_notesAvailable) {
+        return false;
+    }
+    QJsonArray list;
+    for (const auto& note : std::as_const(notes)) {
+        list.append(QJsonObject{ { "id", note.id }, { "text", note.text },
+                                 { "created", note.created }, { "tilt", note.tilt } });
+    }
+    const QJsonObject root{ { "version", 1 }, { "notes", list } };
+    const auto bytes = QJsonDocument(root).toJson(QJsonDocument::Compact);
+    QSaveFile file(notesPath());
+    if (!file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size() ||
+        !file.commit()) {
+        return false;
+    }
+    // Publish only after the atomic replacement succeeded. A failed save leaves
+    // the last committed card on the rope and the draft in its editor.
+    m_notes = std::move(notes);
+    notify();
+    return true;
+}
+
+bool RopeStore::save(const QList<RopeShot>& shots) const
 {
     QJsonArray list;
-    for (const RopeShot& shot : m_shots) {
+    for (const RopeShot& shot : shots) {
         QJsonObject obj;
         obj.insert(QStringLiteral("id"), shot.id);
         obj.insert(QStringLiteral("path"), shot.path);
@@ -138,19 +274,10 @@ void RopeStore::save()
     root.insert(QStringLiteral("version"), 1);
     root.insert(QStringLiteral("shots"), list);
 
-    const QString path = manifestPath();
-    // Write to a sibling then rename: a killed process must never leave a
-    // half-written manifest behind, that would lose every card at once.
-    const QString temp = path + QStringLiteral(".tmp");
-    QFile file(temp);
-    if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
-        return;
-    }
-    file.write(QJsonDocument(root).toJson(QJsonDocument::Compact));
-    file.flush();
-    file.close();
-    QFile::remove(path);
-    QFile::rename(temp, path);
+    const auto bytes = QJsonDocument(root).toJson(QJsonDocument::Compact);
+    QSaveFile file(manifestPath());
+    return file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size() &&
+           file.commit();
 }
 
 void RopeStore::notify()
@@ -162,47 +289,117 @@ void RopeStore::notify()
     }
 }
 
-void RopeStore::trimToLimit()
+RopeStore::RopeStore()
 {
-    // Oldest first, so dropping from the front keeps the newest cards.
-    while (m_shots.size() > maxShots()) {
-        const RopeShot oldest = m_shots.takeFirst();
-        m_thumbs.remove(oldest.id);
+    // Serialize large PNG writes without occupying the OCR worker pool.
+    m_writer.setMaxThreadCount(1);
+    connect(qApp, &QCoreApplication::aboutToQuit, this, [this] {
+        // Finish writes explicitly requested before Quit. Publish the entries
+        // while the GUI event loop and its image resources are still alive.
+        m_quitting = true;
+        m_writer.waitForDone();
+        QCoreApplication::sendPostedEvents(this, QEvent::MetaCall);
+    });
+}
+
+RopeShot RopeStore::makeShot(const QImage& image)
+{
+    if (!m_loaded) {
+        reload();
     }
+    RopeShot shot;
+    shot.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    const QDir dir(saveDirectory());
+    shot.created = qMax(QDateTime::currentMSecsSinceEpoch(), m_lastStamp + 1);
+    do {
+        const auto stamp = QDateTime::fromMSecsSinceEpoch(shot.created).toString(
+          QStringLiteral("yyyyMMdd_HHmmss_zzz"));
+        shot.path = dir.filePath(QStringLiteral("AIShot_%1.png").arg(stamp));
+        if (!QFileInfo::exists(shot.path)) {
+            break;
+        }
+        ++shot.created;
+    } while (true);
+    m_lastStamp = shot.created;
+    shot.tilt = randomTilt();
+    shot.sourceSize = image.size();
+    return shot;
+}
+
+namespace {
+bool writePng(const QString& path, const QImage& image)
+{
+    QSaveFile file(path);
+    return file.open(QIODevice::WriteOnly) && image.save(&file, "PNG") &&
+           file.commit();
+}
+
+QPixmap makeThumbnail(const QImage& image, const QSize& bounds)
+{
+    if (image.isNull() || bounds.isEmpty()) {
+        return {};
+    }
+    const auto scaled = bounds.width() < image.width() ||
+                          bounds.height() < image.height()
+                          ? image.scaled(bounds, Qt::KeepAspectRatio,
+                                         Qt::SmoothTransformation)
+                          : image;
+    auto thumb = QPixmap::fromImage(scaled);
+    thumb.setDevicePixelRatio(1);
+    return thumb;
+}
+} // namespace
+
+QString RopeStore::publishShot(const RopeShot& shot, const QImage& image)
+{
+    auto next = m_shots;
+    next.append(shot);
+    while (next.size() > maxShots()) {
+        next.removeFirst();
+    }
+    if (!save(next)) {
+        // This unique file was just created by this operation. The old
+        // manifest is untouched, so retrying will not create duplicates.
+        QFile::remove(shot.path);
+        return {};
+    }
+    for (int i = 0; i < m_shots.size() + 1 - next.size(); ++i) {
+        m_thumbs.remove(m_shots.at(i).id);
+    }
+    m_shots = std::move(next);
+    // Build from the caller's pixels. No disk round trip or persistent
+    // full-size QPixmap is needed for a freshly added shot.
+    const auto bounds = thumbnailBounds();
+    m_thumbs.insert(shot.id, { bounds, makeThumbnail(image, bounds) });
+    notify();
+    return shot.id;
 }
 
 QString RopeStore::addImage(const QImage& image)
 {
     if (image.isNull()) {
-        return QString();
+        return {};
     }
-    if (!m_loaded) {
-        reload();
-    }
-    const QString dir = saveDirectory();
-    if (!QDir().mkpath(dir)) {
-        return QString();
-    }
-    const QString stamp =
-      QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd_HHmmss_zzz"));
-    const QString fileName = QStringLiteral("AIShot_%1.png").arg(stamp);
-    const QString path = QDir(dir).filePath(fileName);
-    if (!image.save(path, "PNG")) {
-        return QString();
-    }
+    const auto shot = makeShot(image);
+    return writePng(shot.path, image) ? publishShot(shot, image) : QString();
+}
 
-    RopeShot shot;
-    shot.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
-    shot.path = path;
-    shot.created = QDateTime::currentMSecsSinceEpoch();
-    shot.tilt = randomTilt();
-    shot.sourceSize = image.size();
-    m_shots.append(shot);
-    trimToLimit();
-    save();
-    m_thumbs.insert(shot.id, QPixmap::fromImage(image));
-    notify();
-    return shot.id;
+void RopeStore::addImageAsync(const QImage& image, Completion done)
+{
+    if (image.isNull() || m_quitting) {
+        done({});
+        return;
+    }
+    const auto shot = makeShot(image);
+    m_writer.start([this, shot, image, done = std::move(done)] {
+        const bool written = writePng(shot.path, image);
+        QMetaObject::invokeMethod(this, [this, shot, written, image, done] {
+            const auto id = written ? publishShot(shot, image) : QString();
+            if (!m_quitting) {
+                done(id);
+            }
+        }, Qt::QueuedConnection);
+    });
 }
 
 bool RopeStore::replaceImage(const QString& id, const QImage& image)
@@ -214,14 +411,15 @@ bool RopeStore::replaceImage(const QString& id, const QImage& image)
         if (shot.id != id) {
             continue;
         }
-        if (!image.save(shot.path, "PNG")) {
+        if (!writePng(shot.path, image)) {
             return false;
         }
         shot.sourceSize = image.size();
-        m_thumbs.remove(id);
-        save();
+        const auto bounds = thumbnailBounds();
+        m_thumbs.insert(id, { bounds, makeThumbnail(image, bounds) });
+        const bool saved = save(m_shots);
         notify();
-        return true;
+        return saved;
     }
     return false;
 }
@@ -232,7 +430,12 @@ void RopeStore::remove(const QString& id, bool deleteFile)
         if (m_shots.at(i).id != id) {
             continue;
         }
-        const RopeShot shot = m_shots.takeAt(i);
+        auto next = m_shots;
+        const auto shot = next.takeAt(i);
+        if (!save(next)) {
+            return;
+        }
+        m_shots = std::move(next);
         m_thumbs.remove(id);
         if (deleteFile) {
             // Trash, not unlink: taking a card off the rope is one click, so
@@ -242,7 +445,6 @@ void RopeStore::remove(const QString& id, bool deleteFile)
                 QFile::remove(shot.path);
             }
         }
-        save();
         notify();
         return;
     }
@@ -262,31 +464,16 @@ QPixmap RopeStore::thumbnail(const RopeShot& shot,
                              int maxWidth,
                              int maxHeight) const
 {
-    const QString key =
-      QStringLiteral("%1@%2x%3").arg(shot.id).arg(maxWidth).arg(maxHeight);
-    const auto cached = m_thumbs.constFind(key);
-    if (cached != m_thumbs.constEnd()) {
-        return cached.value();
+    const QSize bounds(maxWidth, maxHeight);
+    const auto cached = m_thumbs.constFind(shot.id);
+    if (cached != m_thumbs.cend() && cached->bounds == bounds) {
+        return cached->pixels;
     }
-    QPixmap source(shot.path);
-    if (source.isNull()) {
-        return QPixmap();
+    // Loading a QPixmap by path may also populate the global pixmap cache
+    // with the full original. Decode into a temporary image instead.
+    const auto thumb = makeThumbnail(QImage(shot.path), bounds);
+    if (!thumb.isNull()) {
+        m_thumbs.insert(shot.id, { bounds, thumb });
     }
-    // Only ever shrink: a small source stays crisp instead of being blown up
-    // and then drawn blurry on the card.
-    if (source.width() > maxWidth || source.height() > maxHeight) {
-        source = source.scaled(maxWidth,
-                               maxHeight,
-                               Qt::KeepAspectRatio,
-                               Qt::SmoothTransformation);
-    }
-    for (auto it = m_thumbs.begin(); it != m_thumbs.end();) {
-        // One cached size per shot is enough; drop the previous scale.
-        it = it.key().startsWith(shot.id + QLatin1Char('@')) &&
-                 it.key() != key
-               ? m_thumbs.erase(it)
-               : std::next(it);
-    }
-    m_thumbs.insert(key, source);
-    return source;
+    return thumb;
 }

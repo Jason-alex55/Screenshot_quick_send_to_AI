@@ -2,6 +2,9 @@
 // SPDX-FileCopyrightText: 2026 AIShot Contributors
 
 #include "aiconfigwidget.h"
+#include "quickcommandeditor.h"
+#include "prompteditor.h"
+#include <QPlainTextEdit>
 #include "settingsswitch.h"
 
 #include "ai/aiproviders.h"
@@ -46,22 +49,22 @@ AiConfigWidget::AiConfigWidget(QWidget* parent)
   : QWidget(parent)
 {
     auto* layout = new QVBoxLayout(this);
-    layout->setContentsMargins(12, 12, 12, 12);
+    layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(10);
 
     auto* intro = new QLabel(
-      tr("<b>AI service</b> — every screenshot is sent to the service selected "
-         "below. AIShot uses the official web pages, so you sign in once and "
-         "the session is reused for the following captures."),
+      tr("Choose the default AI service. You can pick another service for "
+         "a single question without changing this setting."),
       this);
     intro->setWordWrap(true);
+    intro->setContentsMargins(14, 0, 14, 0);
     layout->addWidget(intro);
 
     auto* group = new QGroupBox(tr("Default service"), this);
     auto* groupLayout = new QVBoxLayout(group);
 
     m_providerListLayout = new QVBoxLayout();
-    m_providerListLayout->setSpacing(4);
+    m_providerListLayout->setSpacing(7);
     groupLayout->addLayout(m_providerListLayout);
 
     auto* buttonRow = new QHBoxLayout();
@@ -115,27 +118,33 @@ AiConfigWidget::AiConfigWidget(QWidget* parent)
     m_customListLayout->setSpacing(4);
     customLayout->addLayout(m_customListLayout);
 
-    layout->addWidget(customGroup);
+    // Keep the service controls together below the frequent sending options.
 
     // Sending behaviour. Off = the historical flow: the screenshot is attached
     // and stays in the composer until the user presses the page's Send button.
     auto* sendGroup = new QGroupBox(tr("Sending"), this);
     auto* sendLayout = new QVBoxLayout(sendGroup);
 
-    auto* promptTitle =
-      new QLabel(tr("Question sent with the screenshot"), sendGroup);
-    promptTitle->setWordWrap(true);
-    sendLayout->addWidget(promptTitle);
-
-    m_promptEdit = new QLineEdit(sendGroup);
-    m_promptEdit->setMaxLength(500);
-    m_promptEdit->setPlaceholderText(tr("e.g. What is this error about?"));
+    m_promptEdit = new PromptEditor(tr("Default prompt"),
+      tr("What should AI do with the screenshot? Leave blank to send the image alone."),
+      500, sendGroup);
+    m_promptEdit->edit()->setObjectName("aiDefaultPrompt");
+    sendLayout->setSpacing(10);
     sendLayout->addWidget(m_promptEdit);
 
     m_autoSendCheck =
       new SettingsSwitch(tr("Send the screenshot automatically"), sendGroup);
     sendLayout->addWidget(m_autoSendCheck);
+    m_quickInput = new SettingsSwitch(
+      tr("Show a question box after selecting a region"), sendGroup);
+    m_quickInput->setObjectName("aiQuickInput");
+    connect(m_quickInput, &QCheckBox::toggled, this, [](bool enabled) {
+        ConfigHandler().setAiQuickInput(enabled);
+    });
+    sendLayout->addWidget(m_quickInput);
     layout->addWidget(sendGroup);
+    layout->addWidget(new QuickCommandEditor(this));
+    layout->addWidget(customGroup);
 
     auto* guideButton =
       new QPushButton(tr("Run the getting-started guide"), this);
@@ -156,10 +165,8 @@ AiConfigWidget::AiConfigWidget(QWidget* parent)
         ConfigHandler().setAutoSendAiScreenshot(checked);
         updateComponents();
     });
-    // textEdited only fires for real user input, so updateComponents() can set
-    // the stored value back without writing it again.
-    connect(m_promptEdit, &QLineEdit::textEdited, this,
-            [this](const QString& text) {
+    connect(m_promptEdit, &PromptEditor::textEdited, this,
+            [](const QString& text) {
                 ConfigHandler().setAiScreenshotPrompt(text.trimmed());
             });
     connect(m_addCustomButton, &QPushButton::clicked, this,
@@ -404,7 +411,9 @@ void AiConfigWidget::updateComponents()
     const bool autoSend = ConfigHandler().autoSendAiScreenshot();
     const QSignalBlocker blockAutoSend(m_autoSendCheck);
     m_autoSendCheck->setChecked(autoSend);
-    m_promptEdit->setText(ConfigHandler().aiScreenshotPrompt());
+    const QSignalBlocker blockInput(m_quickInput);
+    m_quickInput->setChecked(ConfigHandler().aiQuickInput());
+    m_promptEdit->setPrompt(ConfigHandler().aiScreenshotPrompt());
     m_customErrorLabel->clear();
     m_customErrorLabel->hide();
 }

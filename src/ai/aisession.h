@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include "quickcommands.h"
 #include <QImage>
 #include <QObject>
 #include <QRect>
@@ -53,7 +54,8 @@ public:
 
     // A capture was accepted: store the image, place the window next to
     // `besideAnchor` and send the shot to the current default target.
-    void submitScreenshot(const QImage& image, const QRect& besideAnchor);
+    void submitScreenshot(const QImage& image, const QRect& besideAnchor,
+                          const ai::Question& question = {});
 
     // The window was opened from the tray or the hotkey: no new screenshot.
     void presentDefaultProvider();
@@ -72,8 +74,8 @@ private slots:
     void onFileInjected(const QString& providerId, const QString& resultJson);
 
 private:
-    // Writes `image` to a fresh temp JPEG and records it. False on failure.
-    bool savePendingImage(const QImage& image);
+    // Writes the pending screenshot to a fresh temp JPEG. False on failure.
+    bool savePendingImage();
     void sendToTarget(const QString& targetId);
     void sendImageToProvider(const QString& providerId);
     // Deletes temp screenshots left behind by a previous run.
@@ -83,6 +85,7 @@ private:
     std::unique_ptr<AiConversationWindow> m_window;
     QString m_pendingFilePath;
     QImage m_pendingImage;
+    ai::Question m_question;
     // Providers that already received the pending shot.
     QSet<QString> m_sentProviders;
     // Every temp screenshot created in this run, so none survives the process.
